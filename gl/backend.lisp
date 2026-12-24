@@ -13,6 +13,7 @@
    (size-location :accessor backend-size-location)
    (vao :accessor backend-vao)
    (vbo :accessor backend-vbo)
+   (audio :initform nil :accessor backend-audio) ; see sound.lisp
    ;; frame times over the last second, in milliseconds
    (average-ms :initform 0f0 :accessor backend-average-ms)
    (worst-ms :initform 0f0 :accessor backend-worst-ms)))
@@ -204,7 +205,10 @@ frame times can still be read. MAX-FRAMES stops early, for automated tests."
         (%glfw:swap-interval (if vsync 1 0))
         (init-gl backend)
         (listen-to-input)
+        (setf (backend-audio backend) (open-audio))
         (unwind-protect (start game backend)
+          (when (backend-audio backend)
+            (close-audio (backend-audio backend)))
           (shutdown-gl backend))))
     backend))
 
