@@ -35,7 +35,8 @@
    (gl :initarg :gl :reader backend-gl)
    (max-pixel-ratio :initarg :max-pixel-ratio :reader backend-max-pixel-ratio)
    (size-location :accessor backend-size-location)
-   (audio :initform nil :accessor backend-audio) ; an AudioContext, once needed
+   (audio :initform nil :accessor backend-audio) ; an AudioContext, after a tap
+   (sounds :initform '() :accessor backend-sounds)
    (packed :initform (make-octets 0) :accessor backend-packed)
    (gl-ms :initform 0d0 :accessor backend-gl-ms) ; time spent sending batches
    (running :initform t :accessor backend-running)))
@@ -175,15 +176,14 @@
 
 (defun listen-to-input (backend)
   (let ((window (js:global)) (canvas (backend-canvas backend)))
-    ;; Browsers keep sound off until the person does something, and iPhones
-    ;; stop it again after a call. Any of these events may start it.
-    (dolist (event '("pointerdown" "pointerup" "touchend" "keydown"))
+    ;; Browsers keep sound off until the person taps, clicks or types, and
+    ;; iPhones stop it again after a call. A drag may not count, and nor does
+    ;; the start of a touch, so keep trying whenever sound isn't running.
+    (dolist (event '("click" "touchend" "mousedown" "keydown"))
       (js:call window "addEventListener" event
                (lambda (event)
                  (declare (ignore event))
-                 (let ((audio (backend-audio backend)))
-                   (when (and audio (not (equal "running" (js:get audio "state"))))
-                     (js:call audio "resume")))
+                 (wake-audio backend)
                  nil)))
     (flet ((on (target event function)
              (js:call target "addEventListener" event
@@ -283,29 +283,57 @@
         (setf (aref octets (* 2 i)) (logand sample 255)
               (aref octets (1+ (* 2 i))) (logand (ash sample -8) 255))))))
 
-(defmethod make-sound ((backend web-backend) samples)
-  (let* ((audio (or (backend-audio backend)
-                    ;; The page's sound test needs it too.
-                    (js:set (js:global) "lumenAudio"
-                            (setf (backend-audio backend)
-                                  (js:new (js:global "AudioContext"))))))
-         (buffer (js:call audio "createBuffer" 1 (length samples) +sample-rate+))
-         (octets (js:from-octets (samples-octets samples))))
-    ;; This leaves values up to 32767 in a buffer meant for -1 to 1. PLAY-SOUND
-    ;; scales them down, which saves a slow loop here.
+(defstruct web-sound samples buffer)
+
+(defun load-sound (backend sound)
+  "Give SOUND a buffer that the browser can play."
+  (let* ((samples (web-sound-samples sound))
+         (buffer (js:call (backend-audio backend) "createBuffer"
+                          1 (length samples) +sample-rate+))
+         (integers (js:new (js:global "Int16Array")
+                           (js:get (js:from-octets (samples-octets samples))
+                                   "buffer"))))
     (js:call (js:call buffer "getChannelData" 0) "set"
-             (js:new (js:global "Int16Array") (js:get octets "buffer")))
-    buffer))
+             (js:call (js:global "Float32Array") "from" integers
+                      (lambda (sample &rest ignore)
+                        (declare (ignore ignore))
+                        (/ sample 32768d0))))
+    (setf (web-sound-buffer sound) buffer)))
+
+(defun wake-audio (backend)
+  "Start sound, or start it again. Call this from a tap, click or key event."
+  (unless (backend-audio backend)
+    ;; Made here rather than when the page loads, because Safari is surest to
+    ;; allow sound from a context that a tap created.
+    (let ((audio (js:new (js:global "AudioContext"))))
+      (setf (backend-audio backend) audio)
+      (js:set (js:global) "lumenAudio" audio) ; for the page's sound test
+      (dolist (sound (backend-sounds backend))
+        (load-sound backend sound))
+      (js:set (js:global) "lumenTestSound"
+              (js:to-js (lambda ()
+                          (play-sound backend (first (last (backend-sounds backend))))
+                          nil)))))
+  (let ((audio (backend-audio backend)))
+    (unless (equal "running" (js:get audio "state"))
+      (js:call audio "resume"))))
+
+(defmethod make-sound ((backend web-backend) samples)
+  (let ((sound (make-web-sound :samples samples)))
+    (push sound (backend-sounds backend))
+    (when (backend-audio backend)
+      (load-sound backend sound))
+    sound))
 
 (defmethod play-sound ((backend web-backend) sound &key (volume 1f0) (pitch 1f0))
   (let ((audio (backend-audio backend)))
     ;; While sound is off, starting one would only save it up for later.
-    (when (and sound (equal "running" (js:get audio "state")))
+    (when (and sound audio (equal "running" (js:get audio "state")))
       (let ((source (js:call audio "createBufferSource"))
             (gain (js:call audio "createGain")))
-        (js:set source "buffer" sound)
+        (js:set source "buffer" (web-sound-buffer sound))
         (js:set (js:get source "playbackRate") "value" pitch)
-        (js:set (js:get gain "gain") "value" (/ volume 32768))
+        (js:set (js:get gain "gain") "value" volume)
         (js:call source "connect" gain)
         (js:call gain "connect" (js:get audio "destination"))
         (js:call source "start"))))
