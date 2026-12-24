@@ -1,0 +1,249 @@
+;;;; A session drawn and played with lumen. This file only decides where
+;;;; things go and what keys mean: the session (session.lisp) knows what to
+;;;; run and what to show, and lumen does the drawing, input and sound.
+;;;;
+;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. Space pauses and continues,
+;;;; Enter runs one instruction, Backspace starts the program again.
+(defpackage #:chip8/game
+  (:use #:cl #:lumen)
+  (:export #:emulator #:emulator-session))
+(in-package #:chip8/game)
+
+(defclass emulator (game)
+  ((session :initarg :session :initform (make-instance 'chip8:session)
+            :reader emulator-session)
+   ;; On a tall screen the debugger takes the keypad's place when asked.
+   (portrait :initform nil :accessor emulator-portrait-p)
+   (debugging :initform nil :accessor emulator-debugging-p)
+   (font :accessor emulator-font)
+   (beeps :initform (make-array 256 :initial-element nil) :reader emulator-beeps)
+   (beep-left :initform 0 :accessor emulator-beep-left)
+   ;; A tap can begin and end between two updates, and a program may need a
+   ;; few frames to notice a key. So a tapped key stays down for a moment.
+   (tapped :initform nil :accessor emulator-tapped)
+   (tap-left :initform 0 :accessor emulator-tap-left)))
+
+(defun emulator-machine (game)
+  (chip8:session-machine (emulator-session game)))
+
+;;; --- Layout -------------------------------------------------------------
+;;;
+;;; Everything is measured in a view that is scaled to fit the screen: 484 by
+;;; 292 when the screen is wide, with the debugger beside the game, and 272
+;;; by 430 when it is tall. A CHIP-8 pixel is 4 units.
+
+(defconstant +pixel+ 4f0)
+(defconstant +margin+ 8f0)
+(defconstant +screen-top+ 24f0)
+(defconstant +buttons-top+ 158f0)
+(defconstant +keys-top+ 186f0)
+
+(defparameter *keypad* #(1 2 3 #xC  4 5 6 #xD  7 8 9 #xE  #xA 0 #xB #xF)
+  "The keypad as it is laid out, row by row.")
+(defparameter *keyboard* #(:1 :2 :3 :4  :q :w :e :r  :a :s :d :f  :z :x :c :v)
+  "The keyboard key for each position of the keypad.")
+(defparameter *shortcuts* '((:space :pause) (:enter :step) (:backspace :reset)))
+
+(defun view-size (portrait)
+  (if portrait (values 272f0 430f0) (values 484f0 292f0)))
+
+(defun key-rect (game position)
+  "Left, top, width and height of the keypad key at POSITION, 0 to 15."
+  (multiple-value-bind (row column) (floor position 4)
+    (let ((height (if (emulator-portrait-p game) 56f0 22f0)))
+      (values (+ +margin+ (* column 65f0))
+              (+ +keys-top+ (* row (+ height 4f0)))
+              61f0 height))))
+
+(defun buttons (game)
+  "The buttons under the screen, as (label action) lists."
+  (append (list (list (if (chip8:session-paused-p (emulator-session game))
+                          "RUN"
+                          "PAUSE")
+                      :pause)
+                '("STEP" :step) '("RESET" :reset))
+          (when (emulator-portrait-p game)
+            (list (list (if (emulator-debugging-p game) "KEYS" "DEBUG") :debug)))))
+
+(defun button-rect (count index)
+  (let ((width (/ (- 256f0 (* 4f0 (1- count))) count)))
+    (values (+ +margin+ (* index (+ width 4f0))) +buttons-top+ width 20f0)))
+
+(defun keypad-shown-p (game)
+  (not (and (emulator-portrait-p game) (emulator-debugging-p game))))
+
+;;; --- Update -------------------------------------------------------------
+
+(defun act (game action)
+  (let ((session (emulator-session game)))
+    (ecase action
+      (:pause (chip8:toggle-pause session))
+      (:step (chip8:step-once session))
+      (:reset (chip8:start-over session))
+      (:debug (setf (emulator-debugging-p game)
+                    (not (emulator-debugging-p game)))))))
+
+(defun read-input (game backend)
+  (let ((batch (game-batch game)))
+    (flet ((pointer-on-p (left top width height)
+             (pointer-inside-p backend batch left top width height)))
+      (when (pointer-pressed-p backend)
+        (loop with buttons = (buttons game)
+              for (nil action) in buttons
+              for index from 0
+              do (when (multiple-value-call #'pointer-on-p
+                         (button-rect (length buttons) index))
+                   (act game action))))
+      (loop for (key action) in *shortcuts*
+            do (when (key-pressed-p backend key) (act game action)))
+      (when (plusp (emulator-tap-left game)) (decf (emulator-tap-left game)))
+      (dotimes (position 16)
+        (let ((pointed (and (keypad-shown-p game)
+                            (multiple-value-call #'pointer-on-p
+                              (key-rect game position)))))
+          (when (and pointed (pointer-pressed-p backend))
+            (setf (emulator-tapped game) position
+                  (emulator-tap-left game) 6))
+          (chip8:set-key (emulator-machine game) (aref *keypad* position)
+                         (or (key-down-p backend (aref *keyboard* position))
+                             (and pointed (pointer-down-p backend))
+                             (and (plusp (emulator-tap-left game))
+                                  (eql position (emulator-tapped game))))))))))
+
+(defun beep (game backend)
+  "Beep for as long as the sound timer says, starting when it is set."
+  (let ((frames (chip8:machine-sound (emulator-machine game)))
+        (beeps (emulator-beeps game)))
+    (when (plusp (emulator-beep-left game)) (decf (emulator-beep-left game)))
+    ;; The original made no sound for a timer of 1.
+    (when (and (> frames 1) (> frames (emulator-beep-left game)))
+      (setf (emulator-beep-left game) frames)
+      (play-sound backend
+                  (or (aref beeps frames)
+                      (setf (aref beeps frames)
+                            (make-sound backend
+                                        (tone (/ frames 60f0) 440f0 440f0
+                                              :decay 0f0))))
+                  :volume 0.25f0))))
+
+(defmethod setup ((game emulator) backend)
+  (setf (emulator-font game) (make-font backend)))
+
+(defmethod update ((game emulator) backend dt)
+  (declare (ignore dt))
+  (when (key-down-p backend :escape) (quit backend))
+  (read-input game backend)
+  (chip8:advance (emulator-session game))
+  (beep game backend))
+
+;;; --- Render -------------------------------------------------------------
+
+(defparameter *lit* '(0.62f0 0.95f0 0.72f0))
+(defparameter *dark* '(0.06f0 0.10f0 0.11f0))
+(defparameter *key* '(0.15f0 0.19f0 0.24f0))
+(defparameter *dim* '(0.45f0 0.55f0 0.60f0))
+(defparameter *text* '(0.85f0 0.90f0 0.92f0))
+(defparameter *alarm* '(1f0 0.45f0 0.40f0))
+
+;;; The game and backend being drawn, so that the functions below needn't
+;;; pass them along.
+(defvar *game*)
+(defvar *backend*)
+
+(defun rect (x y width height color)
+  (destructuring-bind (r g b) color
+    (draw-rect *backend* (game-batch *game*) (emulator-font *game*)
+               (float x 1f0) (float y 1f0) (float width 1f0) (float height 1f0)
+               :r r :g g :b b)))
+
+(defun say (string x y color &key (size 1f0) (align :left))
+  (destructuring-bind (r g b) color
+    (draw-text *backend* (game-batch *game*) (emulator-font *game*) string
+               (float x 1f0) (float y 1f0) size :align align :r r :g g :b b)))
+
+(defun button (label x y width height &key (size 1f0) down)
+  (draw-button *backend* (game-batch *game*) (emulator-font *game*) label
+               x y width height :size size
+               :face (if down *lit* *key*) :ink (if down *dark* *text*)))
+
+(defun draw-screen (machine)
+  (rect +margin+ +screen-top+ (* +pixel+ chip8:+width+) (* +pixel+ chip8:+height+)
+        *dark*)
+  ;; One rectangle for each run of lit pixels in a row.
+  (dotimes (y chip8:+height+)
+    (let ((x 0))
+      (loop while (< x chip8:+width+)
+            do (if (zerop (chip8:pixel machine x y))
+                   (incf x)
+                   (let ((start x))
+                     (loop do (incf x)
+                           while (and (< x chip8:+width+)
+                                      (= 1 (chip8:pixel machine x y))))
+                     (rect (+ +margin+ (* +pixel+ start))
+                           (+ +screen-top+ (* +pixel+ y))
+                           (* +pixel+ (- x start)) +pixel+ *lit*)))))))
+
+(defun draw-controls (game)
+  (let ((buttons (buttons game)))
+    (loop for (label) in buttons
+          for index from 0
+          do (multiple-value-call #'button label
+               (button-rect (length buttons) index))))
+  (when (keypad-shown-p game)
+    (dotimes (position 16)
+      (let ((key (aref *keypad* position)))
+        (multiple-value-call #'button (chip8:hex key 1)
+          (key-rect game position)
+          :size (if (emulator-portrait-p game) 3f0 2f0)
+          :down (chip8:key-down-p (emulator-machine game) key))))))
+
+(defun draw-bits (byte x y)
+  "BYTE as a row of eight pixels, as a sprite would show it."
+  (dotimes (bit 8)
+    (when (logbitp (- 7 bit) byte)
+      (rect (+ x (* 4 bit)) y 4 4 *lit*))))
+
+(defun draw-debugger (session left top lines)
+  "Registers and stack, with the sprite at I beside them, then the program
+around PC. LINES is how many lines of text there is room for."
+  (loop for line in (chip8:register-lines session)
+        for y from top by 9
+        do (say line left y *text*))
+  (loop for byte in (chip8:sprite-rows session)
+        for y from top by 4
+        do (draw-bits byte (+ left 160) y))
+  (loop for (address high low assembly current)
+          in (chip8:program-rows session (- lines 9))
+        for y from (+ top 72) by 8
+        do (when current
+             (rect (- left 2) (- y 1) 148 9 *key*))
+           (say (concatenate 'string (chip8:hex address 3) " "
+                             (chip8:hex high 2) (chip8:hex low 2) " " assembly)
+                left y (if current *lit* *dim*))
+           (draw-bits high (+ left 160) y)
+           (draw-bits low (+ left 160) (+ y 4))))
+
+(defmethod render ((game emulator) backend width height alpha)
+  (declare (ignore alpha))
+  (let* ((*game* game) (*backend* backend)
+         (session (emulator-session game))
+         (machine (chip8:session-machine session)))
+    (clear-screen backend 0.03f0 0.04f0 0.05f0)
+    (flet ((scale (portrait)
+             (multiple-value-bind (view-width view-height) (view-size portrait)
+               (min (/ width view-width) (/ height view-height)))))
+      (setf (emulator-portrait-p game) (> (scale t) (scale nil))))
+    (multiple-value-bind (view-width view-height)
+        (view-size (emulator-portrait-p game))
+      (fit-view (game-batch game) width height view-width view-height))
+    (say (chip8:session-title session) +margin+ 8 *text* :size 1.5f0)
+    (when (chip8:status session)
+      (say (chip8:status session) 264 12
+           (if (chip8:machine-fault machine) *alarm* *dim*)
+           :align :right))
+    (draw-screen machine)
+    (draw-controls game)
+    (cond ((not (emulator-portrait-p game))
+           (draw-debugger session 276 +screen-top+ 29))
+          ((emulator-debugging-p game)
+           (draw-debugger session +margin+ +keys-top+ 26)))))
