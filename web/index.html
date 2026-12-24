@@ -7,7 +7,9 @@
   html, body { margin: 0; height: 100%; background: #0d0d14; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; }
   nav { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom)); left: 0; right: 0;
-        display: flex; gap: 8px; justify-content: center; }
+        display: grid; gap: 8px; }
+  nav div { display: flex; gap: 8px; justify-content: center; }
+  nav a[aria-current] { background: #fff; color: #000; }
   nav a { padding: 10px 14px; border-radius: 6px; font: 15px system-ui, sans-serif;
           color: #fff; background: #000a; border: 1px solid #fff4; text-decoration: none; }
   #info { position: fixed; top: 8px; left: 8px; padding: 4px 8px; border-radius: 4px;
@@ -16,15 +18,30 @@
 <canvas id="lumen"></canvas>
 <div id="info">Loading…</div>
 <nav>
-  <a href="?demo=quad">Quad</a>
-  <a href="?demo=sprites&amp;count=10000">10k</a>
-  <a href="?demo=sprites&amp;count=50000">50k</a>
-  <a href="?demo=sprites&amp;count=100000">100k</a>
+  <div id="scales"></div>
+  <div id="demos"></div>
 </nav>
 <script type="module">
   import { loadClysm } from './host/web/clysm.mjs';
   const info = document.getElementById('info');
   let output = '';   // what Lisp printed, which holds the reason if it stops
+  // Each link changes its own settings and keeps the rest of the address.
+  const query = new URLSearchParams(location.search);
+  const now = { demo: query.get('demo') ?? 'sprites', count: query.get('count') ?? '10000',
+                scale: query.get('scale') ?? '2' };
+  function link(row, text, settings) {
+    const a = document.createElement('a');
+    a.textContent = text;
+    a.href = '?' + new URLSearchParams({ ...now, ...settings });
+    const current = Object.entries(settings).every(([key, value]) => now[key] === value);
+    if (current) a.setAttribute('aria-current', 'true');
+    document.getElementById(row).append(a);
+  }
+  for (const scale of ['1', '2', '3']) link('scales', `${scale}x`, { scale });
+  link('demos', 'Quad', { demo: 'quad' });
+  for (const [text, count] of [['10k', '10000'], ['50k', '50000'], ['100k', '100000']])
+    link('demos', text, { demo: 'sprites', count });
+
   try {
     const response = await fetch('lumen.wasm');
     if (!response.ok) throw new Error(`lumen.wasm: HTTP ${response.status}`);
