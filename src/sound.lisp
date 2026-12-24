@@ -17,6 +17,11 @@
     (declare (ignore backend sound volume pitch))
     nil))
 
+(defgeneric stop-sound (backend sound)
+  (:documentation "Stop SOUND wherever it is playing, however often it was
+started. Nothing happens if it isn't playing.")
+  (:method (backend sound) (declare (ignore backend sound)) nil))
+
 (defun synthesize (seconds function)
   "Samples from FUNCTION, which maps a time in seconds to a value from -1 to 1.
 The ends are faded over a few milliseconds, because a sudden step clicks."
