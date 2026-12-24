@@ -353,7 +353,12 @@ you keep them."
       (chip8:load-program session (vector #xF0 #x00 #x12 #x34 #x12 #x00) "LONG")
       (check "the debugger lists the address after F000 as an address"
              (equal '("LD I, long" "#1234" "JP #200")
-                    (mapcar #'fourth (chip8:program-rows session 3 0)))))
+                    (mapcar #'fourth (chip8:program-rows session 3 0))))
+      (chip8:step-once session)
+      (check "and also when F000 is just above the first row"
+             ;; PC is 204 now, and one row above it is asked for.
+             (equal '("#1234" "JP #200")
+                    (mapcar #'fourth (chip8:program-rows session 2 1)))))
     (dolist (size '((968f0 584f0) (390f0 800f0)))
       (let* ((backend (make-instance 'fake-backend :width (first size)
                                                    :height (second size)))

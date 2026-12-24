@@ -121,6 +121,14 @@ still, and whoever plays the sound mustn't take them to be counting."
   (or (gethash op *assembly*)
       (setf (gethash op *assembly*) (or (disassemble-instruction op) ""))))
 
+(defun long-load-p (machine address)
+  "Whether XO-CHIP's F000 is at ADDRESS. The two bytes after it are an
+address, not an instruction."
+  (and (eq :xo-chip (machine-platform machine))
+       (<= 0 address (- (memory-size machine) 2))
+       (= #xF0 (aref (machine-memory machine) address))
+       (= 0 (aref (machine-memory machine) (+ address 1)))))
+
 (defun program-rows (session count &optional (before 4))
   "COUNT rows of the program, with PC on row BEFORE where there's room. Each
 is a list: address, the two bytes, the instruction in assembly, and whether
@@ -129,8 +137,11 @@ often sprites, so show the bytes as pixels too."
   (let* ((machine (session-machine session))
          (memory (machine-memory machine))
          (pc (machine-pc machine)))
-    (loop with long = nil               ; the row before was XO-CHIP's F000
-          for address from (max (logand pc 1) (- pc (* 2 before))) by 2
+    (loop with start = (max (logand pc 1) (- pc (* 2 before)))
+          ;; Whether the row before was XO-CHIP's F000, which the row above
+          ;; the first may have been.
+          with long = (long-load-p machine (- start 2))
+          for address from start by 2
           repeat count
           while (< (1+ address) (memory-size machine))
           collect (let* ((high (aref memory address))
@@ -143,6 +154,5 @@ often sprites, so show the bytes as pixels too."
                                      (format nil "#~4,'0X" word)
                                      (assembly word))
                                  (= address pc))
-                      (setf long (and (= word #xF000) (not long)
-                                      (eq :xo-chip
-                                          (machine-platform machine)))))))))
+                      (setf long (and (not long)
+                                      (long-load-p machine address))))))))
