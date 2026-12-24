@@ -1,4 +1,5 @@
-;;;; What a backend must provide. Each of these runs a handful of times per
+;;;; What a backend must provide, besides inheriting from BACKEND (see
+;;;; input.lisp). Each of these runs a handful of times per
 ;;;; frame, so generic dispatch costs nothing worth measuring. Individual
 ;;;; sprites never cross this boundary; only full batches do.
 (in-package #:lumen)
@@ -36,9 +37,6 @@ first. Return a TEXTURE.")
 
 (defgeneric draw-batch (backend texture batch)
   (:documentation "Draw every sprite now in BATCH using TEXTURE."))
-
-(defgeneric key-down-p (backend key)
-  (:documentation "True while KEY (a keyword such as :LEFT or :SPACE) is held."))
 
 (defgeneric quit (backend)
   (:documentation "Stop the running game after this frame."))

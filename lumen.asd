@@ -7,6 +7,7 @@
   :pathname "src/"
   :components ((:file "package")
                (:file "protocol")
+               (:file "input")
                (:file "batch")
                (:file "shaders")
                (:file "loop"))

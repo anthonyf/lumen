@@ -6,7 +6,7 @@
            #:backend-average-ms #:backend-worst-ms))
 (in-package #:lumen/gl)
 
-(defclass gl-backend ()
+(defclass gl-backend (backend)
   ((title :initarg :title :reader backend-title)
    (max-frames :initarg :max-frames :initform nil :reader backend-max-frames)
    (program :accessor backend-program)
@@ -73,6 +73,36 @@
   (gl:delete-vertex-arrays (list (backend-vao backend)))
   (gl:delete-program (backend-program backend)))
 
+;;; --- Input --------------------------------------------------------------
+
+(defvar *backend* nil
+  "The running backend. GLFW's callbacks are C functions, so they can't be
+given it any other way.")
+
+(glfw:def-key-callback on-key (window key scancode action mods)
+  (declare (ignore window scancode mods))
+  (note-key *backend* key (not (eq action :release))))
+
+(glfw:def-mouse-button-callback on-mouse-button (window button action mods)
+  (declare (ignore window mods))
+  (when (member button '(:1 :left))
+    (note-pointer *backend* (pointer-x *backend*) (pointer-y *backend*)
+                  (if (eq action :release) :up :down))))
+
+(glfw:def-cursor-pos-callback on-cursor-move (window x y)
+  (declare (ignore window))
+  (note-pointer *backend* x y))
+
+(glfw:def-window-focus-callback on-focus (window focused)
+  (declare (ignore window))
+  (unless focused (release-all *backend*)))
+
+(defun listen-to-input ()
+  (glfw:set-key-callback 'on-key)
+  (glfw:set-mouse-button-callback 'on-mouse-button)
+  (glfw:set-cursor-position-callback 'on-cursor-move)
+  (glfw:set-window-focus-callback 'on-focus))
+
 ;;; --- Protocol -----------------------------------------------------------
 
 (defmethod begin-frame ((backend gl-backend))
@@ -119,9 +149,6 @@
                        pointer :stream-draw))
     (%gl:draw-arrays-instanced :triangle-strip 0 4 sprites)))
 
-(defmethod key-down-p ((backend gl-backend) key)
-  (eq (glfw:get-key key) :press))
-
 (defmethod quit ((backend gl-backend))
   (glfw:set-window-should-close))
 
@@ -163,8 +190,9 @@
                    max-frames)
   "Open a window and run GAME until it's closed. Returns the backend, whose
 frame times can still be read. MAX-FRAMES stops early, for automated tests."
-  (let ((backend (make-instance 'gl-backend :title title
-                                            :max-frames max-frames)))
+  (let* ((backend (make-instance 'gl-backend :title title
+                                             :max-frames max-frames))
+         (*backend* backend))
     ;; GPU drivers do float math that SBCL would otherwise trap on.
     (float-features:with-float-traps-masked t
       (glfw:with-init-window (:width width :height height :title title
@@ -175,6 +203,7 @@ frame times can still be read. MAX-FRAMES stops early, for automated tests."
         (setf %gl:*gl-get-proc-address* #'%glfw:get-proc-address)
         (%glfw:swap-interval (if vsync 1 0))
         (init-gl backend)
+        (listen-to-input)
         (unwind-protect (start game backend)
           (shutdown-gl backend))))
     backend))
