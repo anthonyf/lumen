@@ -15,11 +15,11 @@
             font: 15px system-ui, sans-serif; text-align: right; }
   summary { display: inline-block; list-style: none; cursor: pointer; }
   summary::-webkit-details-marker { display: none; }
-  summary, nav a { padding: 8px 12px; border-radius: 6px; color: #fff; background: #000a;
+  summary, nav a, nav button { font: inherit; padding: 8px 12px; border-radius: 6px; color: #fff; background: #000a;
                    border: 1px solid #fff3; text-decoration: none; }
   nav { display: grid; gap: 8px; margin-bottom: 14px; }
   nav div { display: flex; gap: 8px; justify-content: flex-end; }
-  nav a[aria-current] { background: #fff; color: #000; }
+  nav a[aria-current], nav button[aria-pressed=true] { background: #fff; color: #000; }
   /* The panel opens upward from the button. */
   details[open] { display: flex; flex-direction: column-reverse; align-items: flex-end; }
 </style>
@@ -31,6 +31,7 @@
     <div id="games"></div>
     <div id="counts"></div>
     <div id="scales"></div>
+    <div><button id="silent" hidden>Play in silent mode</button><button id="beep">Test sound</button></div>
   </nav>
 </details>
 <script type="module">
@@ -55,6 +56,35 @@
   for (const [text, count] of [['10k sprites', '10000'], ['50k', '50000'], ['100k', '100000']])
     link('counts', text, { demo: 'sprites', count });
   for (const scale of ['1', '2', '3']) link('scales', `${scale}x`, { scale });
+
+  // An iPhone in silent mode mutes a page unless the page says that sound is
+  // the point of it. That's rude by default, so it's a choice.
+  const silent = document.getElementById('silent');
+  const session = navigator.audioSession;
+  function playInSilentMode(on) {
+    session.type = on ? 'playback' : 'auto';
+    silent.setAttribute('aria-pressed', on);
+    try { localStorage.setItem('lumen.silent', on ? '1' : ''); } catch {}
+  }
+  if (session) {
+    let saved = '';
+    try { saved = localStorage.getItem('lumen.silent'); } catch {}
+    silent.hidden = false;
+    playInSilentMode(saved === '1');
+    silent.onclick = () => playInSilentMode(session.type !== 'playback');
+  }
+  // A plain beep that doesn't involve Lisp, and what the browser says about it.
+  document.getElementById('beep').onclick = async () => {
+    const audio = globalThis.lumenAudio ??= new AudioContext();
+    const timeout = new Promise((done) => setTimeout(done, 1000));
+    try { await Promise.race([audio.resume(), timeout]); } catch (error) { info.textContent = `Sound: ${error.message}`; return; }
+    const beep = audio.createOscillator(), gain = audio.createGain();
+    gain.gain.value = 0.3;
+    beep.connect(gain).connect(audio.destination);
+    beep.start(); beep.stop(audio.currentTime + 0.4);
+    info.textContent = `Sound: ${audio.state}, ${audio.sampleRate} Hz, mode ${session?.type ?? 'n/a'}`;
+    setTimeout(() => { info.textContent = ''; }, 6000);
+  };
 
   try {
     const response = await fetch('lumen.wasm');
