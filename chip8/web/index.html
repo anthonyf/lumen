@@ -99,8 +99,9 @@
     if (!response.ok) throw new Error(`chip8.wasm: HTTP ${response.status}`);
     await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = '';
-    globalThis.chip8Platform(now.platform);
-    if (program && now.platform === 'xo-chip') {
+    // The programs are known to be for XO-CHIP, whatever the address says.
+    globalThis.chip8Platform(program ? 'xo-chip' : now.platform);
+    if (program) {
       globalThis.chip8Speed(program.speed);
       for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
     }
