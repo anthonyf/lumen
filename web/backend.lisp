@@ -215,13 +215,16 @@
       (on canvas "wheel"
           (lambda (event)
             ;; deltaMode 0 counts pixels, of which a line is some 40 here;
-            ;; 1 counts lines.
-            (let ((delta (js:get event "deltaY")))
+            ;; 1 counts lines; 2 counts pages, the height of the canvas.
+            (let ((delta (js:get event "deltaY"))
+                  (mode (js:get event "deltaMode")))
               (when (realp delta)
                 (note-scroll backend
-                             (if (eql 0 (js:get event "deltaMode"))
-                                 (/ delta 40f0)
-                                 delta))))
+                             (cond ((eql 0 mode) (/ delta 40f0))
+                                   ((eql 2 mode)
+                                    (* delta (/ (js:get canvas "clientHeight")
+                                                40f0)))
+                                   (t delta)))))
             (js:call event "preventDefault")))
       (on canvas "pointermove" (lambda (event) (pointer event :moved)))
       (on canvas "pointerup" (lambda (event) (pointer event :up)))

@@ -125,9 +125,7 @@ NIL."
             (incf move whole)
             (setf (emulator-wheel game) rest))
           ;; A drag moves the listing with the finger.
-          (cond ((not (pointer-down-p backend))
-                 (setf (emulator-drag-y game) nil))
-                ((and (pointer-pressed-p backend)
+          (cond ((and (pointer-pressed-p backend)
                       (pointer-inside-p backend (game-batch game)
                                         left top width height))
                  (setf (emulator-drag-y game) y))
@@ -135,6 +133,10 @@ NIL."
                  (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
                    (incf move dragged)
                    (decf (emulator-drag-y game) (* dragged +row+)))))
+          ;; The finger may have moved and lifted since the last update, so
+          ;; the drag ends only after its last move was taken.
+          (unless (pointer-down-p backend)
+            (setf (emulator-drag-y game) nil))
           (loop for (key amount) in `((:up -1) (:down 1) (:page-up ,(- rows))
                                       (:page-down ,rows))
                 do (when (key-pressed-p backend key) (incf move amount)))
