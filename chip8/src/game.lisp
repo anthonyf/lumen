@@ -21,6 +21,7 @@
    (font :accessor emulator-font)
    (beeps :initform (make-array 256 :initial-element nil) :reader emulator-beeps)
    (beep-left :initform 0 :accessor emulator-beep-left)
+   (beeping :initform nil :accessor emulator-beeping) ; the sound, while it plays
    ;; A tap can begin and end between two updates, and a program may need a
    ;; few frames to notice a key. So a tapped key stays down for a moment.
    (tapped :initform nil :accessor emulator-tapped)
@@ -174,21 +175,30 @@ NIL."
                              (and (plusp (emulator-tap-left game))
                                   (eql position (emulator-tapped game))))))))))
 
-(defun beep (game backend)
-  "Beep for as long as the sound timer says, starting when it is set."
+(defun beep (game backend running)
+  "Beep for as long as the sound timer says, starting when it is set. Stop
+when the program does: when it is paused, starts again, stops at a fault, or
+clears the timer."
   (let ((frames (chip8:machine-sound (emulator-machine game)))
         (beeps (emulator-beeps game)))
     (when (plusp (emulator-beep-left game)) (decf (emulator-beep-left game)))
-    ;; The original made no sound for a timer of 1.
-    (when (and (> frames 1) (> frames (emulator-beep-left game)))
-      (setf (emulator-beep-left game) frames)
-      (play-sound backend
-                  (or (aref beeps frames)
-                      (setf (aref beeps frames)
-                            (make-sound backend
-                                        (tone (/ frames 60f0) 440f0 440f0
-                                              :decay 0f0))))
-                  :volume 0.25f0))))
+    (cond ((not (and running (> frames 1))) ; the original was silent for 1
+           (when (emulator-beeping game)
+             (stop-sound backend (emulator-beeping game))
+             (setf (emulator-beeping game) nil
+                   (emulator-beep-left game) 0)))
+          ((> frames (emulator-beep-left game))
+           ;; The timer was set, perhaps while an earlier beep still sounds.
+           (when (emulator-beeping game)
+             (stop-sound backend (emulator-beeping game)))
+           (setf (emulator-beep-left game) frames
+                 (emulator-beeping game)
+                 (or (aref beeps frames)
+                     (setf (aref beeps frames)
+                           (make-sound backend
+                                       (tone (/ frames 60f0) 440f0 440f0
+                                             :decay 0f0)))))
+           (play-sound backend (emulator-beeping game) :volume 0.25f0)))))
 
 (defmethod setup ((game emulator) backend)
   (setf (emulator-font game) (make-font backend)))
@@ -197,10 +207,9 @@ NIL."
   (declare (ignore dt))
   (when (key-down-p backend :escape) (quit backend))
   (read-input game backend)
-  ;; While paused the sound timer stands still, and so must the beep, or it
-  ;; would start again on every update.
-  (when (chip8:advance (emulator-session game))
-    (beep game backend)))
+  ;; ADVANCE says whether the program ran. While it doesn't, the sound timer
+  ;; stands still, and there must be no beep.
+  (beep game backend (chip8:advance (emulator-session game))))
 
 ;;; --- Render -------------------------------------------------------------
 
