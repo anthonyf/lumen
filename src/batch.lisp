@@ -32,6 +32,10 @@
   (capacity 0 :type fixnum)             ; in sprites
   (sprites 0 :type fixnum)                ; waiting to be drawn
   (texture nil :type (or null texture))
+  ;; the view: drawing coordinates are scaled, then shifted
+  (scale 1f0 :type single-float)
+  (left 0f0 :type single-float)
+  (top 0f0 :type single-float)
   ;; per-frame counters
   (draw-calls 0 :type fixnum)
   (total-sprites 0 :type fixnum))
@@ -43,12 +47,30 @@
                :data (make-float-storage (* capacity +floats-per-sprite+))))
 
 (defun reset-batch (batch)
-  "Forget queued sprites and zero the counters. Called at the start of a frame."
-  (setf (batch-sprites batch) 0
+  "Forget queued sprites, the view and the counters. Called at the start of a
+frame."
+  (setf (batch-scale batch) 1f0
+        (batch-left batch) 0f0
+        (batch-top batch) 0f0
+        (batch-sprites batch) 0
         (batch-texture batch) nil
         (batch-draw-calls batch) 0
         (batch-total-sprites batch) 0)
   batch)
+
+(defun fit-view (batch width height view-width view-height)
+  "From here to the end of the frame, draw in a space VIEW-WIDTH by
+VIEW-HEIGHT, as large as fits in the middle of a WIDTH by HEIGHT screen."
+  (let ((scale (min (/ width view-width) (/ height view-height))))
+    (setf (batch-scale batch) scale
+          (batch-left batch) (* 0.5f0 (- width (* scale view-width)))
+          (batch-top batch) (* 0.5f0 (- height (* scale view-height))))
+    batch))
+
+(defun to-view (batch x y)
+  "Turn a screen position, such as the pointer's, into view coordinates."
+  (values (/ (- x (batch-left batch)) (batch-scale batch))
+          (/ (- y (batch-top batch)) (batch-scale batch))))
 
 (defun flush-batch (backend batch)
   "Draw whatever is queued, if anything."
@@ -78,8 +100,11 @@ texture changes or the batch is full."
   (let* ((data (batch-data batch))
          (i (* (the (integer 0 65536) (batch-sprites batch))
                +floats-per-sprite+))
-         (hw (* w 0.5f0))
-         (hh (* h 0.5f0))
+         (scale (batch-scale batch))
+         (hw (* w 0.5f0 scale))
+         (hh (* h 0.5f0 scale))
+         (cx (+ (batch-left batch) (* x scale) hw))
+         (cy (+ (batch-top batch) (* y scale) hh))
          (c 1f0)
          (s 0f0))
     (declare (type float-storage data) (type fixnum i)
@@ -91,7 +116,7 @@ texture changes or the batch is full."
                  `(setf ,@(loop for value in values
                                 for n from 0
                                 append `((vref data (+ i ,n)) ,value)))))
-      (put (+ x hw) (+ y hh)
+      (put cx cy
            (* hw c) (* hw s)
            (- (* hh s)) (* hh c)
            u0 v0 u1 v1

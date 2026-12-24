@@ -9,6 +9,7 @@
                (:file "protocol")
                (:file "input")
                (:file "batch")
+               (:file "font")
                (:file "shaders")
                (:file "loop"))
   :in-order-to ((asdf:test-op (asdf:test-op "lumen/tests"))))

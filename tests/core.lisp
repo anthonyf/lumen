@@ -61,6 +61,20 @@
         (setf (draws b) '())
         (flush-batch b batch)
         (check "an empty flush draws nothing" (null (draws b)))))
+    (let* ((b (make-instance 'fake-backend)) (batch (make-batch :capacity 64))
+           (font (make-font b)))
+      (fit-view batch 400f0 300f0 100f0 100f0) ; 3x, with 50 spare on each side
+      (draw-rect b batch font 10f0 10f0 20f0 20f0)
+      (check "a fitted view scales and centers"
+             (every #'near (subseq (record batch 0) 0 6)
+                    '(110f0 60f0 30f0 0f0 0f0 30f0)))
+      (check "TO-VIEW undoes it"
+             (equal (multiple-value-list (to-view batch 110f0 60f0)) '(20f0 20f0)))
+      (reset-batch batch)
+      (draw-text b batch font "Hi 5" 100f0 0f0 2f0 :align :right)
+      (check "text skips spaces and aligns right"
+             (and (= 3 (batch-sprites batch))
+                  (near 100f0 (let ((r (record batch 2))) (+ (first r) (third r)))))))
     (let ((b (make-instance 'fake-backend)) (g (make-instance 'counting-game)))
       (loop repeat 288 do (frame g b (/ 1f0 144f0)))
       (check "about 120 updates in 2 s at 144 Hz" (<= 119 (updates g) 121))

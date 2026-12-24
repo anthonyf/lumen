@@ -17,6 +17,9 @@
    #:draw-sprite #:flush-batch #:reset-batch
    #:float-storage #:make-float-storage #:vref
    #:+floats-per-sprite+
+   #:fit-view #:to-view
+   ;; text and rectangles
+   #:make-font #:draw-text #:draw-rect #:text-width
    ;; shaders
    #:sprite-shader
    ;; game
