@@ -70,6 +70,12 @@
       (flet ((look () (push (list (key-pressed-p b :space) (key-down-p b :space)
                                   (pointer-pressed-p b) (pointer-down-p b))
                             seen)))
+        (note-pointer b 3 4 :down) (note-pointer b 30 40) (note-pointer b 30 40 :up)
+        (check "where the pointer went down is kept when it moves on at once"
+               (and (pointer-pressed-p b)
+                    (= 3 (pointer-pressed-x b)) (= 4 (pointer-pressed-y b))
+                    (= 40 (pointer-y b))))
+        (lumen::end-input b)
         (note-scroll b 1.5) (note-scroll b 1)
         (check "the wheel adds up until an update has seen it"
                (= 2.5 (pointer-scroll b)))
