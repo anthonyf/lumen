@@ -64,9 +64,12 @@ full speed."
         (tick-timers machine)))))
 
 (defun advance (session)
-  "Run for a sixtieth of a second, unless paused or without a program.
-Return true if it ran."
-  (when (and (session-rom session) (not (session-paused-p session)))
+  "Run for a sixtieth of a second, unless paused, without a program, or
+stopped by a fault. Return true if it ran: when it didn't, the timers stood
+still, and whoever plays the sound mustn't take them to be counting."
+  (when (and (session-rom session)
+             (not (session-paused-p session))
+             (not (machine-fault (session-machine session))))
     (run-frame (session-machine session) (session-speed session))
     t))
 
