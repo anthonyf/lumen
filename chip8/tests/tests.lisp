@@ -348,6 +348,20 @@ you keep them."
                       (equal (chip8:screen-rows machine)
                              (uiop:read-file-lines
                               (expected-path "5-quirks-super-chip")))))))
+      (check "a chosen speed stays when the platform changes for a program"
+             ;; 15 is also what suits a CHIP-8, but here it was asked for.
+             (let ((session (make-instance 'chip8:session :speed 15)))
+               (chip8:load-program session (vector #x00 #xFF) "HIGH")
+               (chip8:advance session)
+               (chip8:switch-platform session)
+               (and (eq :super-chip (chip8:session-platform session))
+                    (= 15 (chip8:session-speed session))
+                    (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
+                    (eq :xo-chip (chip8:session-platform session))
+                    (= 15 (chip8:session-speed session))
+                    ;; Choosing a platform is a new start.
+                    (progn (chip8:change-platform session :xo-chip)
+                           (= 200 (chip8:session-speed session))))))
       (check "a program too big for anything else is run as XO-CHIP"
              (let ((session (make-instance 'chip8:session)))
                (and (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
@@ -386,7 +400,12 @@ you keep them."
       (chip8:load-program session (vector #xF0 #x00 #x12 #x34 #x12 #x00) "LONG")
       (check "the debugger lists the address after F000 as an address"
              (equal '("LD I, long" "#1234" "JP #200")
-                    (mapcar #'fourth (chip8:program-rows session 3 0)))))
+                    (mapcar #'fourth (chip8:program-rows session 3 0))))
+      (chip8:step-once session)
+      (check "and also when F000 is just above the first row"
+             ;; PC is 204 now, and one row above it is asked for.
+             (equal '("#1234" "JP #200")
+                    (mapcar #'fourth (chip8:program-rows session 2 1)))))
     (dolist (size '((968f0 584f0) (390f0 800f0)))
       (let* ((backend (make-instance 'fake-backend :width (first size)
                                                    :height (second size)))
@@ -447,12 +466,15 @@ you keep them."
               (lumen:note-key backend :up nil)
               (check "Up moves it back a row" (= (+ start 4) (first-address)))
               (point 200 :down)
-              (point 176 :moved)
+              ;; The last move and the lift come between two updates.
+              (multiple-value-bind (x y)
+                  (lumen:from-view (lumen:game-batch game) 300 176)
+                (lumen:note-pointer backend x y :moved))
               (point 176 :up)
               (check "dragging the listing up three rows shows three rows more"
                      (= (+ start 10) (first-address)))
               (point 110 :down)
-              (loop repeat 20 do (point 290 :moved) (point 110 :up)
+              (loop repeat 20 do (point 290 :moved) (point 290 :up)
                                  (point 110 :down))
               (point 110 :up)
               (check "it stops at the start of memory" (= 0 (first-address)))
