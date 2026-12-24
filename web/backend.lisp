@@ -285,8 +285,10 @@
 
 (defmethod make-sound ((backend web-backend) samples)
   (let* ((audio (or (backend-audio backend)
-                    (setf (backend-audio backend)
-                          (js:new (js:global "AudioContext")))))
+                    ;; The page's sound test needs it too.
+                    (js:set (js:global) "lumenAudio"
+                            (setf (backend-audio backend)
+                                  (js:new (js:global "AudioContext"))))))
          (buffer (js:call audio "createBuffer" 1 (length samples) +sample-rate+))
          (octets (js:from-octets (samples-octets samples))))
     ;; This leaves values up to 32767 in a buffer meant for -1 to 1. PLAY-SOUND
