@@ -11,6 +11,10 @@ so it can move to a repository of its own.
 From lumen's directory, after the setup in its README:
 
     sbcl --load chip8/run.lisp chip8/roms/3-corax+.ch8
+    sbcl --load chip8/run.lisp chip8/roms/8-scrolling.ch8 xo-chip
+
+The second word is the machine to be: `chip-8` if it's left out,
+`super-chip` or `xo-chip`.
 
 The keypad is on `1234`, `QWER`, `ASDF` and `ZXCV`, and can be clicked or
 tapped. Space pauses and continues, Enter runs one instruction, Backspace
@@ -21,13 +25,14 @@ points at, and the program around PC. Each row of the program is two bytes,
 shown also as two rows of pixels, so sprites stand out from instructions.
 
 In a REPL, load `setup.lisp`, then `(asdf:load-system "chip8/desktop")` and
-call `(chip8/desktop:run "chip8/roms/2-ibm-logo.ch8" :speed 15 :paused t)`.
-`:speed` is in instructions per sixtieth of a second.
+call `(chip8/desktop:run "chip8/roms/2-ibm-logo.ch8" :platform :xo-chip
+:speed 15 :paused t)`. `:speed` is in instructions per sixtieth of a second;
+without it, the program runs at a speed that suits the platform.
 
 ## In a browser
 
 `tools/build-web.sh` builds this too, into `build/web/chip8/`. The page has a
-menu of the test ROMs and can open a ROM file of your own, which stays in
+menu of the test ROMs, the three machines and speeds, and can open a ROM file of your own, which stays in
 your browser.
 
 ## Test
@@ -46,10 +51,30 @@ picture, call `(chip8/tests:record)` and look at the difference.
 - `src/game.lisp`: the machine as a lumen game. It decides where things go
   and what they say; lumen does the drawing, input and sound.
 - `src/desktop.lisp`, `src/web.lisp`: the two ways to start it.
-- `roms/`: test ROMs, with their own license. See `roms/README.md`.
+- `roms/`: programs to run, which other people wrote, with their own licenses.
+  See `roms/README.md`. Everything else is under the MIT license, in `LICENSE`
+  at the top of the repository.
 
 ## What it emulates
 
-The original CHIP-8 of the COSMAC VIP, including the behaviour that later
-interpreters changed: see the top of `src/machine.lisp`. SUPER-CHIP and
-XO-CHIP are not supported yet.
+Three machines, chosen when a program is started:
+
+- `chip-8`: the original of the COSMAC VIP, including the behaviour that
+  later interpreters changed.
+- `super-chip`: adds the 128 by 64 screen, scrolling, 16 by 16 sprites, a
+  big font and saved flags. It behaves as modern SUPER-CHIP interpreters do,
+  not as the HP 48 calculators did.
+- `xo-chip`: adds 64 KB of memory, a second drawing plane, which makes four
+  colors, scrolling up, and saving ranges of registers.
+
+Which instructions each has, and how the shared ones differ, is in
+`src/machine.lisp`: see `*platforms*` and the `:on` entries of the table.
+
+`roms/xo-chip/` has 22 games and demos written for XO-CHIP, from the CHIP-8
+Community Archive. The page lists them and runs each at the speed, and with
+the quirks, that it was written for. On a desktop, give `xo-chip` as the
+machine; three of them (Skyward, Super NeatBoy and Super Octo Track XO) want
+a quirk changed, which `programs.json` there says and `chip8:set-quirk` does.
+
+XO-CHIP programs can set a sound pattern and pitch. The machine keeps them,
+but for now every sound is played as the same beep.

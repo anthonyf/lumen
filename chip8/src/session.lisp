@@ -5,13 +5,30 @@
 (in-package #:chip8)
 
 (defclass session ()
-  ((machine :initform (make-machine) :reader session-machine)
+  ((machine :reader session-machine)
    (rom :initform nil :accessor session-rom)
    (title :initform "" :accessor session-title)
-   (speed :initarg :speed :initform 15 :accessor session-speed
-          :documentation "Instructions per sixtieth of a second.")
+   (speed :initarg :speed :initform nil :accessor session-speed
+          :documentation "Instructions per sixtieth of a second. If it isn't
+given, it is what suits the platform.")
    (paused :initarg :paused :initform nil :accessor session-paused-p)
    (steps :initform 0 :accessor session-steps))) ; single steps since a tick
+
+(defmethod initialize-instance :after ((session session)
+                                       &key (platform :chip-8))
+  (setf (slot-value session 'machine) (make-machine :platform platform))
+  (unless (session-speed session)
+    (setf (session-speed session) (platform-speed platform))))
+
+(defun session-platform (session)
+  (machine-platform (session-machine session)))
+
+(defun change-platform (session platform &optional speed)
+  "Make the machine a :CHIP-8, :SUPER-CHIP or :XO-CHIP and start the program
+again, at SPEED or at the speed that suits the platform."
+  (set-platform (session-machine session) platform)
+  (setf (session-speed session) (or speed (platform-speed platform)))
+  (start-over session))
 
 (defun load-program (session rom &optional (title ""))
   "Load ROM, a vector of octets, and start it. If it can't be loaded, return
@@ -47,9 +64,12 @@ full speed."
         (tick-timers machine)))))
 
 (defun advance (session)
-  "Run for a sixtieth of a second, unless paused or without a program.
-Return true if it ran."
-  (when (and (session-rom session) (not (session-paused-p session)))
+  "Run for a sixtieth of a second, unless paused, without a program, or
+stopped by a fault. Return true if it ran: when it didn't, the timers stood
+still, and whoever plays the sound mustn't take them to be counting."
+  (when (and (session-rom session)
+             (not (session-paused-p session))
+             (not (machine-fault (session-machine session))))
     (run-frame (session-machine session) (session-speed session))
     t))
 
@@ -81,7 +101,7 @@ Return true if it ran."
      (list (format nil "I:~A  PC:~A" (hex (machine-i machine) 4)
                    (hex (machine-pc machine) 4))
            (format nil "DT:~A ST:~A SP:~A" (hex (machine-delay machine) 2)
-                   (hex (machine-sound machine) 2) (hex sp 1))
+                   (hex (machine-sound machine) 2) (hex sp 2))
            (format nil "STACK~{ ~A~}"
                    (loop for n from (1- sp) downto (max 0 (- sp 4))
                          collect (hex (svref (machine-stack machine) n) 3)))))))
@@ -91,7 +111,7 @@ Return true if it ran."
   (let ((machine (session-machine session)))
     (loop for row below count
           collect (aref (machine-memory machine)
-                        (logand (+ (machine-i machine) row) #xFFF)))))
+                        (logand (+ (machine-i machine) row) (machine-mask machine))))))
 
 (defvar *assembly* (make-hash-table)
   "Instructions already disassembled. A debugger asks again on every frame.")
@@ -101,6 +121,14 @@ Return true if it ran."
   (or (gethash op *assembly*)
       (setf (gethash op *assembly*) (or (disassemble-instruction op) ""))))
 
+(defun long-load-p (machine address)
+  "Whether XO-CHIP's F000 is at ADDRESS. The two bytes after it are an
+address, not an instruction."
+  (and (eq :xo-chip (machine-platform machine))
+       (<= 0 address (- (memory-size machine) 2))
+       (= #xF0 (aref (machine-memory machine) address))
+       (= 0 (aref (machine-memory machine) (+ address 1)))))
+
 (defun program-rows (session count &optional (before 4))
   "COUNT rows of the program, with PC on row BEFORE where there's room. Each
 is a list: address, the two bytes, the instruction in assembly, and whether
@@ -109,11 +137,26 @@ often sprites, so show the bytes as pixels too."
   (let* ((machine (session-machine session))
          (memory (machine-memory machine))
          (pc (machine-pc machine)))
-    (loop for address from (max (logand pc 1) (- pc (* 2 before))) by 2
+    (loop with start = (max (logand pc 1) (- pc (* 2 before)))
+          ;; Whether the row before was XO-CHIP's F000, which the row above
+          ;; the first may have been. That row can itself be an address that
+          ;; happens to be F000, after an F000 above it, and so on: an odd
+          ;; number of them in a row ends in the instruction.
+          with long = (oddp (loop for above downfrom (- start 2) by 2
+                                  while (long-load-p machine above)
+                                  count t))
+          for address from start by 2
           repeat count
-          while (< (1+ address) +memory-size+)
-          collect (let ((high (aref memory address))
-                        (low (aref memory (1+ address))))
-                    (list address high low
-                          (assembly (logior (ash high 8) low))
-                          (= address pc))))))
+          while (< (1+ address) (memory-size machine))
+          collect (let* ((high (aref memory address))
+                         (low (aref memory (1+ address)))
+                         (word (logior (ash high 8) low)))
+                    (prog1 (list address high low
+                                 ;; F000 is followed by an address, not an
+                                 ;; instruction.
+                                 (if (and long (/= address pc))
+                                     (format nil "#~4,'0X" word)
+                                     (assembly word))
+                                 (= address pc))
+                      (setf long (and (not long)
+                                      (long-load-p machine address))))))))
