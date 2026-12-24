@@ -22,7 +22,7 @@
    ;; text and rectangles
    #:make-font #:draw-text #:draw-rect #:text-width
    ;; buttons and the pointer
-   #:draw-button #:inside-p #:pointer-inside-p #:pointer-in-view #:from-view
+   #:draw-button #:inside-p #:pointer-inside-p #:pressed-inside-p #:pointer-in-view #:from-view
    ;; sound
    #:make-sound #:play-sound #:stop-sound #:synthesize #:tone #:join-samples
    #:samples #:+sample-rate+

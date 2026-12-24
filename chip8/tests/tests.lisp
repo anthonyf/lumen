@@ -501,6 +501,26 @@ you keep them."
                 (lumen:frame game backend lumen:+step+)
                 (check "a drag quicker than an update still moves the listing"
                        (= (+ before 6) (first-address))))
+              ;; A program that needs another machine, and its panel.
+              (chip8:load-program session (vector #x00 #xFF) "HIGH")
+              (setf (chip8:session-paused-p session) nil)
+              (lumen:frame game backend lumen:+step+)
+              (flet ((note (x y state)
+                       (multiple-value-bind (x y)
+                           (lumen:from-view (lumen:game-batch game) x y)
+                         (lumen:note-pointer backend x y state))))
+                ;; Down on the listing, then onto the button and up.
+                (note 300 200 :down) (note 100 110 :moved) (note 100 110 :up)
+                (lumen:frame game backend lumen:+step+)
+                (check "a drag that ends on the switch button doesn't press it"
+                       (eq :chip-8 (chip8:session-platform session)))
+                (note 100 110 :down) (note 100 110 :up)
+                (lumen:frame game backend lumen:+step+)
+                (check "a press on it does"
+                       (eq :super-chip (chip8:session-platform session))))
+              (chip8:change-platform session :chip-8)
+              (chip8:load-program session (rom "2-ibm-logo") "IBM")
+              (chip8:step-once session)
               (point 110 :down)
               (loop repeat 20 do (point 290 :moved) (point 290 :up)
                                  (point 110 :down))
