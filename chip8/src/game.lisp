@@ -126,12 +126,12 @@ NIL."
           ;; A drag moves the listing with the finger.
           ;; It starts where the finger went down, which may not be where
           ;; it is by now.
-          (when (pointer-pressed-p backend)
-            (multiple-value-bind (pressed-x pressed-y)
-                (to-view (game-batch game) (pointer-pressed-x backend)
-                         (pointer-pressed-y backend))
-              (when (inside-p pressed-x pressed-y left top width height)
-                (setf (emulator-drag-y game) pressed-y))))
+          (when (pressed-inside-p backend (game-batch game)
+                                  left top width height)
+            (setf (emulator-drag-y game)
+                  (nth-value 1 (to-view (game-batch game)
+                                        (pointer-pressed-x backend)
+                                        (pointer-pressed-y backend)))))
           (when (emulator-drag-y game)
             (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
               (incf move dragged)
@@ -149,18 +149,21 @@ NIL."
 (defun read-input (game backend)
   (scroll-listing game backend)
   (let ((batch (game-batch game)))
+    ;; A press is for what the pointer went down on, though it may have
+    ;; moved on to something else before this update. Holding a key is for
+    ;; what the pointer is on now.
     (flet ((pointer-on-p (left top width height)
-             (pointer-inside-p backend batch left top width height)))
-      (when (pointer-pressed-p backend)
-        (loop with buttons = (buttons game)
-              for (nil action) in buttons
-              for index from 0
-              do (when (multiple-value-call #'pointer-on-p
-                         (button-rect (length buttons) index))
-                   (act game action))))
-      (when (and (pointer-pressed-p backend)
-                 (chip8:session-needs (emulator-session game))
-                 (multiple-value-call #'pointer-on-p (switch-rect)))
+             (pointer-inside-p backend batch left top width height))
+           (pressed-on-p (left top width height)
+             (pressed-inside-p backend batch left top width height)))
+      (loop with buttons = (buttons game)
+            for (nil action) in buttons
+            for index from 0
+            do (when (multiple-value-call #'pressed-on-p
+                       (button-rect (length buttons) index))
+                 (act game action)))
+      (when (and (chip8:session-needs (emulator-session game))
+                 (multiple-value-call #'pressed-on-p (switch-rect)))
         (act game :switch))
       (loop for (key action) in *shortcuts*
             do (when (key-pressed-p backend key) (act game action)))
@@ -169,7 +172,9 @@ NIL."
         (let ((pointed (and (keypad-shown-p game)
                             (multiple-value-call #'pointer-on-p
                               (key-rect game position)))))
-          (when (and pointed (pointer-pressed-p backend))
+          (when (and (keypad-shown-p game)
+                     (multiple-value-call #'pressed-on-p
+                       (key-rect game position)))
             (setf (emulator-tapped game) position
                   (emulator-tap-left game) 6))
           (chip8:set-key (emulator-machine game) (aref *keypad* position)
