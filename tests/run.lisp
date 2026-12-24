@@ -70,6 +70,25 @@
       (flet ((look () (push (list (key-pressed-p b :space) (key-down-p b :space)
                                   (pointer-pressed-p b) (pointer-down-p b))
                             seen)))
+        (note-pointer b 3 4 :down) (note-pointer b 30 40) (note-pointer b 30 40 :up)
+        (check "where the pointer went down is kept when it moves on at once"
+               (and (pointer-pressed-p b)
+                    (= 3 (pointer-pressed-x b)) (= 4 (pointer-pressed-y b))
+                    (= 40 (pointer-y b))))
+        (lumen::end-input b)
+        (let ((batch (make-batch :capacity 4)))
+          (fit-view batch 200f0 100f0 200f0 100f0)
+          (note-pointer b 10 10 :down) (note-pointer b 150 50) (note-pointer b 150 50 :up)
+          (check "a press counts for where it went down, not where it went"
+                 (and (pressed-inside-p b batch 0 0 20 20)
+                      (not (pressed-inside-p b batch 140 40 20 20))))
+          (lumen::end-input b)
+          (check "and only for one update" (not (pressed-inside-p b batch 0 0 20 20))))
+        (note-scroll b 1.5) (note-scroll b 1)
+        (check "the wheel adds up until an update has seen it"
+               (= 2.5 (pointer-scroll b)))
+        (lumen::end-input b)
+        (check "and then starts again" (zerop (pointer-scroll b)))
         (note-key b :space t) (note-key b :space nil) ; a tap within one frame
         (note-pointer b 3 4 :down)
         (look) (lumen::end-input b)

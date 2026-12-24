@@ -4,6 +4,9 @@
 ;;;;
 ;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. Space pauses and continues,
 ;;;; Enter runs one instruction, Backspace starts the program again.
+;;;;
+;;;; The debugger's listing of the program follows PC until it is scrolled:
+;;;; with the wheel, by dragging it, or with Up, Down, Page Up and Page Down.
 (defpackage #:chip8/game
   (:use #:cl #:lumen)
   (:export #:emulator #:emulator-session))
@@ -21,7 +24,11 @@
    ;; A tap can begin and end between two updates, and a program may need a
    ;; few frames to notice a key. So a tapped key stays down for a moment.
    (tapped :initform nil :accessor emulator-tapped)
-   (tap-left :initform 0 :accessor emulator-tap-left)))
+   (tap-left :initform 0 :accessor emulator-tap-left)
+   ;; Where a drag on the listing was last, and what the wheel has turned
+   ;; that didn't make a whole row yet.
+   (drag-y :initform nil :accessor emulator-drag-y)
+   (wheel :initform 0f0 :accessor emulator-wheel)))
 
 (defun emulator-machine (game)
   (chip8:session-machine (emulator-session game)))
@@ -68,8 +75,28 @@
   (let ((width (/ (- 256f0 (* 4f0 (1- count))) count)))
     (values (+ +margin+ (* index (+ width 4f0))) +buttons-top+ width 20f0)))
 
+(defun switch-rect ()
+  "The button over the screen that changes to the platform a program needs."
+  (values (+ +margin+ 38f0) (+ +screen-top+ 78f0) 180f0 24f0))
+
 (defun keypad-shown-p (game)
   (not (and (emulator-portrait-p game) (emulator-debugging-p game))))
+
+(defconstant +row+ 8f0 "The height of a row of the program listing.")
+
+(defun debugger-place (game)
+  "Left, top, and how many lines of text there is room for, or NIL if the
+debugger isn't shown."
+  (cond ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 29))
+        ((emulator-debugging-p game) (values +margin+ +keys-top+ 26))))
+
+(defun listing-rect (game)
+  "Left, top, width, height and number of rows of the program listing, or
+NIL."
+  (multiple-value-bind (left top lines) (debugger-place game)
+    (when left
+      (let ((rows (- lines 9)))
+        (values left (+ top 72f0) 200f0 (* +row+ rows) rows)))))
 
 ;;; --- Update -------------------------------------------------------------
 
@@ -79,20 +106,65 @@
       (:pause (chip8:toggle-pause session))
       (:step (chip8:step-once session))
       (:reset (chip8:start-over session))
+      (:switch (chip8:switch-platform session))
       (:debug (setf (emulator-debugging-p game)
                     (not (emulator-debugging-p game)))))))
 
+(defun scroll-listing (game backend)
+  "Move the program listing by the wheel, a drag or the keys."
+  (multiple-value-bind (left top width height rows) (listing-rect game)
+    (if (null left)
+        (setf (emulator-drag-y game) nil)
+        (let ((session (emulator-session game))
+              (y (nth-value 1 (pointer-in-view backend (game-batch game))))
+              (move 0))
+          ;; The wheel, in whole rows; the rest waits for the next update.
+          (incf (emulator-wheel game) (pointer-scroll backend))
+          (multiple-value-bind (whole rest) (truncate (emulator-wheel game))
+            (incf move whole)
+            (setf (emulator-wheel game) rest))
+          ;; A drag moves the listing with the finger.
+          ;; It starts where the finger went down, which may not be where
+          ;; it is by now.
+          (when (pressed-inside-p backend (game-batch game)
+                                  left top width height)
+            (setf (emulator-drag-y game)
+                  (nth-value 1 (to-view (game-batch game)
+                                        (pointer-pressed-x backend)
+                                        (pointer-pressed-y backend)))))
+          (when (emulator-drag-y game)
+            (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
+              (incf move dragged)
+              (decf (emulator-drag-y game) (* dragged +row+))))
+          ;; The finger may have moved and lifted since the last update, so
+          ;; the drag ends only after its last move was taken.
+          (unless (pointer-down-p backend)
+            (setf (emulator-drag-y game) nil))
+          (loop for (key amount) in `((:up -1) (:down 1) (:page-up ,(- rows))
+                                      (:page-down ,rows))
+                do (when (key-pressed-p backend key) (incf move amount)))
+          (unless (zerop move)
+            (chip8:scroll-program session move))))))
+
 (defun read-input (game backend)
+  (scroll-listing game backend)
   (let ((batch (game-batch game)))
+    ;; A press is for what the pointer went down on, though it may have
+    ;; moved on to something else before this update. Holding a key is for
+    ;; what the pointer is on now.
     (flet ((pointer-on-p (left top width height)
-             (pointer-inside-p backend batch left top width height)))
-      (when (pointer-pressed-p backend)
-        (loop with buttons = (buttons game)
-              for (nil action) in buttons
-              for index from 0
-              do (when (multiple-value-call #'pointer-on-p
-                         (button-rect (length buttons) index))
-                   (act game action))))
+             (pointer-inside-p backend batch left top width height))
+           (pressed-on-p (left top width height)
+             (pressed-inside-p backend batch left top width height)))
+      (loop with buttons = (buttons game)
+            for (nil action) in buttons
+            for index from 0
+            do (when (multiple-value-call #'pressed-on-p
+                       (button-rect (length buttons) index))
+                 (act game action)))
+      (when (and (chip8:session-needs (emulator-session game))
+                 (multiple-value-call #'pressed-on-p (switch-rect)))
+        (act game :switch))
       (loop for (key action) in *shortcuts*
             do (when (key-pressed-p backend key) (act game action)))
       (when (plusp (emulator-tap-left game)) (decf (emulator-tap-left game)))
@@ -100,7 +172,9 @@
         (let ((pointed (and (keypad-shown-p game)
                             (multiple-value-call #'pointer-on-p
                               (key-rect game position)))))
-          (when (and pointed (pointer-pressed-p backend))
+          (when (and (keypad-shown-p game)
+                     (multiple-value-call #'pressed-on-p
+                       (key-rect game position)))
             (setf (emulator-tapped game) position
                   (emulator-tap-left game) 6))
           (chip8:set-key (emulator-machine game) (aref *keypad* position)
@@ -195,6 +269,21 @@ is 4 units, or 2 on the 128 by 64 screen."
                            (* size (- x start)) size
                            (aref *planes* color)))))))))
 
+(defun draw-needs (session)
+  "Over the screen, say that the program is for another platform, with a
+button that changes to it."
+  (let ((title (chip8:platform-title (chip8:session-needs session))))
+    (rect (+ +margin+ 16) (+ +screen-top+ 20) 224 92 *key*)
+    (say (format nil "THIS PROGRAM NEEDS ~A." title)
+         (+ +margin+ 128) (+ +screen-top+ 34) *text* :align :center)
+    (say (format nil "THIS MACHINE IS A ~A."
+                 (chip8:platform-title (chip8:session-platform session)))
+         (+ +margin+ 128) (+ +screen-top+ 50) *dim* :align :center)
+    (multiple-value-bind (x y width height) (switch-rect)
+      (draw-button *backend* (game-batch *game*) (emulator-font *game*)
+                   (format nil "SWITCH TO ~A" title) x y width height
+                   :face *lit* :ink *dark*))))
+
 (defun draw-controls (game)
   (let ((buttons (buttons game)))
     (loop for (label) in buttons
@@ -217,7 +306,8 @@ is 4 units, or 2 on the 128 by 64 screen."
 
 (defun draw-debugger (session left top lines)
   "Registers and stack, with the sprite at I beside them, then the program
-around PC. LINES is how many lines of text there is room for."
+around PC, or from where it was scrolled to. LINES is how many lines of text
+there is room for."
   (loop for line in (chip8:register-lines session)
         for y from top by 9
         do (say line left y *text*))
@@ -226,14 +316,24 @@ around PC. LINES is how many lines of text there is room for."
         do (draw-bits byte (+ left 160) y))
   (loop for (address high low assembly current)
           in (chip8:program-rows session (- lines 9))
-        for y from (+ top 72) by 8
+        for y from (+ top 72) by +row+
         do (when current
              (rect (- left 2) (- y 1) 148 9 *key*))
            (say (concatenate 'string (chip8:hex address 3) " "
                              (chip8:hex high 2) (chip8:hex low 2) " " assembly)
                 left y (if current *lit* *dim*))
            (draw-bits high (+ left 160) y)
-           (draw-bits low (+ left 160) (+ y 4))))
+           (draw-bits low (+ left 160) (+ y 4)))
+  ;; A mark for where the listing is in memory, lit once it was scrolled.
+  (let* ((rows (- lines 9))
+         (height (* +row+ rows))
+         (size (chip8:memory-size (chip8:session-machine session)))
+         (start (first (first (chip8:program-rows session 1)))))
+    (rect (+ left 152) (+ top 72) 2 height *dark*)
+    (when start
+      (rect (+ left 152)
+            (+ top 72 (* (- height 6) (/ start (float size 1f0))))
+            2 6 (if (chip8:session-view session) *lit* *dim*)))))
 
 (defmethod render ((game emulator) backend width height alpha)
   (declare (ignore alpha))
@@ -254,8 +354,7 @@ around PC. LINES is how many lines of text there is room for."
          264 12 (if (chip8:machine-fault machine) *alarm* *dim*)
          :align :right)
     (draw-screen machine)
+    (when (chip8:session-needs session) (draw-needs session))
     (draw-controls game)
-    (cond ((not (emulator-portrait-p game))
-           (draw-debugger session 276 +screen-top+ 29))
-          ((emulator-debugging-p game)
-           (draw-debugger session +margin+ +keys-top+ 26)))))
+    (multiple-value-bind (left top lines) (debugger-place game)
+      (when left (draw-debugger session left top lines)))))

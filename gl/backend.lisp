@@ -94,6 +94,11 @@ given it any other way.")
   (declare (ignore window))
   (note-pointer *backend* x y))
 
+(glfw:def-scroll-callback on-scroll (window x y)
+  (declare (ignore window x))
+  ;; GLFW counts up for a wheel turned away from you, which moves back.
+  (note-scroll *backend* (- y)))
+
 (glfw:def-window-focus-callback on-focus (window focused)
   (declare (ignore window))
   (unless focused (release-all *backend*)))
@@ -102,6 +107,7 @@ given it any other way.")
   (glfw:set-key-callback 'on-key)
   (glfw:set-mouse-button-callback 'on-mouse-button)
   (glfw:set-cursor-position-callback 'on-cursor-move)
+  (glfw:set-scroll-callback 'on-scroll)
   (glfw:set-window-focus-callback 'on-focus))
 
 ;;; --- Protocol -----------------------------------------------------------

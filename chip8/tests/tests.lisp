@@ -150,10 +150,10 @@ you keep them."
                  always (equal pattern (chip8:instruction-pattern op))))
     (check "those lists cover the whole table"
            (= 50 (length chip8:*instructions*)))
-    (check "an instruction is unknown on a platform that doesn't have it"
-           (and (search "Unknown instruction 00FF"
+    (check "a platform stops at another's instruction, and says whose it is"
+           (and (search "00FF needs SUPER-CHIP"
                         (chip8:machine-fault (ran :chip-8 #x00 #xFF)))
-                (search "Unknown instruction F000"
+                (search "F000 needs XO-CHIP"
                         (chip8:machine-fault (ran :super-chip #xF0 #x00 #x12 #x34)))
                 (null (chip8:machine-fault (ran :super-chip #x00 #xFF #x12 #x02)))))
     (check "XO-CHIP has 64 KB, and F000 loads a long address into I"
@@ -320,9 +320,60 @@ you keep them."
                   (= 7 (chip8:session-speed
                         (make-instance 'chip8:session :platform :xo-chip
                                                       :speed 7)))))
+      (check "the listing stops at the end of memory"
+             (progn (chip8:scroll-program session 100000)
+                    (prog1 (equal '(#xFFE) (mapcar #'first (chip8:program-rows session 8)))
+                      (chip8:follow-program session))))
+      (check "a session says which platform a program turns out to need"
+             ;; The quirks test, told to test SUPER-CHIP, on a CHIP-8.
+             (let* ((session (make-instance 'chip8:session))
+                    (machine (chip8:session-machine session)))
+               (chip8:load-program session (rom "5-quirks") "QUIRKS")
+               (setf (aref (chip8:machine-memory machine) #x1FF) 2)
+               (loop repeat 600 do (chip8:advance session))
+               (and (eq :chip-8 (chip8:session-platform session))
+                    (eq :super-chip (chip8:session-needs session))
+                    (search "needs SUPER-CHIP" (chip8:status session))
+                    ;; It changes only when asked to, and starts again.
+                    (chip8:switch-platform session)
+                    (eq :super-chip (chip8:session-platform session))
+                    (null (chip8:session-needs session))
+                    (= 30 (chip8:session-speed session))
+                    (progn
+                      (setf (aref (chip8:machine-memory machine) #x1FF) 2)
+                      (loop repeat 600 do (chip8:advance session))
+                      (equal (chip8:screen-rows machine)
+                             (uiop:read-file-lines
+                              (expected-path "5-quirks-super-chip")))))))
+      (check "a chosen speed stays when the platform changes for a program"
+             ;; 15 is also what suits a CHIP-8, but here it was asked for.
+             (let ((session (make-instance 'chip8:session :speed 15)))
+               (chip8:load-program session (vector #x00 #xFF) "HIGH")
+               (chip8:advance session)
+               (chip8:switch-platform session)
+               (and (eq :super-chip (chip8:session-platform session))
+                    (= 15 (chip8:session-speed session))
+                    (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
+                    (eq :xo-chip (chip8:session-platform session))
+                    (= 15 (chip8:session-speed session))
+                    ;; Choosing a platform is a new start.
+                    (progn (chip8:change-platform session :xo-chip)
+                           (= 200 (chip8:session-speed session))))))
+      (check "a program that couldn't be loaded needs no platform"
+             (let ((session (make-instance 'chip8:session)))
+               (chip8:load-program session (vector #x00 #xFF) "HIGH")
+               (chip8:advance session)
+               (and (eq :super-chip (chip8:session-needs session))
+                    (not (chip8:load-program session (make-array 70000)))
+                    (null (chip8:session-needs session)))))
+      (check "a program too big for anything else is run as XO-CHIP"
+             (let ((session (make-instance 'chip8:session)))
+               (and (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
+                    (eq :xo-chip (chip8:session-platform session))
+                    (= 200 (chip8:session-speed session)))))
       (check "a session refuses a ROM that doesn't fit, and says why"
-             (and (not (chip8:load-program session (make-array 4000)))
-                  (search "4000" (chip8:session-title session))))
+             (and (not (chip8:load-program session (make-array 70000)))
+                  (search "70000" (chip8:session-title session))))
       (chip8:load-program session (rom "2-ibm-logo") "IBM")
       (chip8:step-once session)
       (chip8:step-once session)
@@ -408,6 +459,77 @@ you keep them."
                     (not (chip8:key-down-p machine 2))))
         (loop repeat 6 do (lumen:frame game backend lumen:+step+))
         (check "and then lets go" (not (chip8:key-down-p machine 1)))
+        ;; The program is paused at 202, and the debugger is shown when it
+        ;; is beside the game.
+        (when (> (first size) (second size))
+          (flet ((first-address ()
+                   (first (first (chip8:program-rows session 1))))
+                 (point (y state)
+                   (multiple-value-bind (x y)
+                       (lumen:from-view (lumen:game-batch game) 300 y)
+                     (lumen:note-pointer backend x y state))
+                   (lumen:frame game backend lumen:+step+)))
+            (let ((start (first-address)))
+              (lumen:note-scroll backend 2.5)
+              (lumen:frame game backend lumen:+step+)
+              (lumen:note-scroll backend 0.5)
+              (lumen:frame game backend lumen:+step+)
+              (check "the wheel scrolls the listing, and parts of a row add up"
+                     (= (+ start 6) (first-address)))
+              (lumen:note-key backend :up t)
+              (lumen:frame game backend lumen:+step+)
+              (lumen:note-key backend :up nil)
+              (check "Up moves it back a row" (= (+ start 4) (first-address)))
+              (point 200 :down)
+              ;; The last move and the lift come between two updates.
+              (multiple-value-bind (x y)
+                  (lumen:from-view (lumen:game-batch game) 300 176)
+                (lumen:note-pointer backend x y :moved))
+              (point 176 :up)
+              (check "dragging the listing up three rows shows three rows more"
+                     (= (+ start 10) (first-address)))
+              ;; Down, a move and up, all between two updates.
+              (let ((before (first-address)))
+                (flet ((note (y state)
+                         (multiple-value-bind (x y)
+                             (lumen:from-view (lumen:game-batch game) 300 y)
+                           (lumen:note-pointer backend x y state))))
+                  (note 200 :down) (note 176 :moved) (note 176 :up))
+                (lumen:frame game backend lumen:+step+)
+                (check "a drag quicker than an update still moves the listing"
+                       (= (+ before 6) (first-address))))
+              ;; A program that needs another machine, and its panel.
+              (chip8:load-program session (vector #x00 #xFF) "HIGH")
+              (setf (chip8:session-paused-p session) nil)
+              (lumen:frame game backend lumen:+step+)
+              (flet ((note (x y state)
+                       (multiple-value-bind (x y)
+                           (lumen:from-view (lumen:game-batch game) x y)
+                         (lumen:note-pointer backend x y state))))
+                ;; Down on the listing, then onto the button and up.
+                (note 300 200 :down) (note 100 110 :moved) (note 100 110 :up)
+                (lumen:frame game backend lumen:+step+)
+                (check "a drag that ends on the switch button doesn't press it"
+                       (eq :chip-8 (chip8:session-platform session)))
+                (note 100 110 :down) (note 100 110 :up)
+                (lumen:frame game backend lumen:+step+)
+                (check "a press on it does"
+                       (eq :super-chip (chip8:session-platform session))))
+              (chip8:change-platform session :chip-8)
+              (chip8:load-program session (rom "2-ibm-logo") "IBM")
+              (chip8:step-once session)
+              (point 110 :down)
+              (loop repeat 20 do (point 290 :moved) (point 290 :up)
+                                 (point 110 :down))
+              (point 110 :up)
+              (check "it stops at the start of memory" (= 0 (first-address)))
+              (lumen:note-key backend :enter nil) ; it was left held above
+              (lumen:note-key backend :enter t)
+              (lumen:frame game backend lumen:+step+)
+              (check "a step brings the listing back to PC"
+                     (and (null (chip8:session-view session))
+                          (= #x204 (chip8:machine-pc machine))
+                          (= (+ start 2) (first-address)))))))
         (lumen:note-key backend :v t)
         (lumen:note-key backend :v nil)
         (lumen:frame game backend lumen:+step+)

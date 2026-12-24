@@ -7,8 +7,9 @@
    ;; input
    #:backend #:key-down-p #:key-pressed-p
    #:pointer-x #:pointer-y
-   #:pointer-down-p #:pointer-pressed-p #:pointer-moved-p
-   #:note-key #:note-pointer #:release-all
+   #:pointer-down-p #:pointer-pressed-p #:pointer-moved-p #:pointer-scroll
+   #:pointer-pressed-x #:pointer-pressed-y
+   #:note-key #:note-pointer #:note-scroll #:release-all
    ;; textures
    #:texture #:new-texture #:texture-id #:texture-width #:texture-height
    ;; batching
@@ -21,7 +22,7 @@
    ;; text and rectangles
    #:make-font #:draw-text #:draw-rect #:text-width
    ;; buttons and the pointer
-   #:draw-button #:inside-p #:pointer-inside-p #:pointer-in-view #:from-view
+   #:draw-button #:inside-p #:pointer-inside-p #:pressed-inside-p #:pointer-in-view #:from-view
    ;; sound
    #:make-sound #:play-sound #:synthesize #:tone #:join-samples
    #:samples #:+sample-rate+

@@ -103,13 +103,15 @@
     await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = '';
     // The platform as it comes, with the speed that suits it, unless the
-    // address chose a speed. This also undoes what a program changed.
-    function choosePlatform() {
-      globalThis.chip8Platform(now.platform);
+    // address chose a speed. This also undoes what a program changed. The
+    // listed programs are for XO-CHIP, whatever the address says; a file of
+    // your own gets the platform that the address says.
+    function choosePlatform(platform) {
+      globalThis.chip8Platform(platform);
       if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
     }
-    choosePlatform();
-    if (program && now.platform === 'xo-chip') {
+    choosePlatform(program ? 'xo-chip' : now.platform);
+    if (program) {
       if (!Number(now.speed)) globalThis.chip8Speed(program.speed);
       for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
     }
@@ -127,9 +129,13 @@
     }
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
-      // A file of your own gets none of the listed program's speed or quirks.
-      if (file) choosePlatform();
-      if (file) load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
+      if (file) {
+        load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
+        // A file of your own gets none of the listed program's speed or
+        // quirks, and the platform that the address says. This comes after
+        // the load, as it starts again whichever program is loaded.
+        choosePlatform(now.platform);
+      }
       document.querySelector('details').open = false;
     };
   } catch (error) {
