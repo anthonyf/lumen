@@ -1,0 +1,25 @@
+#!/bin/sh
+# Build the browser emulator into a directory (default: build/web/chip8).
+# CLYSM is a checkout of https://github.com/cxxxr/clysm (default: ../clysm).
+set -e
+cd "$(dirname "$0")/.."
+CLYSM=${CLYSM:-../clysm}
+if [ ! -x "$CLYSM/bin/clysm" ]; then
+  echo "No Clysm at $CLYSM. Set CLYSM to your checkout of it." >&2
+  exit 1
+fi
+out=${1:-build/web/chip8}
+mkdir -p "$out/host/web" "$out/roms"
+# See tools/build-web.sh for why these are set.
+export CLYSM_SYSTEM_FASLS=0
+export XDG_CACHE_HOME="$PWD/build/cache/chip8"
+# Without flock (macOS), Clysm's launcher waits for a build slot by starting
+# itself again, for ever. Saying that we hold the slot skips the wait.
+command -v flock > /dev/null 2>&1 || export CLYSM_SLOTS_HELD=compile
+"$CLYSM/bin/clysm" build --asd "$PWD/lumen.asd" --asd "$PWD/chip8/chip8.asd" \
+  --system chip8/web --shake --eval '(chip8/web:main)' -o "$PWD/$out/chip8.wasm"
+cp "$CLYSM/host/common.mjs" "$CLYSM/host/jsffi.mjs" "$out/host/"
+cp "$CLYSM/host/web/clysm.mjs" "$out/host/web/"
+cp chip8/web/index.html "$out/"
+cp chip8/roms/*.ch8 "$out/roms/"
+echo "Built $out."
