@@ -24,17 +24,18 @@
 <script type="module">
   import { loadClysm } from './host/web/clysm.mjs';
   const info = document.getElementById('info');
+  let output = '';   // what Lisp printed, which holds the reason if it stops
   try {
     const response = await fetch('lumen.wasm');
     if (!response.ok) throw new Error(`lumen.wasm: HTTP ${response.status}`);
-    await loadClysm(await response.arrayBuffer(), (text) => console.log(text));
+    await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = 'Running';
     setInterval(() => {
       const s = globalThis.lumenStats;
       if (s) info.textContent = `${s.fps.toFixed(0)} fps, ${s.cpuMs.toFixed(2)} ms of Lisp per frame`;
     }, 500);
   } catch (error) {
-    info.textContent = `Could not start: ${error.message}`;
+    info.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
     throw error;
   }
 </script>
