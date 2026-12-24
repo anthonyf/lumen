@@ -11,12 +11,16 @@
       (read-sequence rom in)
       rom)))
 
-(defun run (path &rest options &key (speed 15) paused &allow-other-keys)
-  "Run the ROM at PATH. SPEED is in instructions per sixtieth of a second,
-and PAUSED starts it stopped at its first instruction. Other options go to
-LUMEN/GL:RUN."
-  (let ((session (make-instance 'chip8:session :speed speed :paused paused))
+(defun run (path &rest options
+            &key (platform :chip-8) speed paused &allow-other-keys)
+  "Run the ROM at PATH. PLATFORM is :CHIP-8, :SUPER-CHIP or :XO-CHIP. SPEED
+is in instructions per sixtieth of a second, and is what suits the platform
+if it isn't given. PAUSED starts the program stopped at its first
+instruction. Other options go to LUMEN/GL:RUN."
+  (let ((session (make-instance 'chip8:session :platform platform :speed speed
+                                               :paused paused))
         (options (copy-list options)))
+    (remf options :platform)
     (remf options :speed)
     (remf options :paused)
     (chip8:load-program session (read-rom path) (pathname-name path))

@@ -21,26 +21,42 @@
 
 (defparameter *screens*
   ;; name of the picture, ROM, frames to run, then options:
-  ;;   :choice  what to put at address 1FF, where these ROMs look for a menu
-  ;;            choice so that they can run unattended
-  ;;   :keys    (frame key down-p) events
+  ;;   :platform  :CHIP-8 unless given
+  ;;   :choice    what to put at address 1FF, where these ROMs look for a
+  ;;              menu choice so that they can run unattended
+  ;;   :keys      (frame key down-p) events
   '(("1-chip8-logo" "1-chip8-logo" 60)
     ("2-ibm-logo" "2-ibm-logo" 60)
     ("3-corax+" "3-corax+" 300)
     ("4-flags" "4-flags" 400)
-    ("5-quirks" "5-quirks" 600 :choice 1)          ; 1 is the original CHIP-8
+    ("5-quirks" "5-quirks" 600 :choice 1)
     ("6-keypad-wait" "6-keypad" 300 :choice 3      ; 3 is the FX0A test
-     :keys ((100 7 t) (130 7 nil)))))
+     :keys ((100 7 t) (130 7 nil)))
+    ;; The later platforms must still pass the tests of what they share.
+    ("3-corax+" "3-corax+" 300 :platform :super-chip)
+    ("3-corax+" "3-corax+" 300 :platform :xo-chip)
+    ("4-flags" "4-flags" 400 :platform :super-chip)
+    ("4-flags" "4-flags" 400 :platform :xo-chip)
+    ;; The quirks test's choices are 1 CHIP-8, 2 SUPER-CHIP, 3 XO-CHIP.
+    ("5-quirks-super-chip" "5-quirks" 600 :platform :super-chip :choice 2)
+    ("5-quirks-xo-chip" "5-quirks" 600 :platform :xo-chip :choice 3)
+    ;; The scrolling test's are 1 and 3 for SUPER-CHIP on the small and the
+    ;; large screen, and 4 and 5 for XO-CHIP. (2 is for a SUPER-CHIP 1.1
+    ;; that scrolled the small screen by half pixels, which this isn't.)
+    ("8-scrolling-super-chip-low" "8-scrolling" 600 :platform :super-chip :choice 1)
+    ("8-scrolling-super-chip-high" "8-scrolling" 600 :platform :super-chip :choice 3)
+    ("8-scrolling-xo-chip-low" "8-scrolling" 600 :platform :xo-chip :choice 4)
+    ("8-scrolling-xo-chip-high" "8-scrolling" 600 :platform :xo-chip :choice 5)))
 
-(defun play (rom-name frames &key choice keys)
+(defun play (rom-name frames &key (platform :chip-8) choice keys)
   "Run a ROM on a new machine for FRAMES frames, and return the machine."
-  (let ((machine (chip8:make-machine)))
+  (let ((machine (chip8:make-machine :platform platform)))
     (chip8:load-rom machine (rom rom-name))
     (when choice (setf (aref (chip8:machine-memory machine) #x1FF) choice))
     (dotimes (frame frames machine)
       (loop for (at key down-p) in keys
             do (when (= at frame) (chip8:set-key machine key down-p)))
-      (chip8:run-frame machine 15))))
+      (chip8:run-frame machine (chip8:platform-speed platform)))))
 
 (defun expected-path (name)
   (project-file (format nil "tests/expected/~A.txt" name)))
@@ -55,8 +71,17 @@ you keep them."
                      (chip8:screen-rows (apply #'play rom-name frames options))))))
 
 (defun machine-with (&rest octets)
-  "A machine whose program is OCTETS."
+  "A CHIP-8 whose program is OCTETS."
   (chip8:load-rom (chip8:make-machine) (coerce octets 'vector)))
+
+(defun ran (platform &rest octets)
+  "A machine of PLATFORM after it ran the program OCTETS for a frame."
+  (chip8:run-frame (chip8:load-rom (chip8:make-machine :platform platform)
+                                   (coerce octets 'vector))
+                   100))
+
+(defun register (machine number)
+  (aref (chip8:machine-v machine) number))
 
 ;;; A lumen backend that draws nothing, for running the whole game.
 (defclass fake-backend (lumen:backend)
@@ -87,7 +112,8 @@ you keep them."
           do (let* ((machine (apply #'play rom-name frames options))
                     (rows (chip8:screen-rows machine))
                     (expected (uiop:read-file-lines (expected-path name))))
-               (check (format nil "~A draws the expected screen" name)
+               (check (format nil "~A draws the expected screen~@[ on ~A~]"
+                              name (getf options :platform))
                       (and (null (chip8:machine-fault machine))
                            (equal rows expected)))
                (unless (equal rows expected)
@@ -113,8 +139,110 @@ you keep them."
                         (#xFA29 "FX29") (#xFB33 "FX33") (#xFC55 "FX55")
                         (#xFD65 "FX65"))
                  always (equal pattern (chip8:instruction-pattern op))))
-    (check "that list covers the whole table"
-           (= 34 (length chip8:*instructions*)))
+    (check "and so are the later platforms' instructions"
+           (loop for (op pattern)
+                   in '((#x00C5 "00CN") (#x00D5 "00DN") (#x00FB "00FB")
+                        (#x00FC "00FC") (#x00FD "00FD") (#x00FE "00FE")
+                        (#x00FF "00FF") (#x5122 "5XY2") (#x5123 "5XY3")
+                        (#xF000 "F000") (#xF301 "FX01") (#xF002 "F002")
+                        (#xF130 "FX30") (#xF13A "FX3A") (#xF175 "FX75")
+                        (#xF185 "FX85"))
+                 always (equal pattern (chip8:instruction-pattern op))))
+    (check "those lists cover the whole table"
+           (= 50 (length chip8:*instructions*)))
+    (check "an instruction is unknown on a platform that doesn't have it"
+           (and (search "Unknown instruction 00FF"
+                        (chip8:machine-fault (ran :chip-8 #x00 #xFF)))
+                (search "Unknown instruction F000"
+                        (chip8:machine-fault (ran :super-chip #xF0 #x00 #x12 #x34)))
+                (null (chip8:machine-fault (ran :super-chip #x00 #xFF #x12 #x02)))))
+    (check "XO-CHIP has 64 KB, and F000 loads a long address into I"
+           (let ((machine (ran :xo-chip #xF0 #x00 #xAB #xCD #x12 #x04)))
+             (and (= 65536 (chip8:memory-size machine))
+                  (= #xABCD (chip8:machine-i machine))
+                  (= #x204 (chip8:machine-pc machine)))))
+    (check "a skip over F000 skips all four bytes"
+           ;; SE V0, #00; LD I, long #1234; LD V1, #01; then loop
+           (let ((machine (ran :xo-chip #x30 #x00 #xF0 #x00 #x12 #x34
+                               #x61 #x01 #x12 #x08)))
+             (and (= 1 (register machine 1))
+                  (= 0 (chip8:machine-i machine)))))
+    (check "5XY2 and 5XY3 store and load a range of registers, either way round"
+           ;; V1 = 11, V2 = 22, V3 = 33; I = 300; SAVE V3 - V1; LOAD V4 - V6
+           (let ((machine (ran :xo-chip #x61 #x11 #x62 #x22 #x63 #x33 #xA3 #x00
+                               #x53 #x12 #x54 #x63 #x12 #x0C)))
+             (and (equal '(#x33 #x22 #x11)
+                         (coerce (subseq (chip8:machine-memory machine) #x300 #x303)
+                                 'list))
+                  (equal '(#x33 #x22 #x11)
+                         (list (register machine 4) (register machine 5)
+                               (register machine 6)))
+                  (= #x300 (chip8:machine-i machine)))))
+    (check "the planes are drawn on separately, and make four colors"
+           ;; I = font 0; PLANE 1, draw at 0,0; PLANE 2, draw at 2,0; PLANE 3
+           ;; and CLS would clear both, so stop before that.
+           (let ((machine (ran :xo-chip #xA0 #x50 #xF1 #x01 #xD0 #x05
+                               #x62 #x02 #xF2 #x01 #xD2 #x05 #x12 #x0C)))
+             (equal "##@@oo.." (subseq (first (chip8:screen-rows machine)) 0 8))))
+    (check "CLS and scrolling leave the other plane alone"
+           ;; As above, then with plane 2 still chosen: SCD 1; PLANE 1; CLS.
+           (let ((machine (ran :xo-chip #xA0 #x50 #xF1 #x01 #xD0 #x05
+                               #x62 #x02 #xF2 #x01 #xD2 #x05
+                               #x00 #xC1 #xF1 #x01 #x00 #xE0 #x12 #x12)))
+             (and (equal "........" (subseq (first (chip8:screen-rows machine)) 0 8))
+                  (equal "..oooo.." (subseq (second (chip8:screen-rows machine)) 0 8)))))
+    (check "a sprite with both planes chosen takes two sprites from memory"
+           ;; I = font 0; PLANE 3; draw 5 rows: font 0 in plane 1, 1 in plane 2
+           (let ((machine (ran :xo-chip #xA0 #x50 #xF3 #x01 #xD0 #x05 #x12 #x06)))
+             (equal '("##@#...." "#oo#....")
+                    (mapcar (lambda (row) (subseq row 0 8))
+                            (subseq (chip8:screen-rows machine) 0 2)))))
+    (check "the large screen, 16 by 16 sprites and the big font"
+           ;; HIGH; V0 = 7; LD HF, V0; draw 10 rows at 120,0; then at I = 300
+           ;; (all zero but for what we put there) draw 16 by 16.
+           (let ((machine (ran :super-chip #x00 #xFF #x60 #x07 #xF0 #x30
+                               #x61 #x78 #xD1 #x2A #x12 #x0A)))
+             (and (= 128 (chip8:machine-width machine))
+                  (= 64 (chip8:machine-height machine))
+                  (equal "########" (subseq (first (chip8:screen-rows machine)) 120))
+                  (equal "......##" (subseq (third (chip8:screen-rows machine)) 120)))))
+    (check "sprites clip on SUPER-CHIP and wrap on XO-CHIP"
+           ;; I = font 0; V0 = 62; draw 5 rows at 62,0
+           (flet ((first-row (platform)
+                    (first (chip8:screen-rows
+                            (ran platform #xA0 #x50 #x60 #x3E #xD0 #x15
+                                 #x12 #x06)))))
+             (and (equal "##" (subseq (first-row :super-chip) 62))
+                  (equal ".." (subseq (first-row :super-chip) 0 2))
+                  (equal "##" (subseq (first-row :xo-chip) 0 2)))))
+    (check "a quirk can be changed for one program, until the platform is set"
+           (let ((machine (chip8:make-machine :platform :xo-chip)))
+             (flet ((wrapped-p ()
+                      ;; I = font 0; V0 = 62; draw 5 rows at 62,0
+                      (chip8:load-rom machine (vector #xA0 #x50 #x60 #x3E
+                                                      #xD0 #x15 #x12 #x06))
+                      (chip8:run-frame machine 10)
+                      (= 1 (chip8:pixel machine 0 0))))
+               (and (wrapped-p)
+                    (chip8:set-quirk machine "sprites-clip" t)
+                    (not (wrapped-p))
+                    (not (chip8:set-quirk machine "no-such-quirk" t))
+                    (progn (chip8:set-platform machine :xo-chip)
+                           (wrapped-p))))))
+    (check "the flags outlast a reset, and EXIT stops the machine"
+           ;; V0 = 5A; LD R, V0; EXIT
+           (let ((machine (ran :super-chip #x60 #x5A #xF0 #x75 #x00 #xFD)))
+             (and (search "ended" (chip8:machine-fault machine))
+                  (progn (chip8:reset machine)
+                         (= #x5A (aref (chip8:machine-flags machine) 0))))))
+    (check "XO-CHIP's sound and pitch are kept for whoever plays them"
+           ;; I = 208; AUDIO; V0 = 70; PITCH V0; loop; then the pattern
+           (let ((machine (ran :xo-chip #xA2 #x0A #xF0 #x02 #x60 #x70 #xF0 #x3A
+                               #x12 #x08 #xAA #x55)))
+             (and (= #x70 (chip8:machine-pitch machine))
+                  (equal '(#xAA #x55)
+                         (coerce (subseq (chip8:machine-pattern machine) 0 2)
+                                 'list)))))
     (check "disassembly fills in the operands"
            (and (equal "ADD V3, V4" (chip8:disassemble-instruction #x8344))
                 (equal "LD VA, #2F" (chip8:disassemble-instruction #x6A2F))
@@ -151,6 +279,13 @@ you keep them."
       (check "a session with no program says so, and doesn't run"
              (and (equal "NO PROGRAM" (chip8:status session))
                   (null (chip8:advance session))))
+      (check "a session runs at the speed that suits its platform"
+             (and (= 15 (chip8:session-speed session))
+                  (= 200 (chip8:session-speed
+                          (make-instance 'chip8:session :platform :xo-chip)))
+                  (= 7 (chip8:session-speed
+                        (make-instance 'chip8:session :platform :xo-chip
+                                                      :speed 7)))))
       (check "a session refuses a ROM that doesn't fit, and says why"
              (and (not (chip8:load-program session (make-array 4000)))
                   (search "4000" (chip8:session-title session))))
@@ -169,6 +304,22 @@ you keep them."
                   ;; I points at the top of the logo's first letter.
                   (equal '(#xFF 0 #xFF)
                          (subseq (chip8:sprite-rows session) 0 3)))))
+    (let ((session (make-instance 'chip8:session)))
+      (chip8:load-program session (rom "8-scrolling") "SCROLL")
+      (chip8:change-platform session :xo-chip)
+      (check "changing platform starts the same program again on the new one"
+             (and (eq :xo-chip (chip8:session-platform session))
+                  (= 200 (chip8:session-speed session))
+                  (equal "SCROLL" (chip8:session-title session))
+                  (= #x200 (chip8:machine-pc (chip8:session-machine session)))
+                  (chip8:advance session))))
+    (let ((session (make-instance 'chip8:session :platform :xo-chip
+                                                 :paused t)))
+      ;; LD I, long #1234; JP #200
+      (chip8:load-program session (vector #xF0 #x00 #x12 #x34 #x12 #x00) "LONG")
+      (check "the debugger lists the address after F000 as an address"
+             (equal '("LD I, long" "#1234" "JP #200")
+                    (mapcar #'fourth (chip8:program-rows session 3 0)))))
     (dolist (size '((968f0 584f0) (390f0 800f0)))
       (let* ((backend (make-instance 'fake-backend :width (first size)
                                                    :height (second size)))

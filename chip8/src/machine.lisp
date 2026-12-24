@@ -2,39 +2,36 @@
 ;;;; Plain Common Lisp with no dependencies, so it runs the same on a desktop,
 ;;;; in a browser and in tests without a window.
 ;;;;
-;;;; It behaves like the original interpreter on the COSMAC VIP where later
-;;;; ones differ ("quirks"):
-;;;;
-;;;;   8XY1/2/3  also set VF to 0
-;;;;   8XY6/E    shift VY and store the result in VX
-;;;;   FX55/65   leave I just past the last byte used
-;;;;   BNNN      jumps to NNN + V0
-;;;;   DXYN      waits for the next frame, and clips sprites at the edges
-;;;;   FX0A      takes a key when it is released
+;;;; It can be one of three machines (see *PLATFORMS*): the original CHIP-8
+;;;; of the COSMAC VIP, SUPER-CHIP, or XO-CHIP. They differ in which
+;;;; instructions they have and in how some shared ones behave ("quirks").
 ;;;;
 ;;;; The instructions are a table; see DEFINE-INSTRUCTIONS below.
 (defpackage #:chip8
   (:use #:cl)
-  (:export #:machine #:make-machine #:reset #:load-rom
+  (:export #:machine #:make-machine #:reset #:load-rom #:set-platform #:set-quirk
            #:run-frame #:step-machine #:tick-timers #:execute #:set-key #:key-down-p
            #:*instructions* #:instruction-pattern #:disassemble-instruction
-           #:machine-memory #:machine-v #:machine-i #:machine-pc #:machine-sp
+           #:*platforms* #:platform-title #:platform-speed
+           #:machine-platform #:machine-memory #:memory-size
+           #:machine-v #:machine-i #:machine-pc #:machine-sp
            #:machine-delay #:machine-sound #:machine-fault #:machine-screen
-           #:machine-stack
+           #:machine-stack #:machine-width #:machine-height #:machine-plane
+           #:machine-pattern #:machine-pitch #:machine-flags
            #:pixel #:screen-rows
            ;; session.lisp
            #:session #:session-machine #:session-rom #:session-title
-           #:session-speed #:session-paused-p
+           #:session-speed #:session-paused-p #:session-platform
            #:load-program #:start-over #:toggle-pause #:step-once #:advance
+           #:change-platform
            #:status #:hex #:register-lines #:sprite-rows #:program-rows
-           #:+width+ #:+height+ #:+program-start+ #:+memory-size+))
+           #:+program-start+))
 (in-package #:chip8)
 
-(defconstant +width+ 64)
-(defconstant +height+ 32)
-(defconstant +memory-size+ 4096)
 (defconstant +program-start+ #x200)
 (defconstant +font-start+ #x50)
+(defconstant +big-font-start+ #xA0)
+(defconstant +most-pixels+ (* 128 64))
 
 (deftype octets () '(simple-array (unsigned-byte 8) (*)))
 
@@ -51,46 +48,160 @@
     #xF0 #x80 #x80 #x80 #xF0  #xE0 #x90 #xE0 #x90 #xE0   ; C D
     #xF0 #x80 #xF0 #x80 #xF0  #xF0 #x80 #xF0 #x80 #x80)) ; E F
 
+(defparameter *big-font*
+  ;; Ten rows for each digit, for FX30.
+  '(#xFF #xFF #xC3 #xC3 #xC3 #xC3 #xC3 #xC3 #xFF #xFF    ; 0
+    #x18 #x78 #x78 #x18 #x18 #x18 #x18 #x18 #xFF #xFF    ; 1
+    #xFF #xFF #x03 #x03 #xFF #xFF #xC0 #xC0 #xFF #xFF    ; 2
+    #xFF #xFF #x03 #x03 #xFF #xFF #x03 #x03 #xFF #xFF    ; 3
+    #xC3 #xC3 #xC3 #xC3 #xFF #xFF #x03 #x03 #x03 #x03    ; 4
+    #xFF #xFF #xC0 #xC0 #xFF #xFF #x03 #x03 #xFF #xFF    ; 5
+    #xFF #xFF #xC0 #xC0 #xFF #xFF #xC3 #xC3 #xFF #xFF    ; 6
+    #xFF #xFF #x03 #x03 #x06 #x0C #x18 #x18 #x18 #x18    ; 7
+    #xFF #xFF #xC3 #xC3 #xFF #xFF #xC3 #xC3 #xFF #xFF    ; 8
+    #xFF #xFF #xC3 #xC3 #xFF #xFF #x03 #x03 #xFF #xFF    ; 9
+    #x7E #xFF #xC3 #xC3 #xC3 #xFF #xFF #xC3 #xC3 #xC3    ; A
+    #xFC #xFC #xC3 #xC3 #xFC #xFC #xC3 #xC3 #xFC #xFC    ; B
+    #x3C #xFF #xC3 #xC0 #xC0 #xC0 #xC0 #xC3 #xFF #x3C    ; C
+    #xFC #xFE #xC3 #xC3 #xC3 #xC3 #xC3 #xC3 #xFE #xFC    ; D
+    #xFF #xFF #xC0 #xC0 #xFF #xFF #xC0 #xC0 #xFF #xFF    ; E
+    #xFF #xFF #xC0 #xC0 #xFF #xFF #xC0 #xC0 #xC0 #xC0))  ; F
+
+;;; --- Platforms and quirks -----------------------------------------------
+;;;
+;;; A quirk is something a shared instruction does on some platforms only.
+;;; The instruction table asks with (QUIRK name). Each machine carries its
+;;; platform's quirks as bits, so asking costs one test.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *quirk-names*
+    '(:logic-resets-vf      ; 8XY1/2/3 also set VF to 0
+      :shift-reads-vy       ; 8XY6/E shift VY into VX, rather than VX itself
+      :load-store-moves-i   ; FX55/65 leave I just past the last byte used
+      :jump-adds-vx         ; BXNN adds VX, rather than BNNN adding V0
+      :draw-waits           ; DXYN waits for the next frame
+      :sprites-clip))       ; sprites stop at the edges, rather than wrapping
+  (defparameter *platform-names* '(:chip-8 :super-chip :xo-chip))
+  (defun name-bits (names all)
+    "The bits for NAMES, where each name's bit is its place in ALL."
+    (let ((bits 0))
+      (dolist (name names bits)
+        (setf bits (logior bits (ash 1 (or (position name all)
+                                           (error "~S isn't one of ~S."
+                                                  name all))))))))
+  (defun quirk-bits (names) (name-bits names *quirk-names*))
+  (defun platform-bits (names) (name-bits names *platform-names*)))
+
+(defparameter *platforms*
+  ;; name, title, bytes of memory, instructions per frame that suit it, quirks
+  (list (list :chip-8 "CHIP-8" 4096 15
+              (quirk-bits '(:logic-resets-vf :shift-reads-vy :load-store-moves-i
+                            :draw-waits :sprites-clip)))
+        (list :super-chip "SUPER-CHIP" 4096 30
+              (quirk-bits '(:jump-adds-vx :sprites-clip)))
+        (list :xo-chip "XO-CHIP" 65536 200
+              (quirk-bits '(:shift-reads-vy :load-store-moves-i)))))
+
+(defun platform (name)
+  (or (assoc name *platforms*)
+      (error "~S isn't a platform. There are~{ ~S~}."
+             name (mapcar #'first *platforms*))))
+
+(defun platform-title (name) (second (platform name)))
+(defun platform-speed (name) (fourth (platform name)))
+
+(defmacro quirk-p (machine name)
+  `(logtest ,(quirk-bits (list name)) (machine-quirks ,machine)))
+
+;;; --- The machine --------------------------------------------------------
+
 (defstruct (machine (:constructor %make-machine))
-  (memory (make-octets +memory-size+) :type octets)
+  (platform :chip-8)
+  (platform-bit 1 :type fixnum)
+  (quirks 0 :type fixnum)
+  ;; Always big enough for XO-CHIP. Addresses are cut down to MASK.
+  (memory (make-octets 65536) :type octets)
+  (mask #xFFF :type fixnum)
   (v (make-octets 16) :type octets)
   (stack (make-array 16 :initial-element 0) :type simple-vector)
-  ;; One octet per pixel, 0 or 1, row by row from the top left.
-  (screen (make-octets (* +width+ +height+)) :type octets)
+  ;; One octet per pixel, row by row from the top left, WIDTH to a row. Its
+  ;; low two bits are the pixel in each of the two planes, so 0 to 3: a
+  ;; color. Without XO-CHIP only the first plane is used, so 0 or 1.
+  (screen (make-octets +most-pixels+) :type octets)
+  (scratch (make-octets +most-pixels+) :type octets) ; for scrolling
+  (width 64 :type fixnum)
+  (height 32 :type fixnum)
+  (plane 1 :type fixnum)                ; which planes are drawn on, as bits
   (keys (make-octets 16) :type octets)  ; 1 while held
   (i 0 :type fixnum)
   (pc +program-start+ :type fixnum)
   (sp 0 :type fixnum)                   ; how many addresses are on the stack
   (delay 0 :type fixnum)
   (sound 0 :type fixnum)                ; it beeps while this is above 1
+  (pattern (make-octets 16) :type octets) ; XO-CHIP's sound, as 128 bits
+  (pitch 64 :type fixnum)
+  (flags (make-octets 16) :type octets) ; FX75/85; these outlast a reset
   (awaited-key nil)                     ; FX0A saw this key go down
-  (drew nil)                            ; a sprite was drawn this frame
+  (drew nil)                            ; a sprite was drawn, and it waits
   (fault nil))                          ; why it stopped, as a string
 
+(defun memory-size (machine)
+  (+ 1 (machine-mask machine)))
+
 (defun reset (machine)
-  "Clear everything, the loaded program too, and put the font back."
+  "Clear everything but the platform, the loaded program too, and put the
+fonts back."
   (fill (machine-memory machine) 0)
   (replace (machine-memory machine) *font* :start1 +font-start+)
+  (replace (machine-memory machine) *big-font* :start1 +big-font-start+)
   (fill (machine-v machine) 0)
   (fill (machine-stack machine) 0)
   (fill (machine-screen machine) 0)
   (fill (machine-keys machine) 0)
-  (setf (machine-i machine) 0
+  (fill (machine-pattern machine) 0)
+  (setf (machine-width machine) 64
+        (machine-height machine) 32
+        (machine-plane machine) 1
+        (machine-i machine) 0
         (machine-pc machine) +program-start+
         (machine-sp machine) 0
         (machine-delay machine) 0
         (machine-sound machine) 0
+        (machine-pitch machine) 64
         (machine-awaited-key machine) nil
         (machine-drew machine) nil
         (machine-fault machine) nil)
   machine)
 
-(defun make-machine ()
-  (reset (%make-machine)))
+(defun set-platform (machine name)
+  "Make MACHINE a CHIP-8, SUPER-CHIP or XO-CHIP, and reset it."
+  (destructuring-bind (name title size speed quirks) (platform name)
+    (declare (ignore title speed))
+    (setf (machine-platform machine) name
+          (machine-platform-bit machine) (platform-bits (list name))
+          (machine-mask machine) (- size 1)
+          (machine-quirks machine) quirks))
+  (reset machine))
+
+(defun set-quirk (machine name on-p)
+  "Give MACHINE a quirk, or take it away, whatever its platform has; some
+programs were written for a platform with one thing changed. NAME is one of
+*QUIRK-NAMES*, or a string of the same. It lasts until SET-PLATFORM. Says
+whether there is such a quirk."
+  (let ((at (position name *quirk-names* :test #'string-equal)))
+    (when at
+      (setf (machine-quirks machine)
+            (if on-p
+                (logior (machine-quirks machine) (ash 1 at))
+                (logandc2 (machine-quirks machine) (ash 1 at))))
+      t)))
+
+(defun make-machine (&key (platform :chip-8))
+  (set-platform (%make-machine) platform))
 
 (defun load-rom (machine rom)
   "Reset MACHINE and load ROM, a vector of octets, ready to run."
-  (let ((room (- +memory-size+ +program-start+)))
+  (let ((room (- (memory-size machine) +program-start+)))
     (when (> (length rom) room)
       (error "The ROM is ~D bytes, and only ~D fit." (length rom) room)))
   (reset machine)
@@ -106,40 +217,98 @@
 (defun key-down-p (machine key)
   (= 1 (aref (machine-keys machine) key)))
 
+;;; --- The screen ---------------------------------------------------------
+
 (defun pixel (machine x y)
-  (aref (machine-screen machine) (+ x (* y +width+))))
+  "The color at X,Y: 0 for dark, 1 to 3 for what the two planes show there."
+  (aref (machine-screen machine) (+ x (* y (machine-width machine)))))
 
 (defun screen-rows (machine)
-  "The screen as a list of strings, # for a lit pixel and . for a dark one."
-  (loop for y below +height+
-        collect (let ((row (make-string +width+)))
-                  (dotimes (x +width+ row)
-                    (setf (char row x)
-                          (if (= 1 (pixel machine x y)) #\# #\.))))))
+  "The screen as a list of strings: . for a dark pixel, # for one lit in the
+first plane, o in the second and @ in both."
+  (loop for y below (machine-height machine)
+        collect (let ((row (make-string (machine-width machine))))
+                  (dotimes (x (machine-width machine) row)
+                    (setf (char row x) (char ".#o@" (pixel machine x y)))))))
+
+(defun set-resolution (machine width height)
+  (setf (machine-width machine) width
+        (machine-height machine) height)
+  (fill (machine-screen machine) 0))
+
+(defun clear-planes (machine)
+  "Darken the planes that are being drawn on."
+  (let ((screen (machine-screen machine))
+        (keep (logxor 3 (machine-plane machine))))
+    (dotimes (at +most-pixels+)
+      (setf (aref screen at) (logand keep (aref screen at))))))
+
+(defun scroll (machine right down)
+  "Move the planes that are being drawn on by RIGHT and DOWN pixels, either
+of which can be negative. What moves off the screen is lost."
+  (let* ((screen (machine-screen machine))
+         (old (machine-scratch machine))
+         (width (machine-width machine))
+         (height (machine-height machine))
+         (plane (machine-plane machine))
+         (keep (logxor 3 plane)))
+    (replace old screen)
+    (dotimes (y height)
+      (dotimes (x width)
+        (let ((from-x (- x right))
+              (from-y (- y down))
+              (at (+ x (* y width))))
+          (setf (aref screen at)
+                (logior (logand keep (aref old at))
+                        (if (and (< -1 from-x width) (< -1 from-y height))
+                            (logand plane (aref old (+ from-x (* from-y width))))
+                            0))))))))
 
 (defun draw (machine x0 y0 rows)
-  "XOR a sprite ROWS tall from memory at I onto the screen. VF says whether a
-lit pixel was turned off."
+  "XOR a sprite from memory at I onto each plane that is being drawn on; a
+second plane's sprite follows the first's in memory. The sprite is 8 wide
+and ROWS tall, or 16 by 16 if ROWS is 0 and this isn't the original CHIP-8.
+VF says whether a lit pixel was turned off."
   (declare (type fixnum x0 y0 rows))
-  (let ((memory (machine-memory machine))
-        (screen (machine-screen machine))
-        (i (machine-i machine))
-        (hit 0))
-    (declare (type octets memory screen) (type fixnum i hit))
-    (dotimes (row rows)
-      (let ((y (+ y0 row))
-            (bits (aref memory (logand (+ i row) #xFFF))))
-        (declare (type fixnum y bits))
-        (when (< y +height+)
-          (dotimes (column 8)
-            (let ((x (+ x0 column)))
-              (declare (type fixnum x))
-              (when (and (< x +width+) (logbitp (- 7 column) bits))
-                (let ((at (+ x (* y +width+))))
-                  (when (= 1 (aref screen at)) (setf hit 1))
-                  (setf (aref screen at) (logxor 1 (aref screen at))))))))))
-    (setf (aref (machine-v machine) 15) hit
-          (machine-drew machine) t)))
+  (let* ((memory (machine-memory machine))
+         (mask (machine-mask machine))
+         (screen (machine-screen machine))
+         (width (machine-width machine))
+         (height (machine-height machine))
+         (clip (quirk-p machine :sprites-clip))
+         (big (and (zerop rows) (not (eq :chip-8 (machine-platform machine)))))
+         (rows (if big 16 rows))
+         (columns (if big 16 8))
+         (address (machine-i machine))
+         (x0 (mod x0 width))
+         (y0 (mod y0 height))
+         (hit 0))
+    (declare (type octets memory screen)
+             (type fixnum mask width height rows columns address x0 y0 hit))
+    (flet ((next-byte ()
+             (prog1 (aref memory (logand address mask))
+               (incf address))))
+      (dolist (plane '(1 2))
+        (when (logtest plane (machine-plane machine))
+          (dotimes (row rows)
+            (let ((bits (if big
+                            (logior (ash (next-byte) 8) (next-byte))
+                            (next-byte)))
+                  (y (+ y0 row)))
+              (declare (type fixnum bits y))
+              (unless (and clip (>= y height))
+                (dotimes (column columns)
+                  (let ((x (+ x0 column)))
+                    (declare (type fixnum x))
+                    (when (and (logbitp (- columns column 1) bits)
+                               (not (and clip (>= x width))))
+                      (let ((at (+ (mod x width) (* (mod y height) width))))
+                        (when (logtest plane (aref screen at)) (setf hit 1))
+                        (setf (aref screen at)
+                              (logxor plane (aref screen at)))))))))))))
+    (setf (aref (machine-v machine) 15) hit)))
+
+;;; --- Helpers for the instructions ---------------------------------------
 
 (defun await-key (machine x)
   "FX0A. Stay on this instruction until a key has gone down and come up
@@ -158,7 +327,7 @@ again, then put it in VX."
   "Stop MACHINE, and say why and where."
   (setf (machine-fault machine)
         (format nil "~? at ~3,'0X" control arguments
-                (logand (- (machine-pc machine) 2) #xFFF))))
+                (logand (- (machine-pc machine) 2) (machine-mask machine)))))
 
 (defun push-address (machine address)
   (if (= 16 (machine-sp machine))
@@ -172,6 +341,31 @@ again, then put it in VX."
          (machine-pc machine))
         (t (svref (machine-stack machine) (decf (machine-sp machine))))))
 
+(defun word-at (machine address)
+  (let ((memory (machine-memory machine))
+        (mask (machine-mask machine)))
+    (logior (ash (aref memory (logand address mask)) 8)
+            (aref memory (logand (+ address 1) mask)))))
+
+(defun skip (machine)
+  "Skip the next instruction. XO-CHIP's F000 is four bytes long."
+  (incf (machine-pc machine)
+        (if (= #xF000 (word-at machine (machine-pc machine))) 4 2)))
+
+(defun copy-registers (machine from to address store-p)
+  "5XY2 and 5XY3: store registers FROM to TO at ADDRESS, or load them. FROM
+can be the higher, and then they go in descending order."
+  (let ((memory (machine-memory machine))
+        (v (machine-v machine))
+        (mask (machine-mask machine))
+        (step (if (<= from to) 1 -1)))
+    (dotimes (n (+ 1 (abs (- to from))))
+      (let ((register (+ from (* n step)))
+            (at (logand (+ address n) mask)))
+        (if store-p
+            (setf (aref memory at) (aref v register))
+            (setf (aref v register) (aref memory at)))))))
+
 ;;; --- Instructions -------------------------------------------------------
 ;;;
 ;;; Every instruction is one entry in the table below: a pattern, how it
@@ -180,7 +374,8 @@ again, then put it in VX."
 ;;; the disassembler uses, so the three can't disagree.
 ;;;
 ;;; A pattern is four hex digits, with X and Y for register numbers and N for
-;;; digits of an operand. The Lisp can use:
+;;; digits of an operand. :ON and a list of platforms, before the Lisp, keeps
+;;; an instruction to those platforms. The Lisp can use:
 ;;;
 ;;;   X Y              the register numbers
 ;;;   N NN NNN         the last one, two or three digits
@@ -189,6 +384,7 @@ again, then put it in VX."
 ;;;   (MEM address)    a byte of memory
 ;;;   (STORE value flag)  set VX, then VF
 ;;;   (SKIP-WHEN test)    skip the next instruction
+;;;   (QUIRK name)     whether this platform has that quirk
 
 (declaim (inline reg (setf reg)))
 (defun reg (machine number)
@@ -204,7 +400,18 @@ again, then put it in VX."
             for digit = (and (not (find char "XYN")) (digit-char-p char 16))
             do (setf mask (logior (ash mask 4) (if digit 15 0))
                      value (logior (ash value 4) (or digit 0))))
-      (values mask value))))
+      (values mask value)))
+  (defun instruction-clause (instruction)
+    "The COND clause that runs INSTRUCTION, an entry of the table."
+    (destructuring-bind (pattern assembly description &rest body) instruction
+      (declare (ignore assembly description))
+      (multiple-value-bind (mask value) (pattern-bits pattern)
+        (if (eq :on (first body))
+            `((and (= (logand op ,mask) ,value)
+                   (logtest ,(platform-bits (second body))
+                            (machine-platform-bit machine)))
+              ,@(cddr body))
+            `((= (logand op ,mask) ,value) ,@body))))))
 
 (defmacro with-operands ((machine op) &body body)
   `(let* ((x (logand (ash ,op -8) 15))
@@ -222,14 +429,17 @@ again, then put it in VX."
                        (delay (machine-delay ,machine))
                        (sound (machine-sound ,machine)))
        (macrolet ((mem (address)
-                    `(aref (machine-memory ,',machine) (logand ,address #xFFF)))
+                    `(aref (machine-memory ,',machine)
+                           (logand ,address (machine-mask ,',machine))))
                   ;; Both are worked out first, and VF is set last so that
                   ;; it wins when X is F.
                   (store (value flag)
                     `(let ((value ,value) (flag ,flag))
                        (setf vx value vf flag)))
                   (skip-when (test)
-                    `(when ,test (incf pc 2))))
+                    `(when ,test (skip ,',machine)))
+                  (quirk (name)
+                    `(quirk-p ,',machine ,name)))
          ,@body))))
 
 (defmacro define-instructions (&body instructions)
@@ -243,16 +453,13 @@ again, then put it in VX."
        "Do what the instruction OP says."
        (declare (type fixnum op))
        (with-operands (machine op)
-         (cond ,@(loop for (pattern nil nil . body) in instructions
-                       collect (multiple-value-bind (mask value)
-                                   (pattern-bits pattern)
-                                 `((= (logand op ,mask) ,value) ,@body)))
+         (cond ,@(mapcar #'instruction-clause instructions)
                (t (fault machine "Unknown instruction ~4,'0X" op))))
        nil)))
 
 (define-instructions
   ("00E0" "CLS"                "clear the screen"
-   (fill (machine-screen machine) 0))
+   (clear-planes machine))
   ("00EE" "RET"                "return from a subroutine"
    (setf pc (pop-address machine)))
   ("1NNN" "JP addr"            "jump to addr"
@@ -272,32 +479,38 @@ again, then put it in VX."
    (setf vx (+ vx nn)))
   ("8XY0" "LD Vx, Vy"          "set Vx = Vy"
    (setf vx vy))
-  ("8XY1" "OR Vx, Vy"          "set Vx = Vx OR Vy, VF = 0"
-   (store (logior vx vy) 0))
-  ("8XY2" "AND Vx, Vy"         "set Vx = Vx AND Vy, VF = 0"
-   (store (logand vx vy) 0))
-  ("8XY3" "XOR Vx, Vy"         "set Vx = Vx XOR Vy, VF = 0"
-   (store (logxor vx vy) 0))
+  ("8XY1" "OR Vx, Vy"          "set Vx = Vx OR Vy"
+   (setf vx (logior vx vy))
+   (when (quirk :logic-resets-vf) (setf vf 0)))
+  ("8XY2" "AND Vx, Vy"         "set Vx = Vx AND Vy"
+   (setf vx (logand vx vy))
+   (when (quirk :logic-resets-vf) (setf vf 0)))
+  ("8XY3" "XOR Vx, Vy"         "set Vx = Vx XOR Vy"
+   (setf vx (logxor vx vy))
+   (when (quirk :logic-resets-vf) (setf vf 0)))
   ("8XY4" "ADD Vx, Vy"         "set Vx = Vx + Vy, VF = carry"
    (store (+ vx vy) (if (> (+ vx vy) 255) 1 0)))
   ("8XY5" "SUB Vx, Vy"         "set Vx = Vx - Vy, VF = no borrow"
    (store (- vx vy) (if (>= vx vy) 1 0)))
-  ("8XY6" "SHR Vx, Vy"         "set Vx = Vy >> 1, VF = the bit shifted out"
-   (store (ash vy -1) (logand vy 1)))
+  ("8XY6" "SHR Vx, Vy"         "shift right into Vx, VF = the bit shifted out"
+   (let ((from (if (quirk :shift-reads-vy) vy vx)))
+     (store (ash from -1) (logand from 1))))
   ("8XY7" "SUBN Vx, Vy"        "set Vx = Vy - Vx, VF = no borrow"
    (store (- vy vx) (if (>= vy vx) 1 0)))
-  ("8XYE" "SHL Vx, Vy"         "set Vx = Vy << 1, VF = the bit shifted out"
-   (store (ash vy 1) (ash vy -7)))
+  ("8XYE" "SHL Vx, Vy"         "shift left into Vx, VF = the bit shifted out"
+   (let ((from (if (quirk :shift-reads-vy) vy vx)))
+     (store (ash from 1) (ash from -7))))
   ("9XY0" "SNE Vx, Vy"         "skip if Vx /= Vy"
    (skip-when (/= vx vy)))
   ("ANNN" "LD I, addr"         "set I = addr"
    (setf i nnn))
   ("BNNN" "JP V0, addr"        "jump to addr + V0"
-   (setf pc (+ nnn v0)))
+   (setf pc (+ nnn (if (quirk :jump-adds-vx) vx v0))))
   ("CXNN" "RND Vx, byte"       "set Vx = a random number AND byte"
    (setf vx (logand (random 256) nn)))
   ("DXYN" "DRW Vx, Vy, nibble" "draw the sprite at I, nibble rows tall, at Vx, Vy"
-   (draw machine (mod vx +width+) (mod vy +height+) n))
+   (draw machine vx vy n)
+   (when (quirk :draw-waits) (setf (machine-drew machine) t)))
   ("EX9E" "SKP Vx"             "skip if key Vx is down"
    (skip-when (key-down-p machine (logand vx 15))))
   ("EXA1" "SKNP Vx"            "skip if key Vx is up"
@@ -311,33 +524,84 @@ again, then put it in VX."
   ("FX18" "LD ST, Vx"          "set the sound timer = Vx"
    (setf sound vx))
   ("FX1E" "ADD I, Vx"          "set I = I + Vx"
-   (incf i vx))
+   (setf i (logand (+ i vx) #xFFFF)))
   ("FX29" "LD F, Vx"           "set I = where the font has digit Vx"
    (setf i (+ +font-start+ (* 5 (logand vx 15)))))
   ("FX33" "LD B, Vx"           "store Vx in decimal at I, I+1 and I+2"
    (setf (mem i) (floor vx 100)
          (mem (+ i 1)) (mod (floor vx 10) 10)
          (mem (+ i 2)) (mod vx 10)))
-  ("FX55" "LD [I], Vx"         "store V0 to Vx at I, and move I past them"
-   (dotimes (r (+ x 1)) (setf (mem (+ i r)) (reg machine r)))
-   (incf i (+ x 1)))
-  ("FX65" "LD Vx, [I]"         "load V0 to Vx from I, and move I past them"
-   (dotimes (r (+ x 1)) (setf (reg machine r) (mem (+ i r))))
-   (incf i (+ x 1))))
+  ("FX55" "LD [I], Vx"         "store V0 to Vx at I"
+   (copy-registers machine 0 x i t)
+   (when (quirk :load-store-moves-i) (incf i (+ x 1))))
+  ("FX65" "LD Vx, [I]"         "load V0 to Vx from I"
+   (copy-registers machine 0 x i nil)
+   (when (quirk :load-store-moves-i) (incf i (+ x 1))))
+
+  ;; SUPER-CHIP
+  ("00CN" "SCD nibble"         "scroll down nibble pixels"
+   :on (:super-chip :xo-chip)
+   (scroll machine 0 n))
+  ("00FB" "SCR"                "scroll right 4 pixels"
+   :on (:super-chip :xo-chip)
+   (scroll machine 4 0))
+  ("00FC" "SCL"                "scroll left 4 pixels"
+   :on (:super-chip :xo-chip)
+   (scroll machine -4 0))
+  ("00FD" "EXIT"               "stop"
+   :on (:super-chip :xo-chip)
+   (fault machine "The program ended"))
+  ("00FE" "LOW"                "use the 64 by 32 screen"
+   :on (:super-chip :xo-chip)
+   (set-resolution machine 64 32))
+  ("00FF" "HIGH"               "use the 128 by 64 screen"
+   :on (:super-chip :xo-chip)
+   (set-resolution machine 128 64))
+  ("FX30" "LD HF, Vx"          "set I = where the big font has digit Vx"
+   :on (:super-chip :xo-chip)
+   (setf i (+ +big-font-start+ (* 10 (logand vx 15)))))
+  ("FX75" "LD R, Vx"           "save V0 to Vx in the flags"
+   :on (:super-chip :xo-chip)
+   (replace (machine-flags machine) (machine-v machine) :end2 (+ x 1)))
+  ("FX85" "LD Vx, R"           "load V0 to Vx from the flags"
+   :on (:super-chip :xo-chip)
+   (replace (machine-v machine) (machine-flags machine) :end2 (+ x 1)))
+
+  ;; XO-CHIP
+  ("00DN" "SCU nibble"         "scroll up nibble pixels"
+   :on (:xo-chip)
+   (scroll machine 0 (- n)))
+  ("5XY2" "SAVE Vx - Vy"       "store Vx to Vy at I"
+   :on (:xo-chip)
+   (copy-registers machine x y i t))
+  ("5XY3" "LOAD Vx - Vy"       "load Vx to Vy from I"
+   :on (:xo-chip)
+   (copy-registers machine x y i nil))
+  ("F000" "LD I, long"         "set I = the next two bytes"
+   :on (:xo-chip)
+   (setf i (word-at machine pc))
+   (incf pc 2))
+  ("FX01" "PLANE planes"       "draw on these planes from now on: 1, 2 or 3 for both"
+   :on (:xo-chip)
+   (setf (machine-plane machine) (logand x 3)))
+  ("F002" "AUDIO"              "take the 16 bytes at I as the sound"
+   :on (:xo-chip)
+   (dotimes (r 16) (setf (aref (machine-pattern machine) r) (mem (+ i r)))))
+  ("FX3A" "PITCH Vx"           "set the pitch of the sound = Vx"
+   :on (:xo-chip)
+   (setf (machine-pitch machine) vx)))
 
 (defun step-machine (machine)
   "Run one instruction."
-  (let* ((memory (machine-memory machine))
-         (pc (machine-pc machine))
-         (op (logior (ash (aref memory (logand pc #xFFF)) 8)
-                     (aref memory (logand (+ pc 1) #xFFF)))))
+  (let* ((pc (machine-pc machine))
+         (op (word-at machine pc)))
     (setf (machine-pc machine) (+ pc 2))
     (execute machine op)))
 
 ;;; --- Disassembly --------------------------------------------------------
 
 (defun find-instruction (op)
-  "OP's entry in *INSTRUCTIONS*, or NIL."
+  "OP's entry in *INSTRUCTIONS*, or NIL. Every platform's are looked at."
   (find-if (lambda (entry) (= (logand op (first entry)) (second entry)))
            *instructions*))
 
@@ -363,9 +627,12 @@ words. NIL if there is no such instruction."
                      ("Vy" "V~X" ,(logand (ash op -4) 15))
                      ("addr" "#~3,'0X" ,(logand op #xFFF))
                      ("byte" "#~2,'0X" ,(logand op #xFF))
-                     ("nibble" "~D" ,(logand op #xF)))
+                     ("nibble" "~D" ,(logand op #xF))
+                     ("planes" "~D" ,(logand (ash op -8) 15)))
               do (setf text (replace-all text old (format nil control value))))
         (values text (fifth entry))))))
+
+;;; --- Running ------------------------------------------------------------
 
 (defun tick-timers (machine)
   "Count both timers down by one. This happens sixty times a second."
@@ -374,8 +641,8 @@ words. NIL if there is no such instruction."
 
 (defun run-frame (machine instructions)
   "Run MACHINE for a sixtieth of a second: count the timers down once, then
-run up to INSTRUCTIONS instructions. Stops early after drawing a sprite, as
-the original waited for the screen, and while waiting for a key."
+run up to INSTRUCTIONS instructions. Stops early while waiting for a key,
+and after drawing a sprite where the platform waits for the screen."
   (unless (machine-fault machine)
     (tick-timers machine)
     (setf (machine-drew machine) nil)
