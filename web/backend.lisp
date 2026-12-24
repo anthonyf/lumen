@@ -35,6 +35,7 @@
 (defclass web-backend ()
   ((canvas :initarg :canvas :reader backend-canvas)
    (gl :initarg :gl :reader backend-gl)
+   (max-pixel-ratio :initarg :max-pixel-ratio :reader backend-max-pixel-ratio)
    (size-location :accessor backend-size-location)
    (packed :initform (make-octets 0) :accessor backend-packed)
    (keys :initform (make-hash-table) :reader backend-keys)
@@ -198,7 +199,8 @@
          (canvas (backend-canvas backend))
          (width (max 1 (js:get canvas "clientWidth")))
          (height (max 1 (js:get canvas "clientHeight")))
-         (ratio (js:get (js:global) "devicePixelRatio"))
+         (ratio (min (js:get (js:global) "devicePixelRatio")
+                     (backend-max-pixel-ratio backend)))
          (pixel-width (round (* width ratio)))
          (pixel-height (round (* height ratio))))
     ;; Setting the size clears the canvas, so only do it on a change.
@@ -286,14 +288,19 @@
       (js:call (js:global) "requestAnimationFrame" callback)
       nil)))
 
-(defun run (game &key (canvas "lumen"))
+(defun run (game &key (canvas "lumen") (max-pixel-ratio 2))
   "Run GAME on the page's canvas whose id is CANVAS. Returns at once; the
-browser calls back for each frame."
+browser calls back for each frame.
+
+MAX-PIXEL-RATIO limits how many real pixels are drawn per CSS pixel, each
+way. Many phones have 3, which means 9 pixels where 2 would mean 4: a lot of
+GPU work for detail that's hard to see."
   (let* ((element (or (js:call (js:global "document") "getElementById" canvas)
                       (error "The page has no canvas with id ~S." canvas)))
          (gl (or (js:call element "getContext" "webgl2")
                  (error "This browser has no WebGL2.")))
-         (backend (make-instance 'web-backend :canvas element :gl gl)))
+         (backend (make-instance 'web-backend :canvas element :gl gl
+                                               :max-pixel-ratio max-pixel-ratio)))
     (init-gl backend)
     (listen-to-keys backend)
     (start game backend)
