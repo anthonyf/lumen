@@ -6,14 +6,24 @@ backend uses GLFW and OpenGL 3.3, and the browser backend uses WebGL2 through
 
 ## Setup
 
-You need SBCL, [Quicklisp](https://www.quicklisp.org/), and the GLFW 3 library.
-Sound uses OpenAL, which macOS has already; without it, games run silently.
+You need SBCL, [ocicl](https://github.com/ocicl/ocicl) for the Lisp libraries,
+and the GLFW 3 library. Sound uses OpenAL, which macOS has already; without
+it, games run silently.
 
-- Debian/Ubuntu: `sudo apt install libglfw3 libopenal1`
-- Fedora: `sudo dnf install glfw openal-soft`
-- Arch: `sudo pacman -S glfw openal`
-- macOS: `brew install glfw`
-- Windows: put `glfw3.dll` on your PATH
+- macOS: `brew install sbcl ocicl glfw`
+- Debian/Ubuntu: `sudo apt install sbcl libglfw3 libopenal1`, and ocicl as its
+  README describes
+- Fedora: `sudo dnf install sbcl glfw openal-soft`, and ocicl likewise
+- Windows: put `glfw3.dll` (and `soft_oal.dll` for sound) on your PATH
+
+Then, once per computer, and once in this directory:
+
+    ocicl setup       # no need to edit your startup file for this project
+    ocicl install     # downloads the versions pinned in ocicl.csv
+
+`ocicl.csv` belongs in Git; the `ocicl/` directory of downloads doesn't. To
+move to newer versions, run `ocicl latest`, or run the "Desktop" workflow on
+GitHub with "update" ticked, which tests them before it commits.
 
 ## Run
 
@@ -23,8 +33,8 @@ Sound uses OpenAL, which macOS has already; without it, games run silently.
 
 The title bar shows average and worst frame times. Esc quits.
 
-To measure without vsync, load `lumen/examples` in a REPL and call
-`(lumen/examples:sprites :count 50000 :vsync nil)`.
+In a REPL, load `setup.lisp`, then `(asdf:load-system "lumen/examples")`. To
+measure without vsync, call `(lumen/examples:sprites :count 50000 :vsync nil)`.
 
 ## Run in a browser
 
@@ -43,9 +53,9 @@ publishes the result with GitHub Pages. It pins a Clysm commit; change
 
 ## Test
 
-With the project somewhere ASDF can find it (such as
-`~/quicklisp/local-projects/`), run `(asdf:test-system "lumen")`. The tests
-don't open a window.
+In a REPL, load `setup.lisp`, then run `(asdf:test-system "lumen")`. Those tests
+don't open a window. `sbcl --non-interactive --load tests/desktop.lisp` does: it
+plays each example briefly and checks what was drawn.
 
 ## Layout
 
