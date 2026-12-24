@@ -35,7 +35,7 @@ first. Return a TEXTURE.")
 (defgeneric delete-texture (backend texture))
 
 (defgeneric draw-batch (backend texture batch)
-  (:documentation "Draw every quad now in BATCH using TEXTURE."))
+  (:documentation "Draw every sprite now in BATCH using TEXTURE."))
 
 (defgeneric key-down-p (backend key)
   (:documentation "True while KEY (a keyword such as :LEFT or :SPACE) is held."))

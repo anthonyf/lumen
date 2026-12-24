@@ -7,11 +7,11 @@
    ;; textures
    #:texture #:new-texture #:texture-id #:texture-width #:texture-height
    ;; batching
-   #:batch #:make-batch #:batch-data #:batch-quads #:batch-capacity
-   #:batch-draw-calls #:batch-total-quads
+   #:batch #:make-batch #:batch-data #:batch-sprites #:batch-capacity
+   #:batch-draw-calls #:batch-total-sprites
    #:draw-sprite #:flush-batch #:reset-batch
-   #:vertex-storage #:make-vertex-storage #:vref
-   #:+floats-per-vertex+ #:+floats-per-quad+
+   #:float-storage #:make-float-storage #:vref
+   #:+floats-per-sprite+
    ;; shaders
    #:sprite-shader
    ;; game

@@ -1,5 +1,5 @@
-;;;; One GLSL body for both targets. Only the header differs: desktop GL 3.3
-;;;; wants #version 330, WebGL2 wants #version 300 es plus precisions.
+;;;; One GLSL body for both targets. The header differs, and so do the
+;;;; types of the position inputs.
 (in-package #:lumen)
 
 (defun lines (&rest strings)
@@ -19,17 +19,29 @@
    (shader-header dialect)
    (ecase stage
      (:vertex
-      (lines "layout(location = 0) in vec2 a_position;"
-             "layout(location = 1) in vec2 a_uv;"
-             "layout(location = 2) in vec4 a_color;"
+      (lines (ecase dialect
+               (:gl33 (lines "layout(location = 0) in vec2 a_center;"
+                             "layout(location = 1) in vec4 a_axes;"
+                             "const float UNIT = 1.0;"))
+               ;; The web backend sends whole numbers of 1/256 pixel.
+               (:webgl2 (lines "layout(location = 0) in ivec2 a_center;"
+                               "layout(location = 1) in ivec4 a_axes;"
+                               "const float UNIT = 1.0 / 256.0;")))
+             "layout(location = 2) in vec4 a_uv;"
+             "layout(location = 3) in vec4 a_color;"
              "uniform vec2 u_size;"
              "out vec2 v_uv;"
              "out vec4 v_color;"
              "void main() {"
-             "  v_uv = a_uv;"
-             "  v_color = a_color;"
-             "  vec2 p = a_position / u_size * 2.0 - 1.0;"
+             ;; Vertices 0 to 3 are the corners of a triangle strip.
+             "  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);"
+             "  vec2 side = corner * 2.0 - 1.0;"
+             "  vec4 axes = vec4(a_axes) * UNIT;"
+             "  vec2 p = vec2(a_center) * UNIT + axes.xy * side.x + axes.zw * side.y;"
+             "  p = p / u_size * 2.0 - 1.0;"
              "  gl_Position = vec4(p.x, -p.y, 0.0, 1.0);"
+             "  v_uv = mix(a_uv.xy, a_uv.zw, corner);"
+             "  v_color = a_color;"
              "}"))
      (:fragment
       (lines "in vec2 v_uv;"
