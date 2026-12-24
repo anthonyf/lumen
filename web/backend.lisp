@@ -35,6 +35,7 @@
    (gl :initarg :gl :reader backend-gl)
    (max-pixel-ratio :initarg :max-pixel-ratio :reader backend-max-pixel-ratio)
    (size-location :accessor backend-size-location)
+   (audio :initform nil :accessor backend-audio) ; an AudioContext, once needed
    (packed :initform (make-octets 0) :accessor backend-packed)
    (gl-ms :initform 0d0 :accessor backend-gl-ms) ; time spent sending batches
    (running :initform t :accessor backend-running)))
@@ -174,6 +175,16 @@
 
 (defun listen-to-input (backend)
   (let ((window (js:global)) (canvas (backend-canvas backend)))
+    ;; Browsers keep sound off until the person does something, and iPhones
+    ;; stop it again after a call. Any of these events may start it.
+    (dolist (event '("pointerdown" "pointerup" "touchend" "keydown"))
+      (js:call window "addEventListener" event
+               (lambda (event)
+                 (declare (ignore event))
+                 (let ((audio (backend-audio backend)))
+                   (when (and audio (not (equal "running" (js:get audio "state"))))
+                     (js:call audio "resume")))
+                 nil)))
     (flet ((on (target event function)
              (js:call target "addEventListener" event
                       (lambda (event) (funcall function event) nil)))
@@ -260,6 +271,43 @@
       (js:call gl "bufferData" +array-buffer+ octets +stream-draw+)
       (js:call gl "drawArraysInstanced" +triangle-strip+ 0 4 sprites)
       (incf (backend-gl-ms backend) (- (js:call clock "now") start)))))
+
+;;; Sound
+
+(defun samples-octets (samples)
+  "Little-endian, as Int16Array has them on every machine with a browser."
+  (declare (type samples samples))
+  (let ((octets (make-octets (* 2 (length samples)))))
+    (dotimes (i (length samples) octets)
+      (let ((sample (aref samples i)))
+        (setf (aref octets (* 2 i)) (logand sample 255)
+              (aref octets (1+ (* 2 i))) (logand (ash sample -8) 255))))))
+
+(defmethod make-sound ((backend web-backend) samples)
+  (let* ((audio (or (backend-audio backend)
+                    (setf (backend-audio backend)
+                          (js:new (js:global "AudioContext")))))
+         (buffer (js:call audio "createBuffer" 1 (length samples) +sample-rate+))
+         (octets (js:from-octets (samples-octets samples))))
+    ;; This leaves values up to 32767 in a buffer meant for -1 to 1. PLAY-SOUND
+    ;; scales them down, which saves a slow loop here.
+    (js:call (js:call buffer "getChannelData" 0) "set"
+             (js:new (js:global "Int16Array") (js:get octets "buffer")))
+    buffer))
+
+(defmethod play-sound ((backend web-backend) sound &key (volume 1f0) (pitch 1f0))
+  (let ((audio (backend-audio backend)))
+    ;; While sound is off, starting one would only save it up for later.
+    (when (and sound (equal "running" (js:get audio "state")))
+      (let ((source (js:call audio "createBufferSource"))
+            (gain (js:call audio "createGain")))
+        (js:set source "buffer" sound)
+        (js:set (js:get source "playbackRate") "value" pitch)
+        (js:set (js:get gain "gain") "value" (/ volume 32768))
+        (js:call source "connect" gain)
+        (js:call gain "connect" (js:get audio "destination"))
+        (js:call source "start"))))
+  nil)
 
 (defmethod quit ((backend web-backend))
   (setf (backend-running backend) nil))

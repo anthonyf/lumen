@@ -10,15 +10,18 @@
                (:file "input")
                (:file "batch")
                (:file "font")
+               (:file "sound")
                (:file "shaders")
                (:file "loop"))
   :in-order-to ((asdf:test-op (asdf:test-op "lumen/tests"))))
 
 (asdf:defsystem "lumen/gl"
-  :description "Desktop backend: GLFW + OpenGL 3.3 core."
+  :description "Desktop backend: GLFW, OpenGL 3.3 core and OpenAL."
   :depends-on ("lumen" "cffi" "cl-opengl" "cl-glfw3" "float-features")
+  :serial t
   :pathname "gl/"
-  :components ((:file "backend")))
+  :components ((:file "backend")
+               (:file "sound")))
 
 (asdf:defsystem "lumen/web"
   :description "Browser backend: WebGL2. Only compiles with Clysm."

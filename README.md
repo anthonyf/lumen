@@ -6,11 +6,12 @@ backend uses GLFW and OpenGL 3.3, and the browser backend uses WebGL2 through
 
 ## Setup
 
-You need SBCL, [Quicklisp](https://www.quicklisp.org/), and the GLFW 3 library:
+You need SBCL, [Quicklisp](https://www.quicklisp.org/), and the GLFW 3 library.
+Sound uses OpenAL, which macOS has already; without it, games run silently.
 
-- Debian/Ubuntu: `sudo apt install libglfw3`
-- Fedora: `sudo dnf install glfw`
-- Arch: `sudo pacman -S glfw`
+- Debian/Ubuntu: `sudo apt install libglfw3 libopenal1`
+- Fedora: `sudo dnf install glfw openal-soft`
+- Arch: `sudo pacman -S glfw openal`
 - macOS: `brew install glfw`
 - Windows: put `glfw3.dll` on your PATH
 
@@ -53,6 +54,7 @@ don't open a window.
   - `input.lisp`: keyboard, mouse and touch
   - `batch.lisp`: sprite batcher
   - `font.lisp`: pixel font and rectangles
+  - `sound.lisp`: sounds made from samples computed in Lisp
   - `shaders.lisp`: one GLSL body, with GL 3.3 and WebGL2 headers
   - `loop.lisp`: fixed-step loop, plus `setup`, `update` and `render`
 - `gl/`: desktop backend

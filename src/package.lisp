@@ -20,6 +20,9 @@
    #:fit-view #:to-view
    ;; text and rectangles
    #:make-font #:draw-text #:draw-rect #:text-width
+   ;; sound
+   #:make-sound #:play-sound #:synthesize #:tone #:join-samples
+   #:samples #:+sample-rate+
    ;; shaders
    #:sprite-shader
    ;; game

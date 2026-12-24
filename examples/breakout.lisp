@@ -43,8 +43,40 @@
    (vx :initform 0f0 :accessor ball-vx)
    (vy :initform 0f0 :accessor ball-vy)
    (speed :initform 0f0 :accessor ball-speed)
+   (sounds :initform '() :accessor breakout-sounds) ; a plist by name
+   (noises :initform '() :accessor breakout-noises) ; to play after this update
    (sparks :initform (loop repeat +max-sparks+ collect (make-spark))
            :reader breakout-sparks)))
+
+;;; --- Sounds -------------------------------------------------------------
+
+(defun make-sounds (backend)
+  (loop for (name samples)
+          in (list (list :brick (tone 0.12f0 520f0 560f0 :decay 22f0))
+                   (list :strong (tone 0.10f0 300f0 280f0 :decay 26f0))
+                   (list :wall (tone 0.05f0 200f0 180f0 :shape :sine :decay 30f0))
+                   (list :paddle (tone 0.09f0 330f0 350f0 :decay 24f0))
+                   (list :launch (tone 0.16f0 260f0 620f0 :decay 9f0))
+                   (list :lost (tone 0.55f0 420f0 90f0 :decay 4f0))
+                   (list :level (join-samples (tone 0.09f0 523f0 523f0 :decay 8f0)
+                                              (tone 0.09f0 659f0 659f0 :decay 8f0)
+                                              (tone 0.09f0 784f0 784f0 :decay 8f0)
+                                              (tone 0.35f0 1047f0 1047f0 :decay 7f0)))
+                   (list :over (join-samples (tone 0.18f0 392f0 392f0 :decay 6f0)
+                                             (tone 0.18f0 330f0 330f0 :decay 6f0)
+                                             (tone 0.60f0 262f0 250f0 :decay 4f0))))
+        append (list name (make-sound backend samples))))
+
+(defun noise (game name &optional (pitch 1f0))
+  "Play the sound NAME when this update is done. The rules of the game don't
+need to know about the backend, and two of the same at once become one."
+  (pushnew (cons name pitch) (breakout-noises game) :key #'car))
+
+(defun play-noises (game backend)
+  (loop for (name . pitch) in (breakout-noises game)
+        do (play-sound backend (getf (breakout-sounds game) name)
+                       :volume 0.35f0 :pitch pitch))
+  (setf (breakout-noises game) '()))
 
 ;;; --- Levels -------------------------------------------------------------
 
@@ -125,11 +157,16 @@
 (defun hit-brick (game index)
   (multiple-value-bind (row column) (floor index +columns+)
     (incf (breakout-score game) (* 10 (- +rows+ row)))
-    (when (zerop (decf (aref (breakout-bricks game) index)))
-      (burst game
-             (+ +bricks-left+ (* (+ column 0.5f0) +brick-width+))
-             (+ +bricks-top+ (* (+ row 0.5f0) +brick-height+))
-             row))))
+    (when (plusp (decf (aref (breakout-bricks game) index)))
+      (noise game :strong)
+      (return-from hit-brick))
+    ;; Higher rows sound higher, up a scale.
+    (noise game :brick (nth (- +rows+ row 1)
+                            '(0.75f0 0.84f0 1f0 1.12f0 1.26f0 1.5f0 1.68f0 2f0)))
+    (burst game
+           (+ +bricks-left+ (* (+ column 0.5f0) +brick-width+))
+           (+ +bricks-top+ (* (+ row 0.5f0) +brick-height+))
+           row)))
 
 (defun aim-ball (game angle)
   "Send the ball up, ANGLE radians to the right of straight up."
@@ -147,7 +184,8 @@ from straight up. So it can never end up going sideways forever."
                    (+ +paddle-y+ +paddle-height+ (* 2 +ball-radius+))))
       (setf (ball-speed game) (min 520f0 (+ (ball-speed game) 4f0))
             (ball-y game) (- +paddle-y+ +ball-radius+))
-      (aim-ball game (* offset (/ (float pi 1f0) 3))))))
+      (aim-ball game (* offset (/ (float pi 1f0) 3)))
+      (noise game :paddle))))
 
 (defun move-ball (game dt)
   "Move in steps shorter than the ball, one axis at a time, so it can't pass
@@ -161,9 +199,11 @@ through anything and each hit has a clear side."
                (hit-brick game brick)
                (setf (ball-vx game) (- (ball-vx game))))
               ((< x +ball-radius+)
+               (noise game :wall)
                (setf (ball-x game) +ball-radius+
                      (ball-vx game) (abs (ball-vx game))))
               ((> x (- +field-width+ +ball-radius+))
+               (noise game :wall)
                (setf (ball-x game) (- +field-width+ +ball-radius+)
                      (ball-vx game) (- (abs (ball-vx game)))))
               (t (setf (ball-x game) x))))
@@ -173,6 +213,7 @@ through anything and each hit has a clear side."
                (hit-brick game brick)
                (setf (ball-vy game) (- (ball-vy game))))
               ((< y (+ 40f0 +ball-radius+)) ; just under the score
+               (noise game :wall)
                (setf (ball-y game) (+ 40f0 +ball-radius+)
                      (ball-vy game) (abs (ball-vy game))))
               (t (setf (ball-y game) y))))
@@ -217,6 +258,7 @@ release lets a player put a finger down and aim first."
                                        (values 255 255 255
                                                (round (* 255 (max 0 (min 1 (- 16 d))))))))))
         *random-state* (make-random-state t))
+  (setf (breakout-sounds game) (make-sounds backend))
   (new-game game)
   (put-ball-on-paddle game))
 
@@ -232,21 +274,28 @@ release lets a player put a finger down and aim first."
       (:ready
        (put-ball-on-paddle game)
        (when go
+         (noise game :launch)
          (aim-ball game (- (random 0.8f0) 0.4f0))
          (change-state game :playing)))
       (:playing
        (move-ball game dt)
        (cond ((every #'zerop (breakout-bricks game))
+              (noise game :level)
               (start-level game (1+ (breakout-level game))))
              ((> (ball-y game) (+ +field-height+ +ball-radius+))
               (decf (breakout-lives game))
               (setf (breakout-best game)
                     (max (breakout-best game) (breakout-score game)))
-              (change-state game (if (plusp (breakout-lives game)) :ready :over)))))
+              (cond ((plusp (breakout-lives game))
+                     (noise game :lost)
+                     (change-state game :ready))
+                    (t (noise game :over)
+                       (change-state game :over))))))
       (:over
        ;; A short wait, so a last desperate swipe doesn't skip the score.
        (when (and go (> (breakout-state-time game) 0.7f0))
-         (new-game game))))))
+         (new-game game)))))
+  (play-noises game backend))
 
 ;;; --- Drawing ------------------------------------------------------------
 

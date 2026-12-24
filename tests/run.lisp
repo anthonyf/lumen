@@ -67,6 +67,16 @@
              (equal (reverse seen)
                     '((t nil t t) (t t nil t) (nil t nil nil))))
       (check "pointer position" (and (= 5 (pointer-x b)) (= 6 (pointer-y b)))))
+    (let ((samples (tone 0.1f0 440f0 440f0 :decay 0f0 :shape :sine)))
+      (check "a tone has the right length, pitch and quiet ends"
+             (and (= 2205 (length samples))
+                  (zerop (aref samples 0))
+                  (zerop (aref samples 2204))
+                  ;; 44 cycles cross zero 88 times
+                  (<= 86 (loop for i from 1 below 2205
+                               count (minusp (* (aref samples i)
+                                                (aref samples (1- i)))))
+                      89))))
     (check "wrong pixel count is rejected"
            (handler-case
                (progn (make-texture (make-instance 'fake-backend) 2 2
