@@ -352,9 +352,13 @@ again, then put it in VX."
             (aref memory (logand (+ address 1) mask)))))
 
 (defun skip (machine)
-  "Skip the next instruction. XO-CHIP's F000 is four bytes long."
+  "Skip the next instruction. On XO-CHIP that can be F000, which is four
+bytes long."
   (incf (machine-pc machine)
-        (if (= #xF000 (word-at machine (machine-pc machine))) 4 2)))
+        (if (and (eq :xo-chip (machine-platform machine))
+                 (= #xF000 (word-at machine (machine-pc machine))))
+            4
+            2)))
 
 (defun copy-registers (machine from to address store-p)
   "5XY2 and 5XY3: store registers FROM to TO at ADDRESS, or load them. FROM

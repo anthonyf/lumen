@@ -90,8 +90,11 @@
     info.textContent = text;
     if (text) setTimeout(() => { if (info.textContent === text) info.textContent = ''; }, 1000 * seconds);
   }
+  // Says whether it worked.
   function load(bytes, title) {
-    if (!globalThis.chip8Load(bytes, title)) say(`${title} could not be loaded: is it a CHIP-8 ROM?`);
+    const loaded = globalThis.chip8Load(bytes, title);
+    if (!loaded) say(`${title} could not be loaded: is it a CHIP-8 ROM?`);
+    return loaded;
   }
 
   try {
@@ -111,8 +114,9 @@
       const path = program ? `xo-chip/${encodeURIComponent(program.id)}` : encodeURIComponent(now.rom);
       const rom = await fetch(`roms/${path}.ch8`);
       if (!rom.ok) throw new Error(`${now.rom}: HTTP ${rom.status}`);
-      load(new Uint8Array(await rom.arrayBuffer()), program ? program.title : now.rom);
-      if (program) {
+      const loaded = load(new Uint8Array(await rom.arrayBuffer()), program ? program.title : now.rom);
+      // Only once it runs, or this would cover the reason that it doesn't.
+      if (program && loaded) {
         const by = program.authors.length ? ` by ${program.authors.join(' and ')}` : '';
         say([`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n'), 12);
       }

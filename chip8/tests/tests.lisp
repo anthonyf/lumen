@@ -167,6 +167,13 @@ you keep them."
                                #x61 #x01 #x12 #x08)))
              (and (= 1 (register machine 1))
                   (= 0 (chip8:machine-i machine)))))
+    (check "but only on XO-CHIP, as F000 is no instruction anywhere else"
+           (= 1 (register (chip8:run-frame
+                           (chip8:load-rom (chip8:make-machine :platform :super-chip)
+                                           (vector #x30 #x00 #xF0 #x00
+                                                   #x61 #x01 #x12 #x06))
+                           2)
+                          1)))
     (check "5XY2 and 5XY3 store and load a range of registers, either way round"
            ;; V1 = 11, V2 = 22, V3 = 33; I = 300; SAVE V3 - V1; LOAD V4 - V6
            (let ((machine (ran :xo-chip #x61 #x11 #x62 #x22 #x63 #x33 #xA3 #x00
@@ -279,6 +286,13 @@ you keep them."
       (check "a session with no program says so, and doesn't run"
              (and (equal "NO PROGRAM" (chip8:status session))
                   (null (chip8:advance session))))
+      (check "a program that stopped with its sound timer set doesn't run on"
+             ;; V0 = 60; sound timer = V0; EXIT
+             (let ((session (make-instance 'chip8:session :platform :super-chip)))
+               (chip8:load-program session (vector #x60 #x3C #xF0 #x18 #x00 #xFD) "END")
+               (and (chip8:advance session)
+                    (chip8:machine-fault (chip8:session-machine session))
+                    (not (chip8:advance session)))))
       (check "a session runs at the speed that suits its platform"
              (and (= 15 (chip8:session-speed session))
                   (= 200 (chip8:session-speed
