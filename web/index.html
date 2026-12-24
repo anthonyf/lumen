@@ -8,10 +8,12 @@
   body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   /* touch-action: a drag belongs to the game, not to scrolling or zooming. */
   canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
-  #info { position: fixed; top: 8px; left: 8px; padding: 4px 8px; border-radius: 4px; pointer-events: none;
+  #info { z-index: 1; position: fixed; top: 8px; left: 8px; padding: 4px 8px; border-radius: 4px; pointer-events: none;
           font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
+  #start { position: fixed; inset: 0; border: 0; background: #08080fcc; color: #fff; font: 600 28px system-ui, sans-serif; }
+  #start[hidden] { display: none; }
   #info:empty { display: none; }
-  details { position: fixed; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+  details { z-index: 1; position: fixed; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
             font: 15px system-ui, sans-serif; text-align: right; }
   summary { display: inline-block; list-style: none; cursor: pointer; }
   summary::-webkit-details-marker { display: none; }
@@ -34,6 +36,7 @@
     <div><button id="silent" hidden>Play in silent mode</button><button id="beep">Test sound</button></div>
   </nav>
 </details>
+<button id="start" hidden>Tap to start</button>
 <script type="module">
   import { loadClysm } from './host/web/clysm.mjs';
   const info = document.getElementById('info');
@@ -73,17 +76,23 @@
     playInSilentMode(saved === '1');
     silent.onclick = () => playInSilentMode(session.type !== 'playback');
   }
-  // A plain beep that doesn't involve Lisp, and what the browser says about it.
+  // First a plain beep, made without Lisp, then one of the game's own sounds.
+  // Hearing only the first would mean that the game's are at fault.
   document.getElementById('beep').onclick = async () => {
     const audio = globalThis.lumenAudio ??= new AudioContext();
     const timeout = new Promise((done) => setTimeout(done, 1000));
-    try { await Promise.race([audio.resume(), timeout]); } catch (error) { info.textContent = `Sound: ${error.message}`; return; }
+    try { await Promise.race([audio.resume(), timeout]); } catch (error) { output = error.message; }
+    const before = audio.currentTime;
     const beep = audio.createOscillator(), gain = audio.createGain();
     gain.gain.value = 0.3;
     beep.connect(gain).connect(audio.destination);
-    beep.start(); beep.stop(audio.currentTime + 0.4);
-    info.textContent = `Sound: ${audio.state}, ${audio.sampleRate} Hz, mode ${session?.type ?? 'n/a'}`;
-    setTimeout(() => { info.textContent = ''; }, 6000);
+    beep.start(); beep.stop(before + 0.4);
+    setTimeout(() => {
+      globalThis.lumenTestSound?.();
+      info.textContent = `Sound: ${audio.state}, clock +${(audio.currentTime - before).toFixed(2)} s, `
+        + `${audio.sampleRate} Hz, mode ${session?.type ?? 'n/a'}, game sounds ${globalThis.lumenTestSound ? 'loaded' : 'missing'}`;
+      setTimeout(() => { info.textContent = ''; }, 10000);
+    }, 800);
   };
 
   try {
@@ -91,6 +100,11 @@
     if (!response.ok) throw new Error(`lumen.wasm: HTTP ${response.status}`);
     await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = '';
+    // A tap on a button is the one gesture that every browser lets start
+    // sound. Breakout is played by dragging, which may not count.
+    const start = document.getElementById('start');
+    start.hidden = now.demo !== 'breakout';
+    start.onclick = () => { start.hidden = true; };
     // The figures would cover Breakout's score, so there they need &stats=1.
     if (now.demo !== 'breakout' || query.get('stats')) setInterval(() => {
       const s = globalThis.lumenStats;
