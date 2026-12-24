@@ -75,6 +75,10 @@
   (let ((width (/ (- 256f0 (* 4f0 (1- count))) count)))
     (values (+ +margin+ (* index (+ width 4f0))) +buttons-top+ width 20f0)))
 
+(defun switch-rect ()
+  "The button over the screen that changes to the platform a program needs."
+  (values (+ +margin+ 38f0) (+ +screen-top+ 78f0) 180f0 24f0))
+
 (defun keypad-shown-p (game)
   (not (and (emulator-portrait-p game) (emulator-debugging-p game))))
 
@@ -102,6 +106,7 @@ NIL."
       (:pause (chip8:toggle-pause session))
       (:step (chip8:step-once session))
       (:reset (chip8:start-over session))
+      (:switch (chip8:switch-platform session))
       (:debug (setf (emulator-debugging-p game)
                     (not (emulator-debugging-p game)))))))
 
@@ -147,6 +152,10 @@ NIL."
               do (when (multiple-value-call #'pointer-on-p
                          (button-rect (length buttons) index))
                    (act game action))))
+      (when (and (pointer-pressed-p backend)
+                 (chip8:session-needs (emulator-session game))
+                 (multiple-value-call #'pointer-on-p (switch-rect)))
+        (act game :switch))
       (loop for (key action) in *shortcuts*
             do (when (key-pressed-p backend key) (act game action)))
       (when (plusp (emulator-tap-left game)) (decf (emulator-tap-left game)))
@@ -249,6 +258,21 @@ is 4 units, or 2 on the 128 by 64 screen."
                            (* size (- x start)) size
                            (aref *planes* color)))))))))
 
+(defun draw-needs (session)
+  "Over the screen, say that the program is for another platform, with a
+button that changes to it."
+  (let ((title (chip8:platform-title (chip8:session-needs session))))
+    (rect (+ +margin+ 16) (+ +screen-top+ 20) 224 92 *key*)
+    (say (format nil "THIS PROGRAM NEEDS ~A." title)
+         (+ +margin+ 128) (+ +screen-top+ 34) *text* :align :center)
+    (say (format nil "THIS MACHINE IS A ~A."
+                 (chip8:platform-title (chip8:session-platform session)))
+         (+ +margin+ 128) (+ +screen-top+ 50) *dim* :align :center)
+    (multiple-value-bind (x y width height) (switch-rect)
+      (draw-button *backend* (game-batch *game*) (emulator-font *game*)
+                   (format nil "SWITCH TO ~A" title) x y width height
+                   :face *lit* :ink *dark*))))
+
 (defun draw-controls (game)
   (let ((buttons (buttons game)))
     (loop for (label) in buttons
@@ -319,6 +343,7 @@ there is room for."
          264 12 (if (chip8:machine-fault machine) *alarm* *dim*)
          :align :right)
     (draw-screen machine)
+    (when (chip8:session-needs session) (draw-needs session))
     (draw-controls game)
     (multiple-value-bind (left top lines) (debugger-place game)
       (when left (draw-debugger session left top lines)))))
