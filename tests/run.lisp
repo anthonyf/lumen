@@ -70,6 +70,11 @@
       (flet ((look () (push (list (key-pressed-p b :space) (key-down-p b :space)
                                   (pointer-pressed-p b) (pointer-down-p b))
                             seen)))
+        (note-scroll b 1.5) (note-scroll b 1)
+        (check "the wheel adds up until an update has seen it"
+               (= 2.5 (pointer-scroll b)))
+        (lumen::end-input b)
+        (check "and then starts again" (zerop (pointer-scroll b)))
         (note-key b :space t) (note-key b :space nil) ; a tap within one frame
         (note-pointer b 3 4 :down)
         (look) (lumen::end-input b)
