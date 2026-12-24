@@ -47,9 +47,11 @@ full speed."
         (tick-timers machine)))))
 
 (defun advance (session)
-  "Run for a sixtieth of a second, unless paused or without a program."
+  "Run for a sixtieth of a second, unless paused or without a program.
+Return true if it ran."
   (when (and (session-rom session) (not (session-paused-p session)))
-    (run-frame (session-machine session) (session-speed session))))
+    (run-frame (session-machine session) (session-speed session))
+    t))
 
 (defun status (session)
   "A word or two on why nothing is running, or NIL if something is."
