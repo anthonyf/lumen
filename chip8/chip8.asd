@@ -1,6 +1,7 @@
 ;;;; A CHIP-8 emulator built on lumen. It lives in lumen's repository for now,
 ;;;; but depends on nothing here except the "lumen" systems, so it can move.
 (asdf:defsystem "chip8"
+  :license "MIT"
   :description "The CHIP-8 machine, and a session that runs and debugs a
 program on it. Portable, with no dependencies and nothing that draws."
   :version "0.1.0"
@@ -11,24 +12,28 @@ program on it. Portable, with no dependencies and nothing that draws."
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/tests"))))
 
 (asdf:defsystem "chip8/game"
+  :license "MIT"
   :description "A session drawn and played with lumen: screen, keypad, debugger, beeps."
   :depends-on ("chip8" "lumen")
   :pathname "src/"
   :components ((:file "game")))
 
 (asdf:defsystem "chip8/desktop"
+  :license "MIT"
   :description "The emulator in a desktop window."
   :depends-on ("chip8/game" "lumen/gl")
   :pathname "src/"
   :components ((:file "desktop")))
 
 (asdf:defsystem "chip8/web"
+  :license "MIT"
   :description "The emulator in a browser page. Build with chip8/build-web.sh."
   :depends-on ("chip8/game" "lumen/web")
   :pathname "src/"
   :components ((:file "web")))
 
 (asdf:defsystem "chip8/tests"
+  :license "MIT"
   :description "Runs the test ROMs without a window and checks the screen."
   :depends-on ("chip8/game")
   :pathname "tests/"

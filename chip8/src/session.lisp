@@ -5,13 +5,30 @@
 (in-package #:chip8)
 
 (defclass session ()
-  ((machine :initform (make-machine) :reader session-machine)
+  ((machine :reader session-machine)
    (rom :initform nil :accessor session-rom)
    (title :initform "" :accessor session-title)
-   (speed :initarg :speed :initform 15 :accessor session-speed
-          :documentation "Instructions per sixtieth of a second.")
+   (speed :initarg :speed :initform nil :accessor session-speed
+          :documentation "Instructions per sixtieth of a second. If it isn't
+given, it is what suits the platform.")
    (paused :initarg :paused :initform nil :accessor session-paused-p)
    (steps :initform 0 :accessor session-steps))) ; single steps since a tick
+
+(defmethod initialize-instance :after ((session session)
+                                       &key (platform :chip-8))
+  (setf (slot-value session 'machine) (make-machine :platform platform))
+  (unless (session-speed session)
+    (setf (session-speed session) (platform-speed platform))))
+
+(defun session-platform (session)
+  (machine-platform (session-machine session)))
+
+(defun change-platform (session platform &optional speed)
+  "Make the machine a :CHIP-8, :SUPER-CHIP or :XO-CHIP and start the program
+again, at SPEED or at the speed that suits the platform."
+  (set-platform (session-machine session) platform)
+  (setf (session-speed session) (or speed (platform-speed platform)))
+  (start-over session))
 
 (defun load-program (session rom &optional (title ""))
   "Load ROM, a vector of octets, and start it. If it can't be loaded, return
@@ -91,7 +108,7 @@ Return true if it ran."
   (let ((machine (session-machine session)))
     (loop for row below count
           collect (aref (machine-memory machine)
-                        (logand (+ (machine-i machine) row) #xFFF)))))
+                        (logand (+ (machine-i machine) row) (machine-mask machine))))))
 
 (defvar *assembly* (make-hash-table)
   "Instructions already disassembled. A debugger asks again on every frame.")
@@ -109,11 +126,20 @@ often sprites, so show the bytes as pixels too."
   (let* ((machine (session-machine session))
          (memory (machine-memory machine))
          (pc (machine-pc machine)))
-    (loop for address from (max (logand pc 1) (- pc (* 2 before))) by 2
+    (loop with long = nil               ; the row before was XO-CHIP's F000
+          for address from (max (logand pc 1) (- pc (* 2 before))) by 2
           repeat count
-          while (< (1+ address) +memory-size+)
-          collect (let ((high (aref memory address))
-                        (low (aref memory (1+ address))))
-                    (list address high low
-                          (assembly (logior (ash high 8) low))
-                          (= address pc))))))
+          while (< (1+ address) (memory-size machine))
+          collect (let* ((high (aref memory address))
+                         (low (aref memory (1+ address)))
+                         (word (logior (ash high 8) low)))
+                    (prog1 (list address high low
+                                 ;; F000 is followed by an address, not an
+                                 ;; instruction.
+                                 (if (and long (/= address pc))
+                                     (format nil "#~4,'0X" word)
+                                     (assembly word))
+                                 (= address pc))
+                      (setf long (and (= word #xF000) (not long)
+                                      (eq :xo-chip
+                                          (machine-platform machine)))))))))

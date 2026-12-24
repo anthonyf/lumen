@@ -30,9 +30,8 @@
 ;;;
 ;;; Everything is measured in a view that is scaled to fit the screen: 484 by
 ;;; 292 when the screen is wide, with the debugger beside the game, and 272
-;;; by 430 when it is tall. A CHIP-8 pixel is 4 units.
+;;; by 430 when it is tall.
 
-(defconstant +pixel+ 4f0)
 (defconstant +margin+ 8f0)
 (defconstant +screen-top+ 24f0)
 (defconstant +buttons-top+ 158f0)
@@ -148,6 +147,10 @@
 (defparameter *dim* '(0.45f0 0.55f0 0.60f0))
 (defparameter *text* '(0.85f0 0.90f0 0.92f0))
 (defparameter *alarm* '(1f0 0.45f0 0.40f0))
+(defparameter *planes*
+  (vector *dark* *lit* '(1f0 0.62f0 0.25f0) '(0.95f0 0.95f0 0.85f0))
+  "The color of a pixel that is dark, lit in the first plane, lit in the
+second, and lit in both.")
 
 ;;; The game and backend being drawn, so that the functions below needn't
 ;;; pass them along.
@@ -171,21 +174,26 @@
                :face (if down *lit* *key*) :ink (if down *dark* *text*)))
 
 (defun draw-screen (machine)
-  (rect +margin+ +screen-top+ (* +pixel+ chip8:+width+) (* +pixel+ chip8:+height+)
-        *dark*)
-  ;; One rectangle for each run of lit pixels in a row.
-  (dotimes (y chip8:+height+)
-    (let ((x 0))
-      (loop while (< x chip8:+width+)
-            do (if (zerop (chip8:pixel machine x y))
-                   (incf x)
-                   (let ((start x))
-                     (loop do (incf x)
-                           while (and (< x chip8:+width+)
-                                      (= 1 (chip8:pixel machine x y))))
-                     (rect (+ +margin+ (* +pixel+ start))
-                           (+ +screen-top+ (* +pixel+ y))
-                           (* +pixel+ (- x start)) +pixel+ *lit*)))))))
+  "The machine's screen, in the 256 by 128 units set aside for it. A pixel
+is 4 units, or 2 on the 128 by 64 screen."
+  (let* ((width (chip8:machine-width machine))
+         (height (chip8:machine-height machine))
+         (size (/ 256f0 width)))
+    (rect +margin+ +screen-top+ 256 128 *dark*)
+    ;; One rectangle for each run of pixels of one color in a row.
+    (dotimes (y height)
+      (let ((x 0))
+        (loop while (< x width)
+              do (let ((color (chip8:pixel machine x y))
+                       (start x))
+                   (loop do (incf x)
+                         while (and (< x width)
+                                    (= color (chip8:pixel machine x y))))
+                   (unless (zerop color)
+                     (rect (+ +margin+ (* size start))
+                           (+ +screen-top+ (* size y))
+                           (* size (- x start)) size
+                           (aref *planes* color)))))))))
 
 (defun draw-controls (game)
   (let ((buttons (buttons game)))
@@ -241,10 +249,10 @@ around PC. LINES is how many lines of text there is room for."
         (view-size (emulator-portrait-p game))
       (fit-view (game-batch game) width height view-width view-height))
     (say (chip8:session-title session) +margin+ 8 *text* :size 1.5f0)
-    (when (chip8:status session)
-      (say (chip8:status session) 264 12
-           (if (chip8:machine-fault machine) *alarm* *dim*)
-           :align :right))
+    (say (or (chip8:status session)
+             (chip8:platform-title (chip8:session-platform session)))
+         264 12 (if (chip8:machine-fault machine) *alarm* *dim*)
+         :align :right)
     (draw-screen machine)
     (draw-controls game)
     (cond ((not (emulator-portrait-p game))

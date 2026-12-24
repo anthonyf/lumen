@@ -19,6 +19,9 @@
                               border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
   nav { display: grid; gap: 8px; margin-bottom: 14px; justify-items: end; }
   nav div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 92vw; }
+  /* There are many programs, so their links are smaller and the list scrolls. */
+  #programs { max-height: 40vh; overflow-y: auto; font-size: 13px; }
+  #programs a { padding: 5px 8px; }
   nav a[aria-current] { background: #fff; color: #000; }
   /* Out of sight, but still there for the Tab key and for screen readers. */
   nav input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
@@ -32,7 +35,9 @@
 <details>
   <summary>ROMs</summary>
   <nav>
+    <div id="programs"></div>
     <div id="roms"></div>
+    <div id="platforms"></div>
     <div id="speeds"></div>
     <div><label>Open a ROM file…<input id="file" type="file" accept=".ch8,.rom,.bin"></label>
          <a href="../">lumen demos</a></div>
@@ -44,11 +49,15 @@
   let output = '';   // what Lisp printed, which holds the reason if it stops
 
   // The test ROMs, from https://github.com/Timendus/chip8-test-suite
-  const roms = ['1-chip8-logo', '2-ibm-logo', '3-corax+', '4-flags', '5-quirks', '6-keypad', '7-beep'];
+  const roms = ['1-chip8-logo', '2-ibm-logo', '3-corax+', '4-flags', '5-quirks', '6-keypad', '7-beep', '8-scrolling'];
+  const platforms = { 'chip-8': 'CHIP-8', 'super-chip': 'SUPER-CHIP', 'xo-chip': 'XO-CHIP' };
 
   // Each link changes its own setting and keeps the rest of the address.
+  // With no speed, the emulator runs at the speed that suits the platform.
   const query = new URLSearchParams(location.search);
-  const now = { rom: query.get('rom') ?? roms[0], speed: query.get('speed') ?? '15' };
+  const now = { rom: query.get('rom') ?? roms[0], platform: query.get('platform') ?? 'chip-8',
+                speed: query.get('speed') ?? '' };
+  if (!(now.platform in platforms)) now.platform = 'chip-8';
   function link(row, text, settings) {
     const a = document.createElement('a');
     a.textContent = text;
@@ -57,12 +66,29 @@
     if (current) a.setAttribute('aria-current', 'true');
     document.getElementById(row).append(a);
   }
-  for (const rom of roms) link('roms', rom, { rom });
-  for (const speed of ['7', '15', '30', '100']) link('speeds', `${speed}/frame`, { speed });
+  for (const rom of roms) {
+    // The scrolling test has nothing for the original CHIP-8.
+    const needsMore = rom === '8-scrolling' && now.platform === 'chip-8';
+    link('roms', rom, needsMore ? { rom, platform: 'xo-chip' } : { rom });
+  }
+  for (const [platform, title] of Object.entries(platforms)) link('platforms', title, { platform });
+  link('speeds', 'usual speed', { speed: '' });
+  for (const speed of ['7', '15', '30', '100', '1000']) link('speeds', `${speed}/frame`, { speed });
 
-  function say(text) {
+  // XO-CHIP programs from https://github.com/JohnEarnest/chip8Archive, each
+  // with the speed and the quirks it was written for. Their ROM names are
+  // xo-chip/ and the program's id.
+  let programs = [];
+  try {
+    programs = await (await fetch('roms/xo-chip/programs.json')).json();
+  } catch { /* The page works without them. */ }
+  for (const program of programs)
+    link('programs', program.title, { rom: `xo-chip/${program.id}`, platform: 'xo-chip', speed: '' });
+  const program = programs.find((program) => `xo-chip/${program.id}` === now.rom);
+
+  function say(text, seconds = 6) {
     info.textContent = text;
-    if (text) setTimeout(() => { if (info.textContent === text) info.textContent = ''; }, 6000);
+    if (text) setTimeout(() => { if (info.textContent === text) info.textContent = ''; }, 1000 * seconds);
   }
   function load(bytes, title) {
     if (!globalThis.chip8Load(bytes, title)) say(`${title} could not be loaded: is it a CHIP-8 ROM?`);
@@ -73,12 +99,22 @@
     if (!response.ok) throw new Error(`chip8.wasm: HTTP ${response.status}`);
     await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = '';
-    globalThis.chip8Speed(Number(now.speed) || 15);
+    globalThis.chip8Platform(now.platform);
+    if (program && now.platform === 'xo-chip') {
+      globalThis.chip8Speed(program.speed);
+      for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
+    }
+    if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
     // Only the names above are fetched, whatever the address says.
-    if (roms.includes(now.rom)) {
-      const rom = await fetch(`roms/${encodeURIComponent(now.rom)}.ch8`);
+    if (program || roms.includes(now.rom)) {
+      const path = program ? `xo-chip/${encodeURIComponent(program.id)}` : encodeURIComponent(now.rom);
+      const rom = await fetch(`roms/${path}.ch8`);
       if (!rom.ok) throw new Error(`${now.rom}: HTTP ${rom.status}`);
-      load(new Uint8Array(await rom.arrayBuffer()), now.rom);
+      load(new Uint8Array(await rom.arrayBuffer()), program ? program.title : now.rom);
+      if (program) {
+        const by = program.authors.length ? ` by ${program.authors.join(' and ')}` : '';
+        say([`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n'), 12);
+      }
     }
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
