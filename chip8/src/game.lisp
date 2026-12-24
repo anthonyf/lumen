@@ -106,6 +106,8 @@
                   (emulator-tap-left game) 6))
           (chip8:set-key (emulator-machine game) (aref *keypad* position)
                          (or (key-down-p backend (aref *keyboard* position))
+                             ;; down and up again since the last update
+                             (key-pressed-p backend (aref *keyboard* position))
                              (and pointed (pointer-down-p backend))
                              (and (plusp (emulator-tap-left game))
                                   (eql position (emulator-tapped game))))))))))
@@ -133,8 +135,10 @@
   (declare (ignore dt))
   (when (key-down-p backend :escape) (quit backend))
   (read-input game backend)
-  (chip8:advance (emulator-session game))
-  (beep game backend))
+  ;; While paused the sound timer stands still, and so must the beep, or it
+  ;; would start again on every update.
+  (when (chip8:advance (emulator-session game))
+    (beep game backend)))
 
 ;;; --- Render -------------------------------------------------------------
 
