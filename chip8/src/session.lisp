@@ -139,8 +139,12 @@ often sprites, so show the bytes as pixels too."
          (pc (machine-pc machine)))
     (loop with start = (max (logand pc 1) (- pc (* 2 before)))
           ;; Whether the row before was XO-CHIP's F000, which the row above
-          ;; the first may have been.
-          with long = (long-load-p machine (- start 2))
+          ;; the first may have been. That row can itself be an address that
+          ;; happens to be F000, after an F000 above it, and so on: an odd
+          ;; number of them in a row ends in the instruction.
+          with long = (oddp (loop for above downfrom (- start 2) by 2
+                                  while (long-load-p machine above)
+                                  count t))
           for address from start by 2
           repeat count
           while (< (1+ address) (memory-size machine))
