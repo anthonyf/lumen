@@ -101,7 +101,7 @@ still, and whoever plays the sound mustn't take them to be counting."
      (list (format nil "I:~A  PC:~A" (hex (machine-i machine) 4)
                    (hex (machine-pc machine) 4))
            (format nil "DT:~A ST:~A SP:~A" (hex (machine-delay machine) 2)
-                   (hex (machine-sound machine) 2) (hex sp 1))
+                   (hex (machine-sound machine) 2) (hex sp 2))
            (format nil "STACK~{ ~A~}"
                    (loop for n from (1- sp) downto (max 0 (- sp 4))
                          collect (hex (svref (machine-stack machine) n) 3)))))))

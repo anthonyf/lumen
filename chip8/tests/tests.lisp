@@ -293,6 +293,26 @@ you keep them."
                (and (chip8:advance session)
                     (chip8:machine-fault (chip8:session-machine session))
                     (not (chip8:advance session)))))
+      (check "a full stack shows as 16, not as none"
+             ;; CALL the next instruction, sixteen times over.
+             (let ((session (make-instance 'chip8:session)))
+               (chip8:load-program
+                session
+                (coerce (loop for n from 1 to 17
+                              append (list #x22 (* 2 n)))
+                        'vector)
+                "CALLS")
+               (chip8:run-frame (chip8:session-machine session) 16)
+               (find "DT:00 ST:00 SP:10" (chip8:register-lines session)
+                     :test #'equal)))
+      (check "the font's D isn't its B"
+             ;; I = where D is; draw 5 rows at 0,0
+             (let ((machine (chip8:run-frame
+                             (machine-with #x60 #x0D #xF0 #x29 #xD1 #x15 #x12 #x06)
+                             10)))
+               (equal '("###." "#..#" "#..#" "#..#" "###.")
+                      (mapcar (lambda (row) (subseq row 0 4))
+                              (subseq (chip8:screen-rows machine) 0 5)))))
       (check "a session runs at the speed that suits its platform"
              (and (= 15 (chip8:session-speed session))
                   (= 200 (chip8:session-speed
