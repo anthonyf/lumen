@@ -33,6 +33,7 @@ smoothing motion on fast displays."))
            (end-input backend)
            (decf (game-accumulator game) +step+))
   (let ((batch (game-batch game)))
+    ;; The view is left alone until here, so UPDATE can use TO-VIEW.
     (reset-batch batch)
     (multiple-value-bind (width height) (begin-frame backend)
       (render game backend width height
