@@ -90,3 +90,9 @@ plays each example briefly and checks what was drawn.
 while a game runs. The window must stay on the main thread on macOS, so start
 the game from a terminal and connect your editor to a Swank or Slynk server
 running in another thread.
+
+## License
+
+MIT: see `LICENSE`. That covers everything here except the programs in
+`chip8/roms/`, which other people wrote and which keep their own licenses, as
+the READMEs there say.
