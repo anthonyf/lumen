@@ -8,6 +8,7 @@
    #:backend #:key-down-p #:key-pressed-p
    #:pointer-x #:pointer-y
    #:pointer-down-p #:pointer-pressed-p #:pointer-moved-p #:pointer-scroll
+   #:pointer-pressed-x #:pointer-pressed-y
    #:note-key #:note-pointer #:note-scroll #:release-all
    ;; textures
    #:texture #:new-texture #:texture-id #:texture-width #:texture-height

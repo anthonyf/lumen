@@ -362,6 +362,13 @@ you keep them."
                     ;; Choosing a platform is a new start.
                     (progn (chip8:change-platform session :xo-chip)
                            (= 200 (chip8:session-speed session))))))
+      (check "a program that couldn't be loaded needs no platform"
+             (let ((session (make-instance 'chip8:session)))
+               (chip8:load-program session (vector #x00 #xFF) "HIGH")
+               (chip8:advance session)
+               (and (eq :super-chip (chip8:session-needs session))
+                    (not (chip8:load-program session (make-array 70000)))
+                    (null (chip8:session-needs session)))))
       (check "a program too big for anything else is run as XO-CHIP"
              (let ((session (make-instance 'chip8:session)))
                (and (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
@@ -402,6 +409,17 @@ you keep them."
              (equal '("LD I, long" "#1234" "JP #200")
                     (mapcar #'fourth (chip8:program-rows session 3 0))))
       (chip8:step-once session)
+      (check "but not when that F000 is itself the address that was loaded"
+             ;; LD I, long #F000; LD V1, #01; JP #206
+             (let ((session (make-instance 'chip8:session :platform :xo-chip
+                                                          :paused t)))
+               (chip8:load-program session (vector #xF0 #x00 #xF0 #x00
+                                                   #x61 #x01 #x12 #x06)
+                                   "LONG")
+               (chip8:step-once session)
+               (chip8:step-once session)
+               (equal '("LD V1, #01" "JP #206")
+                      (mapcar #'fourth (chip8:program-rows session 2 1)))))
       (check "and also when F000 is just above the first row"
              ;; PC is 204 now, and one row above it is asked for.
              (equal '("#1234" "JP #200")
@@ -473,6 +491,16 @@ you keep them."
               (point 176 :up)
               (check "dragging the listing up three rows shows three rows more"
                      (= (+ start 10) (first-address)))
+              ;; Down, a move and up, all between two updates.
+              (let ((before (first-address)))
+                (flet ((note (y state)
+                         (multiple-value-bind (x y)
+                             (lumen:from-view (lumen:game-batch game) 300 y)
+                           (lumen:note-pointer backend x y state))))
+                  (note 200 :down) (note 176 :moved) (note 176 :up))
+                (lumen:frame game backend lumen:+step+)
+                (check "a drag quicker than an update still moves the listing"
+                       (= (+ before 6) (first-address))))
               (point 110 :down)
               (loop repeat 20 do (point 290 :moved) (point 290 :up)
                                  (point 110 :down))
