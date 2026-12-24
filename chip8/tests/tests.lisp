@@ -399,6 +399,17 @@ you keep them."
              (equal '("LD I, long" "#1234" "JP #200")
                     (mapcar #'fourth (chip8:program-rows session 3 0))))
       (chip8:step-once session)
+      (check "but not when that F000 is itself the address that was loaded"
+             ;; LD I, long #F000; LD V1, #01; JP #206
+             (let ((session (make-instance 'chip8:session :platform :xo-chip
+                                                          :paused t)))
+               (chip8:load-program session (vector #xF0 #x00 #xF0 #x00
+                                                   #x61 #x01 #x12 #x06)
+                                   "LONG")
+               (chip8:step-once session)
+               (chip8:step-once session)
+               (equal '("LD V1, #01" "JP #206")
+                      (mapcar #'fourth (chip8:program-rows session 2 1)))))
       (check "and also when F000 is just above the first row"
              ;; PC is 204 now, and one row above it is asked for.
              (equal '("#1234" "JP #200")
