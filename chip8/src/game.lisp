@@ -216,14 +216,17 @@ clears the timer."
 
 (defmethod update ((game emulator) backend dt)
   (declare (ignore dt))
-  (when (key-down-p backend :escape) (quit backend))
-  (read-input game backend)
-  ;; ADVANCE says whether the program ran. While it doesn't, the sound timer
-  ;; stands still, and there must be no beep; nor when it ran into a fault
-  ;; or its end just now.
-  (beep game backend
-        (and (chip8:advance (emulator-session game))
-             (not (chip8:machine-fault (emulator-machine game))))))
+  (let ((quitting (key-down-p backend :escape)))
+    (when quitting (quit backend))
+    (read-input game backend)
+    ;; ADVANCE says whether the program ran. While it doesn't, the sound
+    ;; timer stands still, and there must be no beep; nor when it ran into a
+    ;; fault or its end just now; nor when this is the last update, after
+    ;; which nobody would stop it.
+    (beep game backend
+          (and (chip8:advance (emulator-session game))
+               (not (chip8:machine-fault (emulator-machine game)))
+               (not quitting)))))
 
 ;;; --- Render -------------------------------------------------------------
 

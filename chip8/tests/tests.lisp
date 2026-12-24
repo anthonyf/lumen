@@ -98,6 +98,7 @@ you keep them."
 (defmethod lumen:begin-frame ((b fake-backend))
   (values (slot-value b 'width) (slot-value b 'height)))
 (defmethod lumen:present ((b fake-backend)))
+(defmethod lumen:quit ((b fake-backend)))
 (defmethod lumen:clear-screen ((b fake-backend) r g bb))
 (defmethod lumen:draw-batch ((b fake-backend) texture batch)
   (incf (sprites b) (lumen:batch-sprites batch)))
@@ -571,6 +572,36 @@ you keep them."
           (check "and the beep that was sounding is stopped in that update"
                  (= (+ stops 1) (stops backend)))
           (loop repeat 3 do (lumen:frame game backend lumen:+step+))
-          (check "nor later" (= beeps (beeps backend))))))
+          (check "nor later" (= beeps (beeps backend))))
+        ;; V0 = 60; ST = V0; V1 = 30; DT = V1; wait until DT is 0;
+        ;; V0 = 0; ST = V0; then loop. So it clears the timer after half a
+        ;; second of a one-second beep.
+        (chip8:load-program session
+                            #(#x60 #x3C #xF0 #x18 #x61 #x1E #xF1 #x15
+                              #xF2 #x07 #x32 #x00 #x12 #x08
+                              #x60 #x00 #xF0 #x18 #x12 #x12)
+                            "CLEAR")
+        (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (loop until (zerop (chip8:machine-sound machine))
+                repeat 100
+                do (lumen:frame game backend lumen:+step+))
+          (check "a program that clears the sound timer stops its beep at once"
+                 (and (= beeps (beeps backend))
+                      (= (+ stops 1) (stops backend))))
+          (loop repeat 10 do (lumen:frame game backend lumen:+step+))
+          (check "and it is neither started nor stopped again"
+                 (and (= beeps (beeps backend))
+                      (= (+ stops 1) (stops backend)))))
+        (chip8:start-over session)
+        (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (lumen:note-key backend :escape t)
+          (lumen:frame game backend lumen:+step+)
+          (check "Escape stops the beep in the last update"
+                 (and (= beeps (beeps backend))
+                      (= (+ stops 1) (stops backend)))))))
     (when (plusp failures) (error "~D test~:P failed." failures))
     t))
