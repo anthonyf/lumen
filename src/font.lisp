@@ -29,7 +29,10 @@
     (#\+ #x00 #x04 #x04 #x1F #x04 #x04 #x00) (#\/ #x01 #x01 #x02 #x04 #x08 #x10 #x10)
     (#\( #x02 #x04 #x08 #x08 #x08 #x04 #x02) (#\) #x08 #x04 #x02 #x02 #x02 #x04 #x08)
     (#\' #x0C #x04 #x08 #x00 #x00 #x00 #x00) (#\% #x18 #x19 #x02 #x04 #x08 #x13 #x03)
-    (#\= #x00 #x00 #x1F #x00 #x1F #x00 #x00) (#\* #x00 #x04 #x15 #x0E #x15 #x04 #x00)))
+    (#\= #x00 #x00 #x1F #x00 #x1F #x00 #x00) (#\* #x00 #x04 #x15 #x0E #x15 #x04 #x00)
+    (#\# #x0A #x0A #x1F #x0A #x1F #x0A #x0A) (#\_ #x00 #x00 #x00 #x00 #x00 #x00 #x1F)
+    (#\[ #x0E #x08 #x08 #x08 #x08 #x08 #x0E) (#\] #x0E #x02 #x02 #x02 #x02 #x02 #x0E)
+    (#\< #x02 #x04 #x08 #x10 #x08 #x04 #x02) (#\> #x08 #x04 #x02 #x01 #x02 #x04 #x08)))
 
 ;;; Codes 32 to 95 fill four rows of sixteen 8x8 cells. A fifth row is solid
 ;;; white, for rectangles.

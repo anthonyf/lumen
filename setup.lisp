@@ -16,4 +16,6 @@
   ;; ASDF looks here before it asks ocicl. Without this, ocicl would look for
   ;; a published system called "lumen".
   (asdf:initialize-source-registry
-   `(:source-registry (:directory ,here) :inherit-configuration)))
+   `(:source-registry (:directory ,here)
+                      (:directory ,(merge-pathnames "chip8/" here))
+                      :inherit-configuration)))

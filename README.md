@@ -51,6 +51,16 @@ demos ask for Chrome or Edge 137 or later.
 publishes the result with GitHub Pages. It pins a Clysm commit; change
 `CLYSM_COMMIT` there to upgrade.
 
+## CHIP-8
+
+`chip8/` is a CHIP-8 emulator with a debugger, built on lumen: a larger
+example, and a project of its own that happens to live here. See
+[chip8/README.md](chip8/README.md).
+
+    sbcl --load chip8/run.lisp chip8/roms/3-corax+.ch8
+
+The browser build puts it at `chip8/` beside the demos.
+
 ## Test
 
 In a REPL, load `setup.lisp`, then run `(asdf:test-system "lumen")`. Those tests
@@ -64,6 +74,7 @@ plays each example briefly and checks what was drawn.
   - `input.lisp`: keyboard, mouse and touch
   - `batch.lisp`: sprite batcher
   - `font.lisp`: pixel font and rectangles
+  - `ui.lisp`: buttons, and what the pointer is over
   - `sound.lisp`: sounds made from samples computed in Lisp
   - `shaders.lisp`: one GLSL body, with GL 3.3 and WebGL2 headers
   - `loop.lisp`: fixed-step loop, plus `setup`, `update` and `render`
@@ -71,6 +82,7 @@ plays each example briefly and checks what was drawn.
 - `web/`: browser backend and page
 - `tools/build-web.sh`: browser build
 - `examples/`, `tests/`
+- `chip8/`: the CHIP-8 emulator, with its own system definition
 
 ## Live editing
 

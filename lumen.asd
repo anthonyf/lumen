@@ -10,6 +10,7 @@
                (:file "input")
                (:file "batch")
                (:file "font")
+               (:file "ui")
                (:file "sound")
                (:file "shaders")
                (:file "loop"))

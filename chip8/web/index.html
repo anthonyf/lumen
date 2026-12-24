@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CHIP-8 on lumen</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08080f; overflow: hidden; }
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  /* touch-action: a tap belongs to the keypad, not to scrolling or zooming. */
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+  #info { z-index: 1; position: fixed; top: 8px; right: 8px; max-width: 70vw; padding: 4px 8px; border-radius: 4px;
+          pointer-events: none; font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
+  #info:empty { display: none; }
+  details { z-index: 1; position: fixed; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+            font: 15px system-ui, sans-serif; text-align: right; }
+  summary { display: inline-block; list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary, nav a, nav label { font: inherit; padding: 8px 12px; border-radius: 6px; color: #fff; background: #000c;
+                              border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
+  nav { display: grid; gap: 8px; margin-bottom: 14px; justify-items: end; }
+  nav div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 92vw; }
+  nav a[aria-current] { background: #fff; color: #000; }
+  nav input { display: none; }
+  /* The panel opens upward from the button. */
+  details[open] { display: flex; flex-direction: column-reverse; align-items: flex-end; }
+</style>
+<canvas id="lumen"></canvas>
+<div id="info">Loading…</div>
+<details>
+  <summary>ROMs</summary>
+  <nav>
+    <div id="roms"></div>
+    <div id="speeds"></div>
+    <div><label>Open a ROM file…<input id="file" type="file" accept=".ch8,.rom,.bin"></label>
+         <a href="../">lumen demos</a></div>
+  </nav>
+</details>
+<script type="module">
+  import { loadClysm } from './host/web/clysm.mjs';
+  const info = document.getElementById('info');
+  let output = '';   // what Lisp printed, which holds the reason if it stops
+
+  // The test ROMs, from https://github.com/Timendus/chip8-test-suite
+  const roms = ['1-chip8-logo', '2-ibm-logo', '3-corax+', '4-flags', '5-quirks', '6-keypad', '7-beep'];
+
+  // Each link changes its own setting and keeps the rest of the address.
+  const query = new URLSearchParams(location.search);
+  const now = { rom: query.get('rom') ?? roms[0], speed: query.get('speed') ?? '15' };
+  function link(row, text, settings) {
+    const a = document.createElement('a');
+    a.textContent = text;
+    a.href = '?' + new URLSearchParams({ ...now, ...settings });
+    const current = Object.entries(settings).every(([key, value]) => now[key] === value);
+    if (current) a.setAttribute('aria-current', 'true');
+    document.getElementById(row).append(a);
+  }
+  for (const rom of roms) link('roms', rom, { rom });
+  for (const speed of ['7', '15', '30', '100']) link('speeds', `${speed}/frame`, { speed });
+
+  function say(text) {
+    info.textContent = text;
+    if (text) setTimeout(() => { if (info.textContent === text) info.textContent = ''; }, 6000);
+  }
+  function load(bytes, title) {
+    if (!globalThis.chip8Load(bytes, title)) say(`${title} could not be loaded: is it a CHIP-8 ROM?`);
+  }
+
+  try {
+    const response = await fetch('chip8.wasm');
+    if (!response.ok) throw new Error(`chip8.wasm: HTTP ${response.status}`);
+    await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
+    info.textContent = '';
+    globalThis.chip8Speed(Number(now.speed) || 15);
+    // Only the names above are fetched, whatever the address says.
+    if (roms.includes(now.rom)) {
+      const rom = await fetch(`roms/${encodeURIComponent(now.rom)}.ch8`);
+      if (!rom.ok) throw new Error(`${now.rom}: HTTP ${rom.status}`);
+      load(new Uint8Array(await rom.arrayBuffer()), now.rom);
+    }
+    document.getElementById('file').onchange = async (event) => {
+      const file = event.target.files[0];
+      if (file) load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
+      document.querySelector('details').open = false;
+    };
+  } catch (error) {
+    info.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
+    throw error;
+  }
+</script>
+</html>

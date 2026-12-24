@@ -41,6 +41,20 @@
                     '(110f0 60f0 30f0 0f0 0f0 30f0)))
       (check "TO-VIEW undoes it"
              (equal (multiple-value-list (to-view batch 110f0 60f0)) '(20f0 20f0)))
+      (check "FROM-VIEW goes the other way"
+             (equal (multiple-value-list (from-view batch 20f0 20f0))
+                    '(110f0 60f0)))
+      (note-pointer b 110 60)
+      (check "the pointer is found in view coordinates"
+             (and (pointer-inside-p b batch 10f0 10f0 20f0 20f0)
+                  (not (pointer-inside-p b batch 30f0 10f0 20f0 20f0))))
+      (reset-batch batch)
+      (draw-button b batch font "OK" 0f0 0f0 40f0 20f0 :size 2f0)
+      (check "a button is a rectangle with its label in the middle"
+             (and (= 3 (batch-sprites batch))
+                  ;; "OK" is 22 wide and 14 tall at this size.
+                  (near 9f0 (let ((r (record batch 1))) (- (first r) (third r))))
+                  (near 3f0 (let ((r (record batch 1))) (- (second r) (sixth r))))))
       (reset-batch batch)
       (draw-text b batch font "Hi 5" 100f0 0f0 2f0 :align :right)
       (check "text skips spaces and aligns right"
