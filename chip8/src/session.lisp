@@ -8,9 +8,10 @@
   ((machine :reader session-machine)
    (rom :initform nil :accessor session-rom)
    (title :initform "" :accessor session-title)
-   (speed :initarg :speed :initform nil :accessor session-speed
-          :documentation "Instructions per sixtieth of a second. If it isn't
-given, it is what suits the platform.")
+   (chosen-speed :initarg :speed :initform nil :accessor session-chosen-speed
+                 :documentation "Instructions per sixtieth of a second, if a
+speed was chosen. NIL for the speed that suits the platform, whichever
+platform that comes to be.")
    (paused :initarg :paused :initform nil :accessor session-paused-p)
    (steps :initform 0 :accessor session-steps) ; single steps since a tick
    (view :initform nil :accessor session-view
@@ -19,9 +20,17 @@ after it was scrolled, or NIL while it follows PC.")))
 
 (defmethod initialize-instance :after ((session session)
                                        &key (platform :chip-8))
-  (setf (slot-value session 'machine) (make-machine :platform platform))
-  (unless (session-speed session)
-    (setf (session-speed session) (platform-speed platform))))
+  (setf (slot-value session 'machine) (make-machine :platform platform)))
+
+(defun session-speed (session)
+  "Instructions per sixtieth of a second."
+  (or (session-chosen-speed session)
+      (platform-speed (machine-platform (session-machine session)))))
+
+(defun (setf session-speed) (speed session)
+  "Choose a speed. It stays through a change of platform that the program
+brings about, and until CHANGE-PLATFORM."
+  (setf (session-chosen-speed session) speed))
 
 (defun session-platform (session)
   (machine-platform (session-machine session)))
@@ -30,21 +39,18 @@ after it was scrolled, or NIL while it follows PC.")))
   "Make the machine a :CHIP-8, :SUPER-CHIP or :XO-CHIP and start the program
 again, at SPEED or at the speed that suits the platform."
   (set-platform (session-machine session) platform)
-  (setf (session-speed session) (or speed (platform-speed platform)))
+  (setf (session-chosen-speed session) speed)
   (start-over session))
 
 (defun make-room (session rom)
   "Only XO-CHIP has room for a program of more than 3584 bytes, so such a
 program was written for it."
-  (let* ((machine (session-machine session))
-         (old (machine-platform machine)))
-    (when (and (not (eq :xo-chip old))
+  (let ((machine (session-machine session)))
+    (when (and (not (eq :xo-chip (machine-platform machine)))
                (< (- (memory-size machine) +program-start+)
                   (length rom)
                   (+ 1 (- 65536 +program-start+))))
-      (set-platform machine :xo-chip)
-      (when (= (session-speed session) (platform-speed old))
-        (setf (session-speed session) (platform-speed :xo-chip))))))
+      (set-platform machine :xo-chip))))
 
 (defun load-program (session rom &optional (title ""))
   "Load ROM, a vector of octets, and start it. If it can't be loaded, return
@@ -80,12 +86,9 @@ it was written for. Otherwise NIL."
 (defun switch-platform (session)
   "Become the platform that the program needs and start it again. The speed
 follows, unless one was chosen."
-  (let ((old (session-platform session))
-        (needs (session-needs session)))
+  (let ((needs (session-needs session)))
     (when needs
-      (change-platform session needs
-                       (unless (= (session-speed session) (platform-speed old))
-                         (session-speed session))))))
+      (change-platform session needs (session-chosen-speed session)))))
 
 (defun step-once (session)
   "Pause, and run one instruction. The timers tick as often as they would at
@@ -180,6 +183,14 @@ program is paused, continued, stepped or started again."
   "Let the listing follow PC again."
   (setf (session-view session) nil))
 
+(defun long-load-p (machine address)
+  "Whether XO-CHIP's F000 is at ADDRESS. The two bytes after it are an
+address, not an instruction."
+  (and (eq :xo-chip (machine-platform machine))
+       (<= 0 address (- (memory-size machine) 2))
+       (= #xF0 (aref (machine-memory machine) address))
+       (= 0 (aref (machine-memory machine) (+ address 1)))))
+
 (defun program-rows (session count &optional (before 4))
   "COUNT rows of the program, with PC on row BEFORE where there's room, or
 from where the listing was scrolled to. Each
@@ -189,8 +200,11 @@ often sprites, so show the bytes as pixels too."
   (let* ((machine (session-machine session))
          (memory (machine-memory machine))
          (pc (machine-pc machine)))
-    (loop with long = nil               ; the row before was XO-CHIP's F000
-          for address from (program-start session before) by 2
+    (loop with start = (program-start session before)
+          ;; Whether the row before was XO-CHIP's F000, which the row above
+          ;; the first may have been.
+          with long = (long-load-p machine (- start 2))
+          for address from start by 2
           repeat count
           while (< (1+ address) (memory-size machine))
           collect (let* ((high (aref memory address))
@@ -203,6 +217,5 @@ often sprites, so show the bytes as pixels too."
                                      (format nil "#~4,'0X" word)
                                      (assembly word))
                                  (= address pc))
-                      (setf long (and (= word #xF000) (not long)
-                                      (eq :xo-chip
-                                          (machine-platform machine)))))))))
+                      (setf long (and (not long)
+                                      (long-load-p machine address))))))))
