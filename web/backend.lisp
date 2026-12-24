@@ -297,7 +297,11 @@
         (setf (aref octets (* 2 i)) (logand sample 255)
               (aref octets (1+ (* 2 i))) (logand (ash sample -8) 255))))))
 
-(defstruct web-sound samples buffer)
+(defstruct web-sound
+  samples
+  buffer
+  ;; For each time it is playing: (the browser's source . when it ends).
+  (playing '()))
 
 (defun load-sound (backend sound)
   "Give SOUND a buffer that the browser can play."
@@ -350,7 +354,22 @@
         (js:set (js:get gain "gain") "value" volume)
         (js:call source "connect" gain)
         (js:call gain "connect" (js:get audio "destination"))
-        (js:call source "start"))))
+        (js:call source "start")
+        ;; Remember it for STOP-SOUND, and forget those that have ended.
+        (let ((now (js:get audio "currentTime")))
+          (setf (web-sound-playing sound)
+                (cons (cons source
+                            (+ now (/ (length (web-sound-samples sound))
+                                      (* pitch +sample-rate+))))
+                      (remove-if (lambda (playing) (< (cdr playing) now))
+                                 (web-sound-playing sound))))))))
+  nil)
+
+(defmethod stop-sound ((backend web-backend) sound)
+  (when sound
+    (dolist (playing (web-sound-playing sound))
+      (js:call (car playing) "stop"))
+    (setf (web-sound-playing sound) '()))
   nil)
 
 (defmethod quit ((backend web-backend))

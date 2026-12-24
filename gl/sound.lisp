@@ -90,3 +90,13 @@
       (al "alSourcef" :void :unsigned-int source :int +al-pitch+
           :float (float pitch 1f0))
       (al "alSourcePlay" :void :unsigned-int source))))
+
+(defmethod stop-sound ((backend gl-backend) sound)
+  (when (and sound (backend-audio backend))
+    (dolist (source (audio-sources (backend-audio backend)))
+      (cffi:with-foreign-object (buffer :int)
+        (al "alGetSourcei" :void :unsigned-int source :int +al-buffer+
+            :pointer buffer)
+        (when (and (= sound (cffi:mem-ref buffer :int))
+                   (not (source-free-p source)))
+          (al "alSourceStop" :void :unsigned-int source))))))
