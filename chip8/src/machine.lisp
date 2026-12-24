@@ -47,7 +47,7 @@
     #xF0 #x80 #xF0 #x90 #xF0  #xF0 #x10 #x20 #x40 #x40   ; 6 7
     #xF0 #x90 #xF0 #x90 #xF0  #xF0 #x90 #xF0 #x10 #xF0   ; 8 9
     #xF0 #x90 #xF0 #x90 #x90  #xE0 #x90 #xE0 #x90 #xE0   ; A B
-    #xF0 #x80 #x80 #x80 #xF0  #xE0 #x90 #xE0 #x90 #xE0   ; C D
+    #xF0 #x80 #x80 #x80 #xF0  #xE0 #x90 #x90 #x90 #xE0   ; C D
     #xF0 #x80 #xF0 #x80 #xF0  #xF0 #x80 #xF0 #x80 #x80)) ; E F
 
 (defparameter *big-font*
