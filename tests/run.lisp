@@ -76,6 +76,14 @@
                     (= 3 (pointer-pressed-x b)) (= 4 (pointer-pressed-y b))
                     (= 40 (pointer-y b))))
         (lumen::end-input b)
+        (let ((batch (make-batch :capacity 4)))
+          (fit-view batch 200f0 100f0 200f0 100f0)
+          (note-pointer b 10 10 :down) (note-pointer b 150 50) (note-pointer b 150 50 :up)
+          (check "a press counts for where it went down, not where it went"
+                 (and (pressed-inside-p b batch 0 0 20 20)
+                      (not (pressed-inside-p b batch 140 40 20 20))))
+          (lumen::end-input b)
+          (check "and only for one update" (not (pressed-inside-p b batch 0 0 20 20))))
         (note-scroll b 1.5) (note-scroll b 1)
         (check "the wheel adds up until an update has seen it"
                (= 2.5 (pointer-scroll b)))

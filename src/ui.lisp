@@ -22,6 +22,15 @@
   (multiple-value-bind (x y) (pointer-in-view backend batch)
     (inside-p x y left top width height)))
 
+(defun pressed-inside-p (backend batch left top width height)
+  "True in the one update after the pointer went down in the rectangle, which
+is in view coordinates. That is where it went down: it may have moved away
+since, or been lifted. This is how to tell that a button was pressed."
+  (and (pointer-pressed-p backend)
+       (multiple-value-bind (x y)
+           (to-view batch (pointer-pressed-x backend) (pointer-pressed-y backend))
+         (inside-p x y left top width height))))
+
 (defun draw-button (backend batch font label x y width height
                     &key (size 1f0)
                       (face '(0.15f0 0.19f0 0.24f0))
