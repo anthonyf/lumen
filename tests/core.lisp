@@ -4,7 +4,7 @@
   (:export #:run-tests))
 (in-package #:lumen/tests)
 
-(defclass fake-backend ()
+(defclass fake-backend (backend)
   ((draws :initform '() :accessor draws)))   ; (texture-id . sprites), newest first
 
 (defmethod begin-frame ((b fake-backend)) (values 100f0 100f0))
@@ -67,6 +67,21 @@
       (setf (updates g) 0)
       (frame g b 10f0)
       (check "a long stall is capped" (<= (updates g) 16)))
+    (let ((b (make-instance 'fake-backend)) (seen '()))
+      (flet ((look () (push (list (key-pressed-p b :space) (key-down-p b :space)
+                                  (pointer-pressed-p b) (pointer-down-p b))
+                            seen)))
+        (note-key b :space t) (note-key b :space nil) ; a tap within one frame
+        (note-pointer b 3 4 :down)
+        (look) (lumen::end-input b)
+        (note-key b :space t) (note-key b :space t)   ; held, repeating
+        (look) (lumen::end-input b)
+        (note-key b :space t) (note-pointer b 5 6 :up)
+        (look))
+      (check "presses are seen once, and quick taps aren't lost"
+             (equal (reverse seen)
+                    '((t nil t t) (t t nil t) (nil t nil nil))))
+      (check "pointer position" (and (= 5 (pointer-x b)) (= 6 (pointer-y b)))))
     (check "wrong pixel count is rejected"
            (handler-case
                (progn (make-texture (make-instance 'fake-backend) 2 2

@@ -3,7 +3,12 @@
   (:export
    ;; backend protocol
    #:run-loop #:begin-frame #:clear-screen #:make-texture #:delete-texture
-   #:draw-batch #:key-down-p #:present #:quit
+   #:draw-batch #:present #:quit
+   ;; input
+   #:backend #:key-down-p #:key-pressed-p
+   #:pointer-x #:pointer-y
+   #:pointer-down-p #:pointer-pressed-p #:pointer-moved-p
+   #:note-key #:note-pointer #:release-all
    ;; textures
    #:texture #:new-texture #:texture-id #:texture-width #:texture-height
    ;; batching

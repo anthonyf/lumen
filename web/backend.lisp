@@ -30,13 +30,12 @@
 (defconstant +compile-status+ #x8B81)
 (defconstant +link-status+ #x8B82)
 
-(defclass web-backend ()
+(defclass web-backend (backend)
   ((canvas :initarg :canvas :reader backend-canvas)
    (gl :initarg :gl :reader backend-gl)
    (max-pixel-ratio :initarg :max-pixel-ratio :reader backend-max-pixel-ratio)
    (size-location :accessor backend-size-location)
    (packed :initform (make-octets 0) :accessor backend-packed)
-   (keys :initform (make-hash-table) :reader backend-keys)
    (gl-ms :initform 0d0 :accessor backend-gl-ms) ; time spent sending batches
    (running :initform t :accessor backend-running)))
 
@@ -161,7 +160,7 @@
     (js:call gl "blendFuncSeparate" +src-alpha+ +one-minus-src-alpha+
              1 +one-minus-src-alpha+)))
 
-;;; --- Keyboard -----------------------------------------------------------
+;;; --- Input --------------------------------------------------------------
 
 (defun key-name (code)
   "The keyword for a browser key code, matching the desktop names:
@@ -173,21 +172,35 @@
     (intern (string-upcase (or (after "Arrow") (after "Key") (after "Digit") code))
             '#:keyword)))
 
-(defun listen-to-keys (backend)
-  (let ((window (js:global)) (keys (backend-keys backend)))
-    (js:call window "addEventListener" "keydown"
-             (lambda (event)
-               (let ((key (key-name (js:get event "code"))))
-                 (setf (gethash key keys) t)
-                 ;; Stop the page from scrolling under the game.
-                 (when (member key '(:up :down :left :right :space))
-                   (js:call event "preventDefault")))))
-    (js:call window "addEventListener" "keyup"
-             (lambda (event)
-               (remhash (key-name (js:get event "code")) keys)))
-    ;; Key-up events are lost while another window has focus.
-    (js:call window "addEventListener" "blur"
-             (lambda (event) (declare (ignore event)) (clrhash keys)))))
+(defun listen-to-input (backend)
+  (let ((window (js:global)) (canvas (backend-canvas backend)))
+    (flet ((on (target event function)
+             (js:call target "addEventListener" event
+                      (lambda (event) (funcall function event) nil)))
+           (pointer (event state)
+             ;; Only the first finger counts.
+             (when (eq t (js:get event "isPrimary"))
+               (note-pointer backend (js:get event "offsetX")
+                             (js:get event "offsetY") state))))
+      (on window "keydown"
+          (lambda (event)
+            (let ((key (key-name (js:get event "code"))))
+              (note-key backend key t)
+              ;; Stop the page from scrolling under the game.
+              (when (member key '(:up :down :left :right :space))
+                (js:call event "preventDefault")))))
+      (on window "keyup"
+          (lambda (event) (note-key backend (key-name (js:get event "code")) nil)))
+      (on window "blur"
+          (lambda (event) (declare (ignore event)) (release-all backend)))
+      (on canvas "pointerdown"
+          (lambda (event)
+            ;; Keep getting moves if the pointer slides off the canvas.
+            (js:call canvas "setPointerCapture" (js:get event "pointerId"))
+            (pointer event :down)))
+      (on canvas "pointermove" (lambda (event) (pointer event :moved)))
+      (on canvas "pointerup" (lambda (event) (pointer event :up)))
+      (on canvas "pointercancel" (lambda (event) (pointer event :up))))))
 
 ;;; --- Protocol -----------------------------------------------------------
 
@@ -248,9 +261,6 @@
       (js:call gl "drawArraysInstanced" +triangle-strip+ 0 4 sprites)
       (incf (backend-gl-ms backend) (- (js:call clock "now") start)))))
 
-(defmethod key-down-p ((backend web-backend) key)
-  (values (gethash key (backend-keys backend))))
-
 (defmethod quit ((backend web-backend))
   (setf (backend-running backend) nil))
 
@@ -303,6 +313,6 @@ GPU work for detail that's hard to see."
          (backend (make-instance 'web-backend :canvas element :gl gl
                                                :max-pixel-ratio max-pixel-ratio)))
     (init-gl backend)
-    (listen-to-keys backend)
+    (listen-to-input backend)
     (start game backend)
     backend))
