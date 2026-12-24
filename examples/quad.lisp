@@ -1,7 +1,8 @@
 ;;;; One textured quad. Esc quits. Portable: no backend is named here.
 (defpackage #:lumen/examples
   (:use #:cl #:lumen)
-  (:export #:quad-game #:sprites-game #:quad #:sprites))
+  (:export #:quad-game #:sprites-game #:breakout
+           #:quad #:sprites #:play))
 (in-package #:lumen/examples)
 
 (defun make-pixels (width height function)

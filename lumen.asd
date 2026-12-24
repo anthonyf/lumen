@@ -32,7 +32,8 @@
   :serial t
   :pathname "examples/"
   :components ((:file "quad")
-               (:file "sprites")))
+               (:file "sprites")
+               (:file "breakout")))
 
 (asdf:defsystem "lumen/examples"
   :description "The example games in a desktop window."
@@ -48,7 +49,10 @@
 
 (asdf:defsystem "lumen/tests"
   :description "Core tests. They use a fake backend, so no window is needed."
-  :depends-on ("lumen")
+  :depends-on ("lumen" "lumen/demos")
+  :serial t
   :pathname "tests/"
-  :components ((:file "core"))
+  :components ((:file "core")
+               (:file "breakout")
+               (:file "run"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :lumen/tests :run-tests)))
