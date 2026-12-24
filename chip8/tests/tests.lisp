@@ -290,34 +290,32 @@ you keep them."
              (progn (chip8:scroll-program session 100000)
                     (prog1 (equal '(#xFFE) (mapcar #'first (chip8:program-rows session 8)))
                       (chip8:follow-program session))))
-      (check "a session becomes the platform that a program turns out to need"
+      (check "a session says which platform a program turns out to need"
              ;; The quirks test, told to test SUPER-CHIP, on a CHIP-8.
              (let* ((session (make-instance 'chip8:session))
                     (machine (chip8:session-machine session)))
                (chip8:load-program session (rom "5-quirks") "QUIRKS")
                (setf (aref (chip8:machine-memory machine) #x1FF) 2)
-               (loop repeat 600
-                     until (eq :super-chip (chip8:session-platform session))
-                     do (chip8:advance session))
-               ;; It started again, so the choice has to be made again.
-               (setf (aref (chip8:machine-memory machine) #x1FF) 2)
                (loop repeat 600 do (chip8:advance session))
-               (and (eq :super-chip (chip8:session-platform session))
+               (and (eq :chip-8 (chip8:session-platform session))
+                    (eq :super-chip (chip8:session-needs session))
+                    (search "needs SUPER-CHIP" (chip8:status session))
+                    ;; It changes only when asked to, and starts again.
+                    (chip8:switch-platform session)
+                    (eq :super-chip (chip8:session-platform session))
+                    (null (chip8:session-needs session))
                     (= 30 (chip8:session-speed session))
-                    (equal (chip8:screen-rows machine)
-                           (uiop:read-file-lines
-                            (expected-path "5-quirks-super-chip"))))))
+                    (progn
+                      (setf (aref (chip8:machine-memory machine) #x1FF) 2)
+                      (loop repeat 600 do (chip8:advance session))
+                      (equal (chip8:screen-rows machine)
+                             (uiop:read-file-lines
+                              (expected-path "5-quirks-super-chip")))))))
       (check "a program too big for anything else is run as XO-CHIP"
              (let ((session (make-instance 'chip8:session)))
                (and (chip8:load-program session (make-array 5000 :initial-element 0) "BIG")
                     (eq :xo-chip (chip8:session-platform session))
                     (= 200 (chip8:session-speed session)))))
-      (check "unless it is told to stay as it is"
-             (let ((session (make-instance 'chip8:session :adaptive nil)))
-               (chip8:load-program session (vector #x00 #xFF) "HIGH")
-               (chip8:advance session)
-               (and (eq :chip-8 (chip8:session-platform session))
-                    (search "needs SUPER-CHIP" (chip8:status session)))))
       (check "a session refuses a ROM that doesn't fit, and says why"
              (and (not (chip8:load-program session (make-array 70000)))
                   (search "70000" (chip8:session-title session))))

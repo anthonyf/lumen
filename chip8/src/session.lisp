@@ -12,9 +12,6 @@
           :documentation "Instructions per sixtieth of a second. If it isn't
 given, it is what suits the platform.")
    (paused :initarg :paused :initform nil :accessor session-paused-p)
-   (adaptive :initarg :adaptive :initform t :accessor session-adaptive-p
-             :documentation "Whether to become a later platform when the
-program uses an instruction that only it has.")
    (steps :initform 0 :accessor session-steps) ; single steps since a tick
    (view :initform nil :accessor session-view
          :documentation "The address that the program listing starts at
@@ -41,8 +38,7 @@ again, at SPEED or at the speed that suits the platform."
 program was written for it."
   (let* ((machine (session-machine session))
          (old (machine-platform machine)))
-    (when (and (session-adaptive-p session)
-               (not (eq :xo-chip old))
+    (when (and (not (eq :xo-chip old))
                (< (- (memory-size machine) +program-start+)
                   (length rom)
                   (+ 1 (- 65536 +program-start+))))
@@ -75,15 +71,18 @@ NIL and leave the reason as the title."
   (follow-program session)
   (setf (session-paused-p session) (not (session-paused-p session))))
 
-(defun adapt (session)
-  "A program doesn't say which platform it was written for. So if it just
-stopped at an instruction that only a later platform has, become that
-platform and start the program again: what it did so far, it did by the
-wrong platform's rules. The speed follows, unless one was chosen."
-  (let* ((machine (session-machine session))
-         (old (machine-platform machine))
-         (needs (machine-needs machine)))
-    (when (and needs (session-adaptive-p session))
+(defun session-needs (session)
+  "The platform that the program turned out to need, if it stopped at an
+instruction that this one doesn't have: a program doesn't say which platform
+it was written for. Otherwise NIL."
+  (machine-needs (session-machine session)))
+
+(defun switch-platform (session)
+  "Become the platform that the program needs and start it again. The speed
+follows, unless one was chosen."
+  (let ((old (session-platform session))
+        (needs (session-needs session)))
+    (when needs
       (change-platform session needs
                        (unless (= (session-speed session) (platform-speed old))
                          (session-speed session))))))
@@ -96,7 +95,6 @@ full speed."
     (follow-program session)
     (when (and (session-rom session) (not (machine-fault machine)))
       (step-machine machine)
-      (adapt session)
       (when (>= (incf (session-steps session)) (session-speed session))
         (setf (session-steps session) 0)
         (tick-timers machine)))))
@@ -106,7 +104,6 @@ full speed."
 Return true if it ran."
   (when (and (session-rom session) (not (session-paused-p session)))
     (run-frame (session-machine session) (session-speed session))
-    (adapt session)
     t))
 
 (defun status (session)

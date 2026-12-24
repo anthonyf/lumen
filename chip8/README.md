@@ -72,9 +72,11 @@ Three machines, chosen when a program is started:
   colors, scrolling up, and saving ranges of registers.
 
 A program doesn't say which machine it was written for. If one uses an
-instruction that only a later machine has, the emulator becomes that machine
-and starts the program again. That can't tell a program that uses nothing new
-but expects a later machine's behaviour, so the choice is still yours to make.
+instruction that only a later machine has, the emulator stops, says which
+machine the program needs, and offers a button that switches to it and starts
+the program again. A program too big for anything but XO-CHIP is run as
+XO-CHIP. Neither can tell a program that uses nothing new but expects a later
+machine's behaviour, so the choice is still yours to make.
 
 Which instructions each has, and how the shared ones differ, is in
 `src/machine.lisp`: see `*platforms*` and the `:on` entries of the table.
