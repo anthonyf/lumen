@@ -102,12 +102,17 @@
     if (!response.ok) throw new Error(`chip8.wasm: HTTP ${response.status}`);
     await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
     info.textContent = '';
-    globalThis.chip8Platform(now.platform);
+    // The platform as it comes, with the speed that suits it, unless the
+    // address chose a speed. This also undoes what a program changed.
+    function choosePlatform() {
+      globalThis.chip8Platform(now.platform);
+      if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
+    }
+    choosePlatform();
     if (program && now.platform === 'xo-chip') {
-      globalThis.chip8Speed(program.speed);
+      if (!Number(now.speed)) globalThis.chip8Speed(program.speed);
       for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
     }
-    if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
     // Only the names above are fetched, whatever the address says.
     if (program || roms.includes(now.rom)) {
       const path = program ? `xo-chip/${encodeURIComponent(program.id)}` : encodeURIComponent(now.rom);
@@ -122,6 +127,8 @@
     }
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
+      // A file of your own gets none of the listed program's speed or quirks.
+      if (file) choosePlatform();
       if (file) load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
       document.querySelector('details').open = false;
     };
