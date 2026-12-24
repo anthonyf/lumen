@@ -5,12 +5,12 @@
 (in-package #:lumen/tests)
 
 (defclass fake-backend ()
-  ((draws :initform '() :accessor draws)))   ; (texture-id . quads), newest first
+  ((draws :initform '() :accessor draws)))   ; (texture-id . sprites), newest first
 
 (defmethod begin-frame ((b fake-backend)) (values 100f0 100f0))
 (defmethod present ((b fake-backend)))
 (defmethod draw-batch ((b fake-backend) texture batch)
-  (push (cons (texture-id texture) (batch-quads batch)) (draws b)))
+  (push (cons (texture-id texture) (batch-sprites batch)) (draws b)))
 (defmethod make-texture ((b fake-backend) width height pixels)
   (new-texture :id (aref pixels 0) :width width :height height))
 
@@ -26,9 +26,9 @@
 
 (defun near (a b) (< (abs (- a b)) 1f-3))
 
-(defun vertex (batch n)
-  (let ((i (* n +floats-per-vertex+)))
-    (coerce (subseq (batch-data batch) i (+ i +floats-per-vertex+)) 'list)))
+(defun record (batch n)
+  (let ((i (* n +floats-per-sprite+)))
+    (coerce (subseq (batch-data batch) i (+ i +floats-per-sprite+)) 'list)))
 
 (defmacro check (name form)
   `(let ((ok ,form))
@@ -41,13 +41,14 @@
            (batch (make-batch :capacity 4))
            (one (tex b 1)) (two (tex b 2)))
       (draw-sprite b batch one 10f0 20f0 4f0 6f0 :u1 0.5f0 :r 0.25f0)
-      (check "corners, UVs and tint"
-             (and (every #'near (vertex batch 0) '(10f0 20f0 0f0 0f0 0.25f0 1f0 1f0 1f0))
-                  (every #'near (vertex batch 2) '(14f0 26f0 0.5f0 1f0 0.25f0 1f0 1f0 1f0))))
+      (check "center, axes, UVs and tint"
+             (every #'near (record batch 0)
+                    '(12f0 23f0 2f0 0f0 0f0 3f0
+                      0f0 0f0 0.5f0 1f0 0.25f0 1f0 1f0 1f0)))
       (reset-batch batch)
-      (draw-sprite b batch one 0f0 0f0 2f0 2f0 :rotation (float (/ pi 2) 1f0))
-      (check "a quarter turn moves top left to top right"
-             (every #'near (subseq (vertex batch 0) 0 2) '(2f0 0f0)))
+      (draw-sprite b batch one 0f0 0f0 4f0 2f0 :rotation (float (/ pi 2) 1f0))
+      (check "a quarter turn points right down and down left"
+             (every #'near (record batch 0) '(2f0 1f0 0f0 2f0 -1f0 0f0)))
       (reset-batch batch)
       (flet ((put (texture n)
                (loop repeat n do (draw-sprite b batch texture 0f0 0f0 1f0 1f0))))
@@ -56,7 +57,7 @@
         (check "flushes when full and when the texture changes"
                (equal (reverse (draws b)) '((1 . 4) (1 . 2) (2 . 1) (1 . 1))))
         (check "counters" (and (= 4 (batch-draw-calls batch))
-                               (= 8 (batch-total-quads batch))))
+                               (= 8 (batch-total-sprites batch))))
         (setf (draws b) '())
         (flush-batch b batch)
         (check "an empty flush draws nothing" (null (draws b)))))

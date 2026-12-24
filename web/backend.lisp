@@ -5,7 +5,7 @@
 (in-package #:lumen/web)
 
 ;;; WebGL's constants, by value.
-(defconstant +triangles+ #x4)
+(defconstant +triangle-strip+ #x5)
 (defconstant +src-alpha+ #x302)
 (defconstant +one-minus-src-alpha+ #x303)
 (defconstant +blend+ #xBE2)
@@ -24,9 +24,7 @@
 (defconstant +clamp-to-edge+ #x812F)
 (defconstant +texture0+ #x84C0)
 (defconstant +array-buffer+ #x8892)
-(defconstant +element-array-buffer+ #x8893)
 (defconstant +stream-draw+ #x88E0)
-(defconstant +static-draw+ #x88E4)
 (defconstant +fragment-shader+ #x8B30)
 (defconstant +vertex-shader+ #x8B31)
 (defconstant +compile-status+ #x8B81)
@@ -39,6 +37,7 @@
    (size-location :accessor backend-size-location)
    (packed :initform (make-octets 0) :accessor backend-packed)
    (keys :initform (make-hash-table) :reader backend-keys)
+   (gl-ms :initform 0d0 :accessor backend-gl-ms) ; time spent sending batches
    (running :initform t :accessor backend-running)))
 
 (deftype octets () '(simple-array (unsigned-byte 8) (*)))
@@ -46,22 +45,26 @@
 (defun make-octets (size)
   (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
 
-;;; --- Packed vertices ----------------------------------------------------
+;;; --- Packed sprites -----------------------------------------------------
 ;;;
 ;;; JavaScript can't look inside a Lisp float array, and Clysm has no bulk
-;;; copy for floats. It has a fast one for octets. So each vertex is packed
-;;; into 16 octets, half the size of the float version:
+;;; copy for floats. It has a fast one for octets. So each sprite is packed
+;;; into 36 octets:
 ;;;
-;;;   x y      2 x 32-bit signed integers, in 1/256 pixel
-;;;   u v      2 x 16-bit, 0 to 1. Texture coordinates can't leave that range.
-;;;   r g b a  4 x 8-bit, 0 to 1
+;;;   center, right, down  6 x 32-bit signed integers, in 1/256 pixel
+;;;   u0 v0 u1 v1          4 x 16-bit, 0 to 1. They can't leave that range.
+;;;   r g b a              4 x 8-bit, 0 to 1
+;;;
+;;; The shader reads the 32-bit integers as integers. Asking WebGL to turn
+;;; them into floats is legal, but Metal has no such vertex format, so Safari
+;;; may have to convert the buffer itself on every draw.
 
-(defconstant +packed-vertex-size+ 16)
+(defconstant +packed-sprite-size+ 36)
 
-(defun pack-vertices (data quads octets)
-  "Pack the first QUADS quads of the float array DATA into OCTETS."
-  (declare (type vertex-storage data) (type octets octets)
-           (type (integer 0 16384) quads)
+(defun pack-sprites (data sprites octets)
+  "Pack the first SPRITES records of the float array DATA into OCTETS."
+  (declare (type float-storage data) (type octets octets)
+           (type (integer 0 65536) sprites)
            (optimize (speed 3) (safety 0)))
   (let ((from 0) (to 0))
     (declare (type (integer 0 10000000) from to))
@@ -75,34 +78,40 @@
                                           0.5f0))))))
                (put (offset value)
                  `(setf (aref octets (+ to ,offset)) (logand ,value 255)))
-               (put-position (index offset)
-                 `(let ((value (vref data (+ from ,index))))
-                    (declare (type single-float value))
-                    (let ((fixed (truncate
-                                  (* (the (single-float -1f6 1f6)
-                                          (max -1f6 (min 1f6 value)))
-                                     256f0))))
-                      (declare (type (signed-byte 32) fixed))
-                      (put ,offset fixed)
-                      (put ,(+ offset 1) (ash fixed -8))
-                      (put ,(+ offset 2) (ash fixed -16))
-                      (put ,(+ offset 3) (ash fixed -24)))))
-               (put-uv (index offset)
-                 `(let ((fixed (unit ,index 65535)))
-                    (declare (type (unsigned-byte 16) fixed))
-                    (put ,offset fixed)
-                    (put ,(+ offset 1) (ash fixed -8)))))
-      (dotimes (vertex (* 4 quads))
-        (put-position 0 0)
-        (put-position 1 4)
-        (put-uv 2 8)
-        (put-uv 3 10)
-        (put 12 (unit 4 255))
-        (put 13 (unit 5 255))
-        (put 14 (unit 6 255))
-        (put 15 (unit 7 255))
-        (incf from +floats-per-vertex+)
-        (incf to +packed-vertex-size+))))
+               (put-lengths (&rest indices)
+                 `(progn
+                    ,@(loop for index in indices
+                            for offset from 0 by 4
+                            collect
+                            `(let ((value (vref data (+ from ,index))))
+                               (declare (type single-float value))
+                               (let ((fixed (truncate
+                                             (* (the (single-float -1f6 1f6)
+                                                     (max -1f6 (min 1f6 value)))
+                                                256f0))))
+                                 (declare (type (signed-byte 32) fixed))
+                                 (put ,offset fixed)
+                                 (put ,(+ offset 1) (ash fixed -8))
+                                 (put ,(+ offset 2) (ash fixed -16))
+                                 (put ,(+ offset 3) (ash fixed -24)))))))
+               (put-uvs (&rest indices)
+                 `(progn
+                    ,@(loop for index in indices
+                            for offset from 24 by 2
+                            collect
+                            `(let ((fixed (unit ,index 65535)))
+                               (declare (type (unsigned-byte 16) fixed))
+                               (put ,offset fixed)
+                               (put ,(+ offset 1) (ash fixed -8)))))))
+      (dotimes (sprite sprites)
+        (put-lengths 0 1 2 3 4 5)
+        (put-uvs 6 7 8 9)
+        (put 32 (unit 10 255))
+        (put 33 (unit 11 255))
+        (put 34 (unit 12 255))
+        (put 35 (unit 13 255))
+        (incf from +floats-per-sprite+)
+        (incf to +packed-sprite-size+))))
   octets)
 
 ;;; --- WebGL setup --------------------------------------------------------
@@ -128,33 +137,21 @@
       (error "Shader link failed:~%~A" (js:call gl "getProgramInfoLog" program)))
     program))
 
-(defun quad-indices (quads)
-  "Little-endian 16-bit indices, 0 1 2 and 2 3 0 for each quad."
-  (let ((octets (make-octets (* 12 quads))) (i 0))
-    (dotimes (quad quads octets)
-      (dolist (offset '(0 1 2 2 3 0))
-        (let ((index (+ (* 4 quad) offset)))
-          (setf (aref octets i) (logand index 255)
-                (aref octets (+ i 1)) (ash index -8))
-          (incf i 2))))))
-
 (defun init-gl (backend)
   (let* ((gl (backend-gl backend))
          (program (link-program gl)))
     (js:call gl "bindVertexArray" (js:call gl "createVertexArray"))
     (js:call gl "bindBuffer" +array-buffer+ (js:call gl "createBuffer"))
-    (js:call gl "bindBuffer" +element-array-buffer+ (js:call gl "createBuffer"))
-    (js:call gl "bufferData" +element-array-buffer+
-             (js:from-octets (quad-indices 16384)) +static-draw+)
-    ;; Integers arrive in the shader as floats: positions in 1/256 pixel
-    ;; (u_size is scaled to match), the rest normalized to 0..1.
-    (loop for (location size type normalized offset)
-            in `((0 2 ,+int+ :false 0)
-                 (1 2 ,+unsigned-short+ t 8)
-                 (2 4 ,+unsigned-byte+ t 12))
-          do (js:call gl "enableVertexAttribArray" location)
-             (js:call gl "vertexAttribPointer" location size type normalized
-                      +packed-vertex-size+ offset))
+    (js:call gl "vertexAttribIPointer" 0 2 +int+ +packed-sprite-size+ 0)
+    (js:call gl "vertexAttribIPointer" 1 4 +int+ +packed-sprite-size+ 8)
+    (js:call gl "vertexAttribPointer" 2 4 +unsigned-short+ t
+             +packed-sprite-size+ 24)
+    (js:call gl "vertexAttribPointer" 3 4 +unsigned-byte+ t
+             +packed-sprite-size+ 32)
+    (dotimes (location 4)
+      (js:call gl "enableVertexAttribArray" location)
+      ;; Move on once per sprite, not once per corner.
+      (js:call gl "vertexAttribDivisor" location 1))
     (js:call gl "useProgram" program)
     (setf (backend-size-location backend)
           (js:call gl "getUniformLocation" program "u_size"))
@@ -210,7 +207,7 @@
       (js:set canvas "height" pixel-height))
     (js:call gl "viewport" 0 0 pixel-width pixel-height)
     (js:call gl "uniform2f" (backend-size-location backend)
-             (* 256 width) (* 256 height))
+             width height)
     (values (float width 1f0) (float height 1f0))))
 
 (defmethod clear-screen ((backend web-backend) r g b)
@@ -236,18 +233,20 @@
 
 (defmethod draw-batch ((backend web-backend) texture batch)
   (let* ((gl (backend-gl backend))
-         (quads (batch-quads batch))
-         (full-size (* 4 +packed-vertex-size+ (batch-capacity batch))))
+         (clock (js:global "performance"))
+         (sprites (batch-sprites batch))
+         (full-size (* +packed-sprite-size+ (batch-capacity batch))))
     (when (< (length (backend-packed backend)) full-size)
       (setf (backend-packed backend) (make-octets full-size)))
-    (pack-vertices (batch-data batch) quads (backend-packed backend))
-    (js:call gl "bindTexture" +texture-2d+ (texture-id texture))
-    ;; A fresh buffer each time, so the GPU never has to be waited for.
-    (js:call gl "bufferData" +array-buffer+
-             (js:from-octets (backend-packed backend)
-                             :end (* 4 +packed-vertex-size+ quads))
-             +stream-draw+)
-    (js:call gl "drawElements" +triangles+ (* 6 quads) +unsigned-short+ 0)))
+    (pack-sprites (batch-data batch) sprites (backend-packed backend))
+    (let ((octets (js:from-octets (backend-packed backend)
+                                  :end (* +packed-sprite-size+ sprites)))
+          (start (js:call clock "now")))
+      (js:call gl "bindTexture" +texture-2d+ (texture-id texture))
+      ;; A fresh buffer each time, so the GPU never has to be waited for.
+      (js:call gl "bufferData" +array-buffer+ octets +stream-draw+)
+      (js:call gl "drawArraysInstanced" +triangle-strip+ 0 4 sprites)
+      (incf (backend-gl-ms backend) (- (js:call clock "now") start)))))
 
 (defmethod key-down-p ((backend web-backend) key)
   (values (gethash key (backend-keys backend))))
@@ -259,10 +258,11 @@
   ;; The browser shows the canvas by itself when the frame function returns.
   nil)
 
-(defun report (frames seconds busy-ms)
+(defun report (frames seconds busy-ms gl-ms)
   "Leave the last second's figures where the page can show them."
   (js:set (js:global) "lumenStats"
-          (js:object "fps" (/ frames seconds) "cpuMs" (/ busy-ms frames))))
+          (js:object "fps" (/ frames seconds) "lispMs" (/ (- busy-ms gl-ms) frames)
+                     "glMs" (/ gl-ms frames))))
 
 (defmethod run-loop ((backend web-backend) frame-fn)
   (let ((clock (js:global "performance"))
@@ -278,7 +278,8 @@
                (incf frames)
                (incf total elapsed)
                (when (>= total 1d0)
-                 (report frames total busy)
+                 (report frames total busy (backend-gl-ms backend))
+                 (setf (backend-gl-ms backend) 0d0)
                  (setf total 0d0 busy 0d0 frames 0)))
              (when (backend-running backend)
                (js:call (js:global) "requestAnimationFrame" callback))

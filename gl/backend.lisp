@@ -13,7 +13,6 @@
    (size-location :accessor backend-size-location)
    (vao :accessor backend-vao)
    (vbo :accessor backend-vbo)
-   (ebo :accessor backend-ebo)
    ;; frame times over the last second, in milliseconds
    (average-ms :initform 0f0 :accessor backend-average-ms)
    (worst-ms :initform 0f0 :accessor backend-worst-ms)))
@@ -43,40 +42,25 @@
 
 ;;; --- Buffers ------------------------------------------------------------
 
-(defconstant +max-quads+ 16384)         ; 65,536 vertices: all 16 bits can index
 (defconstant +float-bytes+ 4)
-
-(defun upload-quad-indices ()
-  "Every quad is two triangles, 0 1 2 and 2 3 0. The pattern never changes,
-so it's uploaded once."
-  (let ((indices (make-array (* 6 +max-quads+)
-                             :element-type '(unsigned-byte 16))))
-    (dotimes (quad +max-quads+)
-      (loop for offset in '(0 1 2 2 3 0)
-            for i from (* 6 quad)
-            do (setf (aref indices i) (+ (* 4 quad) offset))))
-    (cffi:with-pointer-to-vector-data (pointer indices)
-      (%gl:buffer-data :element-array-buffer (* 2 (length indices))
-                       pointer :static-draw))))
 
 (defun init-gl (backend)
   (let ((program (link-program (sprite-shader :vertex :gl33)
                                (sprite-shader :fragment :gl33)))
-        (stride (* +floats-per-vertex+ +float-bytes+)))
+        (stride (* +floats-per-sprite+ +float-bytes+)))
     (setf (backend-program backend) program
           (backend-size-location backend)
           (gl:get-uniform-location program "u_size")
           (backend-vao backend) (gl:gen-vertex-array)
-          (backend-vbo backend) (gl:gen-buffer)
-          (backend-ebo backend) (gl:gen-buffer))
+          (backend-vbo backend) (gl:gen-buffer))
     (gl:bind-vertex-array (backend-vao backend))
     (gl:bind-buffer :array-buffer (backend-vbo backend))
-    (gl:bind-buffer :element-array-buffer (backend-ebo backend))
-    (upload-quad-indices)
-    (loop for (location size offset) in '((0 2 0) (1 2 2) (2 4 4))
+    (loop for (location size offset) in '((0 2 0) (1 4 2) (2 4 6) (3 4 10))
           do (gl:enable-vertex-attrib-array location)
              (gl:vertex-attrib-pointer location size :float nil stride
-                                       (* offset +float-bytes+)))
+                                       (* offset +float-bytes+))
+             ;; Move on once per sprite, not once per corner.
+             (%gl:vertex-attrib-divisor location 1))
     (gl:use-program program)
     (gl:uniformi (gl:get-uniform-location program "u_texture") 0)
     (gl:active-texture :texture0)
@@ -85,7 +69,7 @@ so it's uploaded once."
                             :one :one-minus-src-alpha)))
 
 (defun shutdown-gl (backend)
-  (gl:delete-buffers (list (backend-vbo backend) (backend-ebo backend)))
+  (gl:delete-buffers (list (backend-vbo backend)))
   (gl:delete-vertex-arrays (list (backend-vao backend)))
   (gl:delete-program (backend-program backend)))
 
@@ -124,20 +108,16 @@ so it's uploaded once."
 
 (defmethod draw-batch ((backend gl-backend) texture batch)
   (let ((data (batch-data batch))
-        (quads (batch-quads batch)))
-    (declare (type vertex-storage data) (type fixnum quads))
+        (sprites (batch-sprites batch)))
+    (declare (type float-storage data) (type fixnum sprites))
     (gl:bind-texture :texture-2d (texture-id texture))
-    ;; The first call hands back the old buffer so the driver needn't wait for
-    ;; the GPU to finish with it. The second copies straight from the Lisp
-    ;; array, which stays pinned for the duration.
-    (%gl:buffer-data :array-buffer (* (length data) +float-bytes+)
-                     (cffi:null-pointer) :stream-draw)
+    ;; A fresh buffer each time, so the driver needn't wait for the GPU to
+    ;; finish with the last one. The Lisp array stays pinned during the copy.
     (cffi:with-pointer-to-vector-data (pointer data)
-      (%gl:buffer-sub-data :array-buffer 0
-                           (* quads +floats-per-quad+ +float-bytes+)
-                           pointer))
-    (%gl:draw-elements :triangles (* 6 quads) :unsigned-short
-                       (cffi:null-pointer))))
+      (%gl:buffer-data :array-buffer
+                       (* sprites +floats-per-sprite+ +float-bytes+)
+                       pointer :stream-draw))
+    (%gl:draw-arrays-instanced :triangle-strip 0 4 sprites)))
 
 (defmethod key-down-p ((backend gl-backend) key)
   (eq (glfw:get-key key) :press))
