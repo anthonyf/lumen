@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>lumen</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0d14; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  nav { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom)); left: 0; right: 0;
+        display: flex; gap: 8px; justify-content: center; }
+  nav a { padding: 10px 14px; border-radius: 6px; font: 15px system-ui, sans-serif;
+          color: #fff; background: #000a; border: 1px solid #fff4; text-decoration: none; }
+  #info { position: fixed; top: 8px; left: 8px; padding: 4px 8px; border-radius: 4px;
+          font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
+</style>
+<canvas id="lumen"></canvas>
+<div id="info">Loading…</div>
+<nav>
+  <a href="?demo=quad">Quad</a>
+  <a href="?demo=sprites&amp;count=10000">10k</a>
+  <a href="?demo=sprites&amp;count=50000">50k</a>
+  <a href="?demo=sprites&amp;count=100000">100k</a>
+</nav>
+<script type="module">
+  import { loadClysm } from './host/web/clysm.mjs';
+  const info = document.getElementById('info');
+  try {
+    const response = await fetch('lumen.wasm');
+    if (!response.ok) throw new Error(`lumen.wasm: HTTP ${response.status}`);
+    await loadClysm(await response.arrayBuffer(), (text) => console.log(text));
+    info.textContent = 'Running';
+    setInterval(() => {
+      const s = globalThis.lumenStats;
+      if (s) info.textContent = `${s.fps.toFixed(0)} fps, ${s.cpuMs.toFixed(2)} ms of Lisp per frame`;
+    }, 500);
+  } catch (error) {
+    info.textContent = `Could not start: ${error.message}`;
+    throw error;
+  }
+</script>
+</html>

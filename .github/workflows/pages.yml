@@ -1,0 +1,59 @@
+name: Browser demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Let a running deployment finish; skip any that pile up behind it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Clysm is new and changes daily, so use a commit known to work.
+  CLYSM_COMMIT: f979de784e96b8c7eb46b42120645c86aa39319b
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: cxxxr/clysm
+          ref: ${{ env.CLYSM_COMMIT }}
+          path: clysm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install SBCL
+        run: sudo apt-get update && sudo apt-get install -y sbcl
+      - name: Test the core
+        run: >
+          sbcl --noinform --non-interactive
+          --eval '(require :asdf)'
+          --eval '(asdf:load-asd (truename "lumen.asd"))'
+          --eval '(asdf:test-system "lumen")'
+      - name: Build the page
+        run: CLYSM="$PWD/clysm" tools/build-web.sh
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
