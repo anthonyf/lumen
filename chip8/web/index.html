@@ -104,12 +104,13 @@
     info.textContent = '';
     // The platform as it comes, with the speed that suits it, unless the
     // address chose a speed. This also undoes what a program changed. The
-    // listed programs are for XO-CHIP, whatever the address says.
-    function choosePlatform() {
-      globalThis.chip8Platform(program ? 'xo-chip' : now.platform);
+    // listed programs are for XO-CHIP, whatever the address says; a file of
+    // your own gets the platform that the address says.
+    function choosePlatform(platform) {
+      globalThis.chip8Platform(platform);
       if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
     }
-    choosePlatform();
+    choosePlatform(program ? 'xo-chip' : now.platform);
     if (program) {
       if (!Number(now.speed)) globalThis.chip8Speed(program.speed);
       for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
@@ -129,7 +130,7 @@
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
       // A file of your own gets none of the listed program's speed or quirks.
-      if (file) choosePlatform();
+      if (file) choosePlatform(now.platform);
       if (file) load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
       document.querySelector('details').open = false;
     };

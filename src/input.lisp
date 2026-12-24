@@ -13,6 +13,10 @@
    (pointer-y :initform 0f0 :accessor pointer-y)
    (pointer-down :initform nil :accessor pointer-down-p)
    (pointer-pressed :initform nil :accessor pointer-pressed-p)
+   ;; Where it last went down. It may have moved on before an update sees
+   ;; the press, so a drag starts from here.
+   (pointer-pressed-x :initform 0f0 :accessor pointer-pressed-x)
+   (pointer-pressed-y :initform 0f0 :accessor pointer-pressed-y)
    (pointer-moved :initform nil :accessor pointer-moved-p)
    (pointer-scroll :initform 0f0 :accessor pointer-scroll
                    :documentation "How far the wheel, or two fingers on a
@@ -44,7 +48,9 @@ the first finger, in the same units as drawing."))
         (pointer-moved-p backend) t)
   (ecase state
     (:down (setf (pointer-down-p backend) t
-                 (pointer-pressed-p backend) t))
+                 (pointer-pressed-p backend) t
+                 (pointer-pressed-x backend) (pointer-x backend)
+                 (pointer-pressed-y backend) (pointer-y backend)))
     (:up (setf (pointer-down-p backend) nil))
     (:moved)))
 

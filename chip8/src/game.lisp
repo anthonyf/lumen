@@ -124,14 +124,18 @@ NIL."
             (incf move whole)
             (setf (emulator-wheel game) rest))
           ;; A drag moves the listing with the finger.
-          (cond ((and (pointer-pressed-p backend)
-                      (pointer-inside-p backend (game-batch game)
-                                        left top width height))
-                 (setf (emulator-drag-y game) y))
-                ((emulator-drag-y game)
-                 (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
-                   (incf move dragged)
-                   (decf (emulator-drag-y game) (* dragged +row+)))))
+          ;; It starts where the finger went down, which may not be where
+          ;; it is by now.
+          (when (pointer-pressed-p backend)
+            (multiple-value-bind (pressed-x pressed-y)
+                (to-view (game-batch game) (pointer-pressed-x backend)
+                         (pointer-pressed-y backend))
+              (when (inside-p pressed-x pressed-y left top width height)
+                (setf (emulator-drag-y game) pressed-y))))
+          (when (emulator-drag-y game)
+            (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
+              (incf move dragged)
+              (decf (emulator-drag-y game) (* dragged +row+))))
           ;; The finger may have moved and lifted since the last update, so
           ;; the drag ends only after its last move was taken.
           (unless (pointer-down-p backend)

@@ -81,7 +81,8 @@ NIL and leave the reason as the title."
   "The platform that the program turned out to need, if it stopped at an
 instruction that this one doesn't have: a program doesn't say which platform
 it was written for. Otherwise NIL."
-  (machine-needs (session-machine session)))
+  (and (session-rom session)
+       (machine-needs (session-machine session))))
 
 (defun switch-platform (session)
   "Become the platform that the program needs and start it again. The speed
