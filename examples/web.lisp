@@ -1,4 +1,5 @@
-;;;; Start an example in a page: ?demo=quad or ?demo=sprites&count=20000
+;;;; Start an example in a page: Breakout, ?demo=quad or
+;;;; ?demo=sprites&count=20000.
 ;;;; Add &scale=1, 2 or 3 to limit the resolution (2 unless given).
 (in-package #:lumen/examples)
 
@@ -13,10 +14,11 @@
       default))
 
 (defun main ()
-  (let ((demo (or (query-parameter "demo") "sprites"))
+  (let ((demo (or (query-parameter "demo") "breakout"))
         (count (query-integer "count" 10000)))
-    (lumen/web:run (if (string= demo "quad")
-                       (make-instance 'quad-game)
-                       (make-instance 'sprites-game
-                                      :count (max 0 (min count +max-sprites+))))
+    (lumen/web:run (cond ((string= demo "quad") (make-instance 'quad-game))
+                         ((string= demo "sprites")
+                          (make-instance 'sprites-game
+                                         :count (max 0 (min count +max-sprites+))))
+                         (t (make-instance 'breakout)))
                    :max-pixel-ratio (max 1 (query-integer "scale" 2)))))

@@ -9,3 +9,8 @@
     (remf options :count)
     (apply #'lumen/gl:run (make-instance 'sprites-game :count count)
            :title "sprites" options)))
+
+(defun play (&rest options)
+  "Play Breakout."
+  (apply #'lumen/gl:run (make-instance 'breakout)
+         (append options '(:title "Breakout" :width 450 :height 750))))

@@ -16,6 +16,7 @@ You need SBCL, [Quicklisp](https://www.quicklisp.org/), and the GLFW 3 library:
 
 ## Run
 
+    sbcl --load run.lisp breakout   # a complete small game
     sbcl --load run.lisp quad       # one rotating textured quad
     sbcl --load run.lisp sprites    # 10,000 sprites; hold Up/Down to change
 
@@ -49,7 +50,9 @@ don't open a window.
 
 - `src/`: portable core. No CFFI or OpenGL here.
   - `protocol.lisp`: what a backend must implement
-  - `batch.lisp`: sprite batcher and vertex storage
+  - `input.lisp`: keyboard, mouse and touch
+  - `batch.lisp`: sprite batcher
+  - `font.lisp`: pixel font and rectangles
   - `shaders.lisp`: one GLSL body, with GL 3.3 and WebGL2 headers
   - `loop.lisp`: fixed-step loop, plus `setup`, `update` and `render`
 - `gl/`: desktop backend
