@@ -167,6 +167,8 @@
 (defun key-name (code)
   "The keyword for a browser key code, matching the desktop names:
 \"ArrowUp\" is :UP, \"KeyA\" is :A, \"Digit1\" is :1, \"Space\" is :SPACE."
+  (cond ((string= code "PageUp") (return-from key-name :page-up))
+        ((string= code "PageDown") (return-from key-name :page-down)))
   (flet ((after (prefix)
            (let ((n (length prefix)))
              (when (and (> (length code) n) (string= prefix code :end2 n))
@@ -198,7 +200,8 @@
             (let ((key (key-name (js:get event "code"))))
               (note-key backend key t)
               ;; Stop the page from scrolling under the game.
-              (when (member key '(:up :down :left :right :space))
+              (when (member key '(:up :down :left :right :space
+                                  :page-up :page-down))
                 (js:call event "preventDefault")))))
       (on window "keyup"
           (lambda (event) (note-key backend (key-name (js:get event "code")) nil)))
@@ -209,6 +212,17 @@
             ;; Keep getting moves if the pointer slides off the canvas.
             (js:call canvas "setPointerCapture" (js:get event "pointerId"))
             (pointer event :down)))
+      (on canvas "wheel"
+          (lambda (event)
+            ;; deltaMode 0 counts pixels, of which a line is some 40 here;
+            ;; 1 counts lines.
+            (let ((delta (js:get event "deltaY")))
+              (when (realp delta)
+                (note-scroll backend
+                             (if (eql 0 (js:get event "deltaMode"))
+                                 (/ delta 40f0)
+                                 delta))))
+            (js:call event "preventDefault")))
       (on canvas "pointermove" (lambda (event) (pointer event :moved)))
       (on canvas "pointerup" (lambda (event) (pointer event :up)))
       (on canvas "pointercancel" (lambda (event) (pointer event :up))))))
