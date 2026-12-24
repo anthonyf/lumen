@@ -541,9 +541,13 @@ you keep them."
                (and (= 3 (beeps backend)) (= 2 (stops backend))))
         ;; LD V0, #3C; LD ST, V0; then an instruction that there isn't.
         (chip8:load-program session #(#x60 #x3C #xF0 #x18 #xFF #xFF) "FAULT")
-        (loop repeat 3 do (lumen:frame game backend lumen:+step+))
-        (check "a program that stops at a fault doesn't beep on"
-               (and (chip8:machine-fault machine)
-                    (= (beeps backend) (stops backend))))))
+        (let ((beeps (beeps backend)))
+          (lumen:frame game backend lumen:+step+)
+          (check "a program that stops at a fault doesn't beep, even once"
+                 (and (chip8:machine-fault machine)
+                      (= 60 (chip8:machine-sound machine))
+                      (= beeps (beeps backend))))
+          (loop repeat 3 do (lumen:frame game backend lumen:+step+))
+          (check "nor later" (= beeps (beeps backend))))))
     (when (plusp failures) (error "~D test~:P failed." failures))
     t))
