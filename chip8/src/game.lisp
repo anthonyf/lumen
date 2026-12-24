@@ -4,6 +4,9 @@
 ;;;;
 ;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. Space pauses and continues,
 ;;;; Enter runs one instruction, Backspace starts the program again.
+;;;;
+;;;; The debugger's listing of the program follows PC until it is scrolled:
+;;;; with the wheel, by dragging it, or with Up, Down, Page Up and Page Down.
 (defpackage #:chip8/game
   (:use #:cl #:lumen)
   (:export #:emulator #:emulator-session))
@@ -21,7 +24,11 @@
    ;; A tap can begin and end between two updates, and a program may need a
    ;; few frames to notice a key. So a tapped key stays down for a moment.
    (tapped :initform nil :accessor emulator-tapped)
-   (tap-left :initform 0 :accessor emulator-tap-left)))
+   (tap-left :initform 0 :accessor emulator-tap-left)
+   ;; Where a drag on the listing was last, and what the wheel has turned
+   ;; that didn't make a whole row yet.
+   (drag-y :initform nil :accessor emulator-drag-y)
+   (wheel :initform 0f0 :accessor emulator-wheel)))
 
 (defun emulator-machine (game)
   (chip8:session-machine (emulator-session game)))
@@ -71,6 +78,22 @@
 (defun keypad-shown-p (game)
   (not (and (emulator-portrait-p game) (emulator-debugging-p game))))
 
+(defconstant +row+ 8f0 "The height of a row of the program listing.")
+
+(defun debugger-place (game)
+  "Left, top, and how many lines of text there is room for, or NIL if the
+debugger isn't shown."
+  (cond ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 29))
+        ((emulator-debugging-p game) (values +margin+ +keys-top+ 26))))
+
+(defun listing-rect (game)
+  "Left, top, width, height and number of rows of the program listing, or
+NIL."
+  (multiple-value-bind (left top lines) (debugger-place game)
+    (when left
+      (let ((rows (- lines 9)))
+        (values left (+ top 72f0) 200f0 (* +row+ rows) rows)))))
+
 ;;; --- Update -------------------------------------------------------------
 
 (defun act (game action)
@@ -82,7 +105,38 @@
       (:debug (setf (emulator-debugging-p game)
                     (not (emulator-debugging-p game)))))))
 
+(defun scroll-listing (game backend)
+  "Move the program listing by the wheel, a drag or the keys."
+  (multiple-value-bind (left top width height rows) (listing-rect game)
+    (if (null left)
+        (setf (emulator-drag-y game) nil)
+        (let ((session (emulator-session game))
+              (y (nth-value 1 (pointer-in-view backend (game-batch game))))
+              (move 0))
+          ;; The wheel, in whole rows; the rest waits for the next update.
+          (incf (emulator-wheel game) (pointer-scroll backend))
+          (multiple-value-bind (whole rest) (truncate (emulator-wheel game))
+            (incf move whole)
+            (setf (emulator-wheel game) rest))
+          ;; A drag moves the listing with the finger.
+          (cond ((not (pointer-down-p backend))
+                 (setf (emulator-drag-y game) nil))
+                ((and (pointer-pressed-p backend)
+                      (pointer-inside-p backend (game-batch game)
+                                        left top width height))
+                 (setf (emulator-drag-y game) y))
+                ((emulator-drag-y game)
+                 (let ((dragged (truncate (- (emulator-drag-y game) y) +row+)))
+                   (incf move dragged)
+                   (decf (emulator-drag-y game) (* dragged +row+)))))
+          (loop for (key amount) in `((:up -1) (:down 1) (:page-up ,(- rows))
+                                      (:page-down ,rows))
+                do (when (key-pressed-p backend key) (incf move amount)))
+          (unless (zerop move)
+            (chip8:scroll-program session move))))))
+
 (defun read-input (game backend)
+  (scroll-listing game backend)
   (let ((batch (game-batch game)))
     (flet ((pointer-on-p (left top width height)
              (pointer-inside-p backend batch left top width height)))
@@ -217,7 +271,8 @@ is 4 units, or 2 on the 128 by 64 screen."
 
 (defun draw-debugger (session left top lines)
   "Registers and stack, with the sprite at I beside them, then the program
-around PC. LINES is how many lines of text there is room for."
+around PC, or from where it was scrolled to. LINES is how many lines of text
+there is room for."
   (loop for line in (chip8:register-lines session)
         for y from top by 9
         do (say line left y *text*))
@@ -226,14 +281,24 @@ around PC. LINES is how many lines of text there is room for."
         do (draw-bits byte (+ left 160) y))
   (loop for (address high low assembly current)
           in (chip8:program-rows session (- lines 9))
-        for y from (+ top 72) by 8
+        for y from (+ top 72) by +row+
         do (when current
              (rect (- left 2) (- y 1) 148 9 *key*))
            (say (concatenate 'string (chip8:hex address 3) " "
                              (chip8:hex high 2) (chip8:hex low 2) " " assembly)
                 left y (if current *lit* *dim*))
            (draw-bits high (+ left 160) y)
-           (draw-bits low (+ left 160) (+ y 4))))
+           (draw-bits low (+ left 160) (+ y 4)))
+  ;; A mark for where the listing is in memory, lit once it was scrolled.
+  (let* ((rows (- lines 9))
+         (height (* +row+ rows))
+         (size (chip8:memory-size (chip8:session-machine session)))
+         (start (first (first (chip8:program-rows session 1)))))
+    (rect (+ left 152) (+ top 72) 2 height *dark*)
+    (when start
+      (rect (+ left 152)
+            (+ top 72 (* (- height 6) (/ start (float size 1f0))))
+            2 6 (if (chip8:session-view session) *lit* *dim*)))))
 
 (defmethod render ((game emulator) backend width height alpha)
   (declare (ignore alpha))
@@ -255,7 +320,5 @@ around PC. LINES is how many lines of text there is room for."
          :align :right)
     (draw-screen machine)
     (draw-controls game)
-    (cond ((not (emulator-portrait-p game))
-           (draw-debugger session 276 +screen-top+ 29))
-          ((emulator-debugging-p game)
-           (draw-debugger session +margin+ +keys-top+ 26)))))
+    (multiple-value-bind (left top lines) (debugger-place game)
+      (when left (draw-debugger session left top lines)))))

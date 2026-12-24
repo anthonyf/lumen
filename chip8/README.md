@@ -24,6 +24,10 @@ Beside the screen are the registers, the top of the stack, the sprite that I
 points at, and the program around PC. Each row of the program is two bytes,
 shown also as two rows of pixels, so sprites stand out from instructions.
 
+The program listing follows PC until you scroll it: with the wheel, by
+dragging it, or with Up, Down, Page Up and Page Down. It goes back to PC when
+you pause, continue, step or reset.
+
 In a REPL, load `setup.lisp`, then `(asdf:load-system "chip8/desktop")` and
 call `(chip8/desktop:run "chip8/roms/2-ibm-logo.ch8" :platform :xo-chip
 :speed 15 :paused t)`. `:speed` is in instructions per sixtieth of a second;
@@ -66,6 +70,11 @@ Three machines, chosen when a program is started:
   not as the HP 48 calculators did.
 - `xo-chip`: adds 64 KB of memory, a second drawing plane, which makes four
   colors, scrolling up, and saving ranges of registers.
+
+A program doesn't say which machine it was written for. If one uses an
+instruction that only a later machine has, the emulator becomes that machine
+and starts the program again. That can't tell a program that uses nothing new
+but expects a later machine's behaviour, so the choice is still yours to make.
 
 Which instructions each has, and how the shared ones differ, is in
 `src/machine.lisp`: see `*platforms*` and the `:on` entries of the table.

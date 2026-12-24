@@ -10,6 +10,7 @@
 (defpackage #:chip8
   (:use #:cl)
   (:export #:machine #:make-machine #:reset #:load-rom #:set-platform #:set-quirk
+           #:machine-needs
            #:run-frame #:step-machine #:tick-timers #:execute #:set-key #:key-down-p
            #:*instructions* #:instruction-pattern #:disassemble-instruction
            #:*platforms* #:platform-title #:platform-speed
@@ -25,6 +26,7 @@
            #:load-program #:start-over #:toggle-pause #:step-once #:advance
            #:change-platform
            #:status #:hex #:register-lines #:sprite-rows #:program-rows
+           #:scroll-program #:follow-program #:session-view #:session-adaptive-p
            #:+program-start+))
 (in-package #:chip8)
 
@@ -143,7 +145,8 @@
   (flags (make-octets 16) :type octets) ; FX75/85; these outlast a reset
   (awaited-key nil)                     ; FX0A saw this key go down
   (drew nil)                            ; a sprite was drawn, and it waits
-  (fault nil))                          ; why it stopped, as a string
+  (fault nil)                           ; why it stopped, as a string
+  (needs nil))            ; the platform that has the instruction it stopped at
 
 (defun memory-size (machine)
   (+ 1 (machine-mask machine)))
@@ -170,7 +173,8 @@ fonts back."
         (machine-pitch machine) 64
         (machine-awaited-key machine) nil
         (machine-drew machine) nil
-        (machine-fault machine) nil)
+        (machine-fault machine) nil
+        (machine-needs machine) nil)
   machine)
 
 (defun set-platform (machine name)
@@ -445,16 +449,18 @@ can be the higher, and then they go in descending order."
 (defmacro define-instructions (&body instructions)
   `(progn
      (defparameter *instructions*
-       ',(loop for (pattern assembly description) in instructions
+       ',(loop for (pattern assembly description . body) in instructions
                collect (multiple-value-bind (mask value) (pattern-bits pattern)
-                         (list mask value pattern assembly description)))
-       "For each instruction: mask, value, pattern, assembly and description.")
+                         (list mask value pattern assembly description
+                               (when (eq :on (first body)) (second body)))))
+       "For each instruction: mask, value, pattern, assembly, description,
+and the platforms that have it if not all do.")
      (defun execute (machine op)
        "Do what the instruction OP says."
        (declare (type fixnum op))
        (with-operands (machine op)
          (cond ,@(mapcar #'instruction-clause instructions)
-               (t (fault machine "Unknown instruction ~4,'0X" op))))
+               (t (unknown-instruction machine op))))
        nil)))
 
 (define-instructions
@@ -590,6 +596,15 @@ can be the higher, and then they go in descending order."
   ("FX3A" "PITCH Vx"           "set the pitch of the sound = Vx"
    :on (:xo-chip)
    (setf (machine-pitch machine) vx)))
+
+(defun unknown-instruction (machine op)
+  "Stop, and if another platform has the instruction OP, say which: the
+program was most likely written for that one."
+  (let ((platforms (sixth (find-instruction op))))
+    (setf (machine-needs machine) (first platforms))
+    (if platforms
+        (fault machine "~4,'0X needs ~A" op (platform-title (first platforms)))
+        (fault machine "Unknown instruction ~4,'0X" op))))
 
 (defun step-machine (machine)
   "Run one instruction."
