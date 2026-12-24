@@ -1,0 +1,79 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      update:
+        description: Move the libraries to their latest versions first
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SBCL, ocicl and the C libraries
+        run: |
+          curl -fsSL https://ocicl.github.io/ocicl/deb-repo/ocicl-archive-keyring.gpg |
+            sudo tee /usr/share/keyrings/ocicl-archive-keyring.asc > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/ocicl-archive-keyring.asc] https://ocicl.github.io/ocicl/deb-repo stable main" |
+            sudo tee /etc/apt/sources.list.d/ocicl.list
+          sudo apt-get update
+          sudo apt-get install -y sbcl ocicl libglfw3 libopenal1 xvfb libgl1-mesa-dri libglx-mesa0
+          ocicl setup > /dev/null
+          ocicl --help | head -1
+
+      - name: Update the libraries
+        if: inputs.update
+        run: |
+          if [ -s ocicl.csv ]; then ocicl latest; fi
+          ocicl install cffi cl-glfw3 cl-opengl float-features
+
+      - name: Install the libraries pinned in ocicl.csv
+        run: ocicl install
+
+      - name: Play the examples
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: xvfb-run -a -s "-screen 0 1280x800x24" sbcl --noinform --non-interactive --load tests/desktop.lisp
+
+      - name: Check that nothing unpinned was needed
+        if: ${{ !inputs.update }}
+        run: git diff --exit-code ocicl.csv
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.update
+        with:
+          name: ocicl-csv
+          path: ocicl.csv
+
+  # Kept apart from the job above, so that library code never runs with
+  # permission to write here.
+  save:
+    if: inputs.update
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ocicl-csv
+      - name: Commit the new versions
+        run: |
+          git add ocicl.csv
+          if git diff --cached --quiet; then echo "Already up to date."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Pin the libraries at their latest versions"
+          git push
