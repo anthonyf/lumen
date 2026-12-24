@@ -81,7 +81,8 @@ NIL and leave the reason as the title."
   "The platform that the program turned out to need, if it stopped at an
 instruction that this one doesn't have: a program doesn't say which platform
 it was written for. Otherwise NIL."
-  (machine-needs (session-machine session)))
+  (and (session-rom session)
+       (machine-needs (session-machine session))))
 
 (defun switch-platform (session)
   "Become the platform that the program needs and start it again. The speed
@@ -202,8 +203,12 @@ often sprites, so show the bytes as pixels too."
          (pc (machine-pc machine)))
     (loop with start = (program-start session before)
           ;; Whether the row before was XO-CHIP's F000, which the row above
-          ;; the first may have been.
-          with long = (long-load-p machine (- start 2))
+          ;; the first may have been. That row can itself be an address that
+          ;; happens to be F000, after an F000 above it, and so on: an odd
+          ;; number of them in a row ends in the instruction.
+          with long = (oddp (loop for above downfrom (- start 2) by 2
+                                  while (long-load-p machine above)
+                                  count t))
           for address from start by 2
           repeat count
           while (< (1+ address) (memory-size machine))
