@@ -495,3 +495,127 @@
         (funcall (op-run o))
         (car r))))
    xo-lisp:borrow-conflict *xs*))
+
+;;; What an inline function declares of a function it is given holds
+;;; however that function is used.
+
+(define-refusal-tests
+  ("a function passed on as a value that isn't of the type declared for it"
+   ((declaim (inline outer wide))
+    (defun wide (n) (declare (type (unsigned-byte 16) n)) (+ n 1000))
+    (defun real (g n)
+      (declare (type (function ((unsigned-byte 16)) (unsigned-byte 16)) g))
+      (funcall g n))
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (real f n))
+    (defun main () (outer #'wide 3)))
+   xo-lisp:type-mismatch)
+  ("a function given as an argument that isn't of the type declared for it"
+   ((declaim (inline call-it apply3 wide))
+    (defun wide (n) (declare (type (unsigned-byte 16) n)) (+ n 1000))
+    (defun apply3 (g) (funcall g 3))
+    (defun call-it (f)
+      (declare (type (function ((function ((unsigned-byte 8)) (unsigned-byte 8)))
+                               (unsigned-byte 16))
+                     f))
+      (funcall f #'wide))
+    (defun main () (call-it #'apply3)))
+   xo-lisp:type-mismatch)
+  ("a lambda given as an argument that takes more than is declared for it"
+   ((declaim (inline call-it apply2))
+    (defun apply2 (g) (funcall g 3 4))
+    (defun call-it (f)
+      (declare (type (function ((function ((unsigned-byte 8)) (unsigned-byte 8)))
+                               (unsigned-byte 8))
+                     f))
+      (funcall f (lambda (a b) (+ a b))))
+    (defun main () (call-it #'apply2)))
+   xo-lisp:type-mismatch)
+  ("the value of a lambda that is declared to give none"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8))) f))
+      (+ 1 (funcall f n)))
+    (defun main () (call-it (lambda (x) (* x x)) 3)))
+   xo-lisp:type-mismatch nil "no value")
+  ("the value of a function with a name that is declared to give none"
+   ((declaim (inline call-it sq))
+    (defun sq (x) (* x x))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8))) f))
+      (+ 1 (funcall f n)))
+    (defun main () (call-it #'sq 3)))
+   xo-lisp:type-mismatch nil "no value")
+  ("FUNCALL of a function that SETF calls"
+   ((defun main () (funcall #'(setf car) 3 (list 1))))
+   xo-lisp:not-built)
+  ("FUNCALL of a list that names no function"
+   ((defun main () (funcall #'(foo bar) 3)))
+   xo-lisp:malformed-form)
+  ("FUNCALL of a LAMBDA whose parameters are not a list"
+   ((defun main () (funcall (lambda x x) 3)))
+   xo-lisp:malformed-form)
+  ("FUNCALL of a LAMBDA whose parameters don't end"
+   ((defun main () (funcall (lambda (x . y) x) 3)))
+   xo-lisp:malformed-form))
+
+(define-run-tests
+  ("a function given as an argument that is of the type declared for it"
+   ((declaim (inline call-it apply3))
+    (defun apply3 (g) (funcall g 3))
+    (defun call-it (f)
+      (declare (type (function ((function ((unsigned-byte 8)) (unsigned-byte 8)))
+                               (unsigned-byte 8))
+                     f))
+      (funcall f (lambda (a) (+ a 1))))
+    (defun main () (call-it #'apply3)))
+   4)
+  ("a function declared to give nothing, called for what it does"
+   ((defvar *n* 0)
+    (declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8))) f))
+      (funcall f n)
+      (funcall f n))
+    (defun main () (call-it (lambda (x) (setq *n* (+ *n* x))) 3) *n*))
+   6)
+  ("a function with a parameter that can be left out, under a declared type"
+   ((declaim (inline call-it))
+    (defun more (n &optional (by 1)) (+ n by))
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 1))
+    (defun main () (call-it #'more)))
+   2)
+  ("a lambda given by name beside a value that is worked out"
+   ((declaim (inline b))
+    (defun b (&key g n) (funcall g n))
+    (defun main () (b :g (lambda (x) (* x x)) :n (+ 1 2))))
+   9)
+  ("a function given by name beside a value that is worked out"
+   ((declaim (inline b))
+    (defun sq (x) (* x x))
+    (defun b (&key g n) (funcall g n))
+    (defun main () (b :g #'sq :n (+ 1 2))))
+   9)
+  ("a macro given where a function type is declared"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8) (list (unsigned-byte 8)))) f))
+      (let ((xs (list 1 2))) (funcall f 3 xs) (car xs)))
+    (defun main () (call-it #'push)))
+   3))
+
+(define-test "what is refused shows the program as it was written"
+  (let ((refusals
+          (xo-lisp:check-program
+           '((declaim (inline call-it))
+             (defun call-it (f n)
+               (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+               (funcall f n))
+             (defun main () (call-it #'list 3))))))
+    (values (and refusals
+                 (notany (lambda (refusal) (search "HELD" (princ-to-string refusal)))
+                         refusals))
+            (format nil "~{~A~^; ~}" refusals))))
