@@ -322,7 +322,7 @@
 (defstruct web-sound
   samples
   buffer
-  ;; For each time it is playing: (the browser's source . when it ends).
+  ;; For each time it is playing: a list of the browser's source.
   (playing '()))
 
 (defun load-sound (backend sound)
@@ -379,23 +379,30 @@
         (js:call source "connect" gain)
         (js:call gain "connect" (js:get audio "destination"))
         (js:call source "start")
-        ;; Remember it for STOP-SOUND, and forget those that have ended.
-        (let ((now (js:get audio "currentTime")))
-          (setf (web-sound-playing sound)
-                (cons (cons source
-                            (if loop
-                                most-positive-fixnum ; it doesn't end
-                                (+ now (/ (length (web-sound-samples sound))
-                                          (* pitch +sample-rate+)))))
-                      (remove-if (lambda (playing) (< (cdr playing) now))
-                                 (web-sound-playing sound))))))))
-  nil)
+        ;; Remember it for STOP-SOUND, until the browser says that it has
+        ;; ended. When that is can't be worked out here: TUNE-SOUND may
+        ;; make it sooner or later.
+        (let ((playing (list source)))
+          (push playing (web-sound-playing sound))
+          (js:set source "onended"
+                  (js:to-js (lambda (&rest ignore)
+                              (declare (ignore ignore))
+                              (setf (web-sound-playing sound)
+                                    (remove playing (web-sound-playing sound)))
+                              nil))))
+        t))))
 
 (defmethod stop-sound ((backend web-backend) sound)
   (when sound
     (dolist (playing (web-sound-playing sound))
       (js:call (car playing) "stop"))
     (setf (web-sound-playing sound) '()))
+  nil)
+
+(defmethod tune-sound ((backend web-backend) sound pitch)
+  (when sound
+    (dolist (playing (web-sound-playing sound))
+      (js:set (js:get (car playing) "playbackRate") "value" pitch)))
   nil)
 
 (defmethod free-sound ((backend web-backend) sound)

@@ -94,7 +94,8 @@
       ;; Said each time: the source may have gone round for another sound.
       (al "alSourcei" :void :unsigned-int source :int +al-looping+
           :int (if loop 1 0))
-      (al "alSourcePlay" :void :unsigned-int source))))
+      (al "alSourcePlay" :void :unsigned-int source)
+      t)))
 
 (defmethod stop-sound ((backend gl-backend) sound)
   (when (and sound (backend-audio backend))
@@ -105,6 +106,17 @@
         (when (and (= sound (cffi:mem-ref buffer :int))
                    (not (source-free-p source)))
           (al "alSourceStop" :void :unsigned-int source))))))
+
+(defmethod tune-sound ((backend gl-backend) sound pitch)
+  (when (and sound (backend-audio backend))
+    (dolist (source (audio-sources (backend-audio backend)))
+      (cffi:with-foreign-object (buffer :int)
+        (al "alGetSourcei" :void :unsigned-int source :int +al-buffer+
+            :pointer buffer)
+        (when (and (= sound (cffi:mem-ref buffer :int))
+                   (not (source-free-p source)))
+          (al "alSourcef" :void :unsigned-int source :int +al-pitch+
+              :float (float pitch 1f0)))))))
 
 (defmethod free-sound ((backend gl-backend) sound)
   (let ((audio (backend-audio backend)))

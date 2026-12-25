@@ -13,7 +13,8 @@
 (defgeneric play-sound (backend sound &key volume pitch loop)
   (:documentation "Start SOUND and return at once. VOLUME is 0 to 1. A PITCH of
 2 is an octave up and twice as fast. With LOOP it goes round, its end joined
-to its beginning, until STOP-SOUND.")
+to its beginning, until STOP-SOUND. Says whether it started: it doesn't where
+there is no sound, or none yet, as on a page that nobody has tapped.")
   (:method (backend sound &key volume pitch loop)
     (declare (ignore backend sound volume pitch loop))
     nil))
@@ -22,6 +23,11 @@ to its beginning, until STOP-SOUND.")
   (:documentation "Stop SOUND wherever it is playing, however often it was
 started. Nothing happens if it isn't playing.")
   (:method (backend sound) (declare (ignore backend sound)) nil))
+
+(defgeneric tune-sound (backend sound pitch)
+  (:documentation "Change the pitch of SOUND where it is playing, without
+starting it again: it carries on from where it was.")
+  (:method (backend sound pitch) (declare (ignore backend sound pitch)) nil))
 
 (defgeneric free-sound (backend sound)
   (:documentation "Stop SOUND and give back what it takes. It can't be played
