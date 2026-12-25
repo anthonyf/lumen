@@ -90,12 +90,14 @@ you keep them."
    (beeps :initform 0 :accessor beeps)
    (stops :initform 0 :accessor stops)
    (freed :initform 0 :accessor freed)
+   (deaf :initform nil :accessor deaf)  ; as a page is before it is tapped
    (played :initform nil :accessor played))) ; the last: (sound pitch loop)
 (defmethod lumen:make-sound ((b fake-backend) samples) samples)
 (defmethod lumen:play-sound ((b fake-backend) sound &key volume pitch loop)
   (declare (ignore volume))
-  (setf (played b) (list sound pitch loop))
-  (incf (beeps b)))
+  (unless (deaf b)
+    (setf (played b) (list sound pitch loop))
+    (incf (beeps b))))
 (defmethod lumen:free-sound ((b fake-backend) sound)
   (incf (freed b)))
 (defmethod lumen:stop-sound ((b fake-backend) sound)
@@ -718,6 +720,18 @@ you keep them."
           (loop repeat 3 do (lumen:frame game backend lumen:+step+))
           (check "a pattern of nothing is silence, not the beep"
                  (= beeps (beeps backend))))
+        ;; A page plays nothing until it is tapped.
+        (chip8:load-program session #(#x60 #xF0 #xF0 #x18 #x12 #x04) "EARLY")
+        (setf (chip8:session-paused-p session) nil
+              (deaf backend) t)
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+          (setf (deaf backend) nil)
+          (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+          (check "a sound that couldn't start is started once it can, and once"
+                 (and (= (1+ beeps) (beeps backend))
+                      (= stops (stops backend)))))
         ;; A program that plays a tune by changing its pattern: here, the
         ;; emulator is asked for more sounds than it keeps.
         (let ((sounds (chip8/game::emulator-sounds game)))

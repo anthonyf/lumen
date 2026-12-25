@@ -94,7 +94,8 @@
       ;; Said each time: the source may have gone round for another sound.
       (al "alSourcei" :void :unsigned-int source :int +al-looping+
           :int (if loop 1 0))
-      (al "alSourcePlay" :void :unsigned-int source))))
+      (al "alSourcePlay" :void :unsigned-int source)
+      t)))
 
 (defmethod stop-sound ((backend gl-backend) sound)
   (when (and sound (backend-audio backend))
