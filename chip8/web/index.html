@@ -17,12 +17,19 @@
   summary::-webkit-details-marker { display: none; }
   summary, nav a, nav label { font: inherit; padding: 8px 12px; border-radius: 6px; color: #fff; background: #000c;
                               border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
-  nav { display: grid; gap: 8px; margin-bottom: 14px; justify-items: end; }
+  /* On a short screen the panel scrolls, and the button stays in sight. */
+  nav { display: grid; gap: 8px; margin-bottom: 14px; justify-items: end;
+        max-height: calc(100dvh - 90px - env(safe-area-inset-bottom)); overflow-y: auto; }
   nav div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 92vw; }
   /* There are many programs, so their links are smaller and the list scrolls. */
   #programs { max-height: 40vh; overflow-y: auto; font-size: 13px; }
   #programs a { padding: 5px 8px; }
   nav a[aria-current] { background: #fff; color: #000; }
+  /* What the program is and its keys, to read again at any time. */
+  #about { display: block; max-width: min(92vw, 60ch); padding: 8px 12px; border-radius: 6px; text-align: left;
+           font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000c; white-space: pre-wrap; }
+  #about:empty { display: none; }
+  #about:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
   /* Out of sight, but still there for the Tab key and for screen readers. */
   nav input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
   nav label { position: relative; }
@@ -35,6 +42,7 @@
 <details>
   <summary>ROMs</summary>
   <nav>
+    <div id="about" tabindex="0"></div>
     <div id="programs"></div>
     <div id="roms"></div>
     <div id="platforms"></div>
@@ -124,13 +132,33 @@
       // Only once it runs, or this would cover the reason that it doesn't.
       if (program && loaded) {
         const by = program.authors.length ? ` by ${program.authors.join(' and ')}` : '';
-        say([`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n'), 12);
+        // The programs name the keypad's keys, which a keyboard doesn't have.
+        // A phone has the keypad to tap and a small screen, so it is spared
+        // the line.
+        const keyboard = 'On a keyboard: 1 2 3 C are 1 2 3 4, 4 5 6 D are Q W E R, 7 8 9 E are A S D F, A 0 B F are Z X C V.';
+        const about = [`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n');
+        // The note goes away so as not to cover the game, and stays in the
+        // panel. A touch screen is small and has the keypad to tap, so there
+        // the keyboard is only in the panel, for whoever has one.
+        say(matchMedia('(hover: hover)').matches ? `${about}\n${keyboard}` : about, 12);
+        document.getElementById('about').textContent = `${about}\n${keyboard}`;
       }
     }
+    // A key pressed in the panel is for the panel: to scroll it, or to follow
+    // a link. The emulator, which listens on the window, is not to take it.
+    // With the panel shut, its button may still have the focus: then only
+    // the keys that open it are its own, and the rest are the game's.
+    document.querySelector('details').addEventListener('keydown', (event) => {
+      if (event.currentTarget.open || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    });
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
       if (file) {
-        load(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.[^.]*$/, ''));
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        // Only now, as until the file was read the old program is still on.
+        document.getElementById('about').textContent = '';
+        // The old program's note goes too, unless LOAD put its complaint there.
+        if (load(bytes, file.name.replace(/\.[^.]*$/, ''))) say('');
         // A file of your own gets none of the listed program's speed or
         // quirks, and the platform that the address says. This comes after
         // the load, as it starts again whichever program is loaded.
