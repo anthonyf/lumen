@@ -146,7 +146,8 @@ that was known, and been told it is no pointer: put that right, or refuse."
                          round, with a loop or by calling itself.")))
             ;; FN asked about itself, as its last thing: what it gives back
             ;; is then worked out again until it stays the same.
-            (t (loop repeat 8
+            ;; It can only come to borrow from more of the parameters.
+            (t (loop repeat (+ 2 (length (fn-parameters fn)))
                      for again = (kind-of body)
                      do (when (same-p again (gethash fn *fn-kinds*))
                           (return))
@@ -665,7 +666,14 @@ new arguments, and the variables made to own what was fresh."
                        when (eq (first entry) :owner) collect (second entry)))
          (releases (releases owners)))
     ;; A borrower that ends where the block being left does is done with.
-    (let ((done (and outside (ending-with (second (first outside))))))
+    ;; Not so the variable a block's value is kept in: that is read as
+    ;; soon as the jump lands, and what it holds has to be good.
+    (let ((done (and outside
+                     (loop for outer = (gethash (second (first outside)) *ending-with*)
+                             then (gethash outer *ending-with*)
+                           while outer
+                           unless (binding-block-p outer)
+                             append (binding-vars outer)))))
       (check-outlived owners
                       (remove-if (lambda (entry) (member (second entry) done))
                                  outside)
