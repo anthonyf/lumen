@@ -657,7 +657,7 @@ remainder if REMAINDER-P."
   "The generator of a primitive of two numbers whose code OPERATOR makes."
   (lambda (node)
     (when (and unsigned-only (signed-type-p (node-type node)))
-      (refuse 'malformed-form (node-form node)
+      (refuse 'not-built (node-form node)
               "Division of numbers with a sign is not built yet."))
     (destructuring-bind (a b) (primitive-arguments node)
       (let ((size (node-size node)))
