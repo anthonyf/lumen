@@ -185,8 +185,10 @@ and they are freed with it.
 
 #### Arrays
 
-**Decided.** An array has a fixed size and one type of element, which is
-declared or inferred. Its elements are laid out one after another in a single
+**Decided.** An array has a fixed size, known when the program is compiled,
+and one type of element, which is declared or inferred. `(make-array 16)` can
+be written, and `(make-array n)`, with `n` worked out as the program runs,
+can't. The heap depends on this: see "The heap". Its elements are laid out one after another in a single
 piece of memory, with no pointers between them. The elements can be integers,
 or structures, which are then stored in the array itself and not pointed to.
 
@@ -318,10 +320,6 @@ left until there are real programs, and their sizes are known.
 
 **Open**, all of it:
 
-- **The stack**, for recursive functions: where it is, how it is reached, and
-  what happens when it is full. See "Registers and variables".
-- **The heap.** A free list of cons cells, and an area for arrays and for the
-  environments of closures.
 - **Built-in functions** for the machine: drawing sprites, reading keys, the
   two timers, and sound.
 - **A name** for the language.
@@ -528,8 +526,52 @@ marked recursive that aren't, and none will be missed.
 - How arguments are passed: in the registers the called function was given
   for them, or in fixed ones. A call through a value needs the same registers
   for every function it might reach, and `V0` is taken by the call itself.
-- How a recursive function saves its values, and where the stack pointer is
-  kept.
+
+### The stack
+
+**Proposed.** Only recursive functions use it.
+
+- A recursive call saves the values of the caller that are still needed, and
+  puts them back on return, through two routines that are always in place.
+- The stack pointer is kept in memory, as the address in the long load
+  inside those routines. It takes no register, and is a full 16 bits.
+- The stack is at the top of memory and grows down.
+
+## The heap
+
+Types are static, so the compiler knows the size of everything a program
+allocates: a cons is four bytes, and every structure, array and environment
+of a closure has a size that is known.
+
+**Decided.**
+
+- **One free list for each size** that the program allocates. To allocate is
+  to take the first block from the list for that size, and to free is to put
+  the block back. Cons cells are the list for four bytes.
+- **A block has no header.** Its size is known from its type wherever it is
+  allocated and freed, so no bytes are spent on recording it.
+- **The lists are threaded through the free blocks**: each free block holds
+  the address of the next. All that is fixed is two bytes for the head of
+  each list.
+- **There are no areas set aside for each size.** All sizes come from one
+  region. When a list is empty, a new block is taken from a pointer that
+  moves up through the region, so blocks of different sizes lie mixed
+  together.
+- **Freeing a list walks it**, freeing each cell and whatever the cell owns.
+  The compiler writes that code for each type.
+
+A block that is freed fits the next allocation of its size exactly, so no
+gaps are left that nothing fits. What it costs is that memory stays with its
+size: cons cells that are freed can't become a structure of eight bytes.
+
+A block has to hold an address while it is free, so the smallest is two
+bytes.
+
+**Proposed.** The heap begins after the constants and the code kept in high
+memory, and grows up towards the stack.
+
+**Open.** What happens when memory runs out. The heap and the stack growing
+into each other can't be ruled out when the program is compiled.
 
 ## What exists
 
