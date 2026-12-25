@@ -1,0 +1,404 @@
+;;;; Tests of XO-Lisp. Every one compiles a program; most then run it on
+;;;; the machine, which needs no window, and check what it leaves.
+;;;;
+;;;; A test is a line of a table, and a macro makes the tests from it. The
+;;;; tables are in the other files here, by what they are about.
+;;;;
+;;;; Every program a test compiles is also compared, byte for byte, with
+;;;; what it compiled to when roms.sexp was written, so that a change meant
+;;;; to leave the compiler's output alone can be seen to. After a change
+;;;; that is meant to alter it, (xo-lisp/tests:record-roms) writes the file
+;;;; again, and the difference in it shows which programs changed.
+(defpackage #:xo-lisp/tests
+  (:use #:cl)
+  (:import-from #:xo-lisp #:move #:asm #:owned #:mutable)
+  (:export #:run-tests #:record-roms))
+(in-package #:xo-lisp/tests)
+
+;;; --- Tests, and what they report ----------------------------------------
+
+(defvar *failures* 0)
+(defvar *checks* 0)
+(defvar *tests* '() "The tests, last first: (name topic function).")
+(defvar *topic* nil "What the tests being defined are about: their file.")
+(defvar *topic-file* nil "The file that is being loaded for *TOPIC*.")
+(defvar *test* nil "The name of the test that is running.")
+
+(defun report (name ok &optional detail)
+  (incf *checks*)
+  (unless ok (incf *failures*))
+  (format t "~:[FAIL~;  ok~] ~A~@[~%       ~A~]~%" ok name (and (not ok) detail)))
+
+(defun tests-of (topic)
+  "Begin the tests of TOPIC, which a file of them does first: loading the
+file again then leaves none that it no longer has."
+  ;; What an older arrangement of the tests left in this Lisp goes too.
+  ;; So does a test that was evaluated by itself and is of no file: if it
+  ;; was saved, its file brings it back.
+  (setf *tests* (remove-if (lambda (test)
+                             (or (not (typep test '(cons string (cons t (cons function null)))))
+                                 (null (second test))
+                                 (equal topic (second test))))
+                           *tests*)
+        *topic* topic
+        *topic-file* *load-truename*))
+
+(defun add-test (name function)
+  "Make FUNCTION the test called NAME. While a file of tests is loaded it
+is of that file's topic. A test evaluated by itself, from the editor, takes
+the place of the one of its name, whatever was loaded last; if there is none
+of its name it is of no topic, until a file of tests is loaded."
+  (let* ((loading-p (and *load-truename* (equal *load-truename* *topic-file*)))
+         (named (remove name *tests* :key #'first :test-not #'string=))
+         (topic (cond (loading-p *topic*)
+                      ((= 1 (length named)) (second (first named)))
+                      (t nil)))
+         (found (find topic named :key #'second :test #'equal)))
+    (if found
+        (setf (third found) function)
+        (push (list name topic function) *tests*))
+    name))
+
+(defun check-names ()
+  "Two tests can't share a name: one would be taken for the other in the
+record of ROMs. It can happen when a test is moved to another file and only
+that file is loaded again."
+  (loop for (test . more) on *tests*
+        for other = (find (first test) more :key #'first :test #'string=)
+        do (when other
+             (error "There are two tests called ~S, among those of ~A and of ~
+                     ~A. If one was moved, load the tests again: ~
+                     (asdf:load-system \"chip8/lisp/tests\" :force t)."
+                    (first test) (second other) (second test)))))
+
+(defmacro define-test (name &body body)
+  "A test called NAME. BODY gives back whether it passed and, if it didn't,
+what to say. An error in it is a failure."
+  `(add-test ,name (lambda () ,@body)))
+
+(defmacro define-checks (name &body body)
+  "Several checks under the heading NAME: BODY reports each with CHECK."
+  `(add-test ,name (lambda () ,@body :reported)))
+
+(defmacro check (name form)
+  "One of the checks of a DEFINE-CHECKS: FORM is true if it passed."
+  `(handler-case (report ,name ,form)
+     (error (condition) (report ,name nil (princ-to-string condition)))))
+
+(defun run-test (test)
+  (destructuring-bind (name topic function) test
+    (declare (ignore topic))
+    (let ((*test* name))
+      (handler-case
+          (multiple-value-bind (ok detail) (funcall function)
+            (unless (eq ok :reported) (report name ok detail)))
+        (error (condition) (report name nil (princ-to-string condition)))))))
+
+;;; --- The ROMs as they were recorded -------------------------------------
+
+(defvar *roms* '() "What was compiled in this run: (name hex).")
+
+(defun roms-path ()
+  (asdf:system-relative-pathname "chip8" "tests/lisp/roms.sexp"))
+
+(defun hex (bytes)
+  "BYTES written as two hex digits each."
+  (with-output-to-string (stream)
+    (loop for byte across bytes do (format stream "~(~2,'0X~)" byte))))
+
+(defun note-bytes (name bytes)
+  "Remember that the program called NAME compiled to BYTES. A name is for
+one program in a run."
+  (when (assoc name *roms* :test #'string=)
+    (error "Two programs were compiled under the name ~S. A test that ~
+            compiles more than one has to name each, with NOTE-BYTES." name))
+  (push (list name (hex bytes)) *roms*))
+
+(defun note-rom (compiled)
+  "Remember what the running test compiled."
+  (when *test*
+    (note-bytes *test* (xo-lisp:compiled-bytes compiled))))
+
+(defun recorded-roms ()
+  "What the file holds. It is an error if there is none, or it can't be
+read: that is not the same as a program having changed."
+  (handler-case
+      (with-open-file (stream (roms-path))
+        ;; It is read as what it is, a list of strings, and nothing in it runs.
+        (let ((recorded (with-standard-io-syntax
+                          (let ((*read-eval* nil))
+                            (prog1 (read stream)
+                              (unless (eq stream (read stream nil stream))
+                                (error "there is more in it than one list")))))))
+          (unless (and (listp recorded)
+                       ;; a list that comes to an end
+                       (ignore-errors (list-length recorded))
+                       (every (lambda (entry)
+                                (typep entry '(cons string (cons string null))))
+                              recorded))
+            (error "it is not a list of names and bytes"))
+          (loop for (entry . more) on recorded
+                do (when (assoc (first entry) more :test #'string=)
+                     (error "~S is in it twice" (first entry))))
+          recorded))
+    (error (condition)
+      (error "~A can't be read: ~A~%(xo-lisp/tests:record-roms) writes it again."
+             (roms-path) condition))))
+
+(defun check-roms ()
+  "Compare what this run compiled with what was recorded."
+  (handler-case (compare-roms (recorded-roms))
+    (error (condition)
+      (report "every program compiles to the bytes that were recorded"
+              nil (princ-to-string condition)))))
+
+(defun compare-roms (recorded)
+  (let* (
+         (changed (loop for (name hex) in *roms*
+                        for was = (assoc name recorded :test #'string=)
+                        unless (equal (second was) hex)
+                          collect (if was
+                                      (format nil "~A: ~D bytes, and it was ~D~@[, ~
+                                                   the same until byte ~D~]"
+                                              name (floor (length hex) 2)
+                                              (floor (length (second was)) 2)
+                                              (let ((at (mismatch hex (second was))))
+                                                (and at (floor at 2))))
+                                      (format nil "~A: not recorded" name))))
+         (gone (loop for (name) in recorded
+                     unless (assoc name *roms* :test #'string=)
+                       collect (format nil "~A: recorded, and no test compiles it" name)))
+         (changed (append changed gone)))
+    (report "every program compiles to the bytes that were recorded"
+            (null changed)
+            (format nil "~D differ~:[~;s~]. If that was meant, ~
+                         (xo-lisp/tests:record-roms).~{~%       ~A~}"
+                    (length changed) (= 1 (length changed))
+                    (subseq changed 0 (min 12 (length changed)))))))
+
+(defun run-all ()
+  (check-names)
+  (setf *failures* 0 *checks* 0 *roms* '())
+  ;; The tests of the editor begin a program, which is not to be the end of
+  ;; one being written in this Lisp.
+  (let ((xo-lisp::*editing* xo-lisp::*editing*)
+        (xo-lisp::*reported* xo-lisp::*reported*))
+    (mapc #'run-test (reverse *tests*))))
+
+(defmacro with-run (&body body)
+  "BODY is a run of the tests, with counts and compiled programs of its own:
+another run going on in this Lisp doesn't change them."
+  `(let ((*failures* 0) (*checks* 0) (*roms* '()))
+     ,@body))
+
+(defun run-tests ()
+  (with-run
+    (run-all)
+    (check-roms)
+    (format t "~D checks of XO-Lisp, ~D failed.~%" *checks* *failures*)
+    (when (plusp *failures*)
+      (error "~D test~:P of XO-Lisp failed." *failures*))))
+
+(defun record-roms ()
+  "Run the tests, and write down what every program compiled to."
+  ;; Every file of tests has to be here, or what the missing ones compile
+  ;; would be taken for gone; and nothing else, such as a test evaluated
+  ;; and never saved, or one of a file that is no more. So the tests are
+  ;; all loaded again, into none.
+  (with-run
+    ;; Into a list of this call's own, put in place once it is whole, so
+    ;; that a run meanwhile, or a file that fails to load, sees the old.
+    (setf *tests* (let ((*tests* '()))
+                    (asdf:load-system "chip8/lisp/tests" :force t)
+                    *tests*))
+    (let ((*standard-output* (make-broadcast-stream)))
+      (run-all))
+    (when (plusp *failures*)
+      (error "~D test~:P failed, so nothing was recorded. Run the tests to see ~
+              which." *failures*))
+    ;; It is written beside the record and put in its place whole, so that
+    ;; a run that is stopped, or read meanwhile, never leaves half of one.
+    ;; Its name is this call's own, so that two at once don't share it.
+    (let ((beside (make-pathname
+                   :name (format nil "roms-~36R"
+                                 (random (expt 36 8) (make-random-state t)))
+                   :type "new" :defaults (roms-path))))
+      (with-open-file (stream beside :direction :output :if-exists :supersede)
+        (with-standard-io-syntax
+          (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
+                          ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
+          (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
+          (format stream ")~%")))
+      (rename-file beside (roms-path)))
+    (format t "~D programs recorded.~%" (length *roms*))))
+
+;;; --- Running a program --------------------------------------------------
+
+(defparameter *most-instructions* 2000000
+  "A program that runs longer than this has gone wrong.")
+
+(define-condition out-of-memory (error) ()
+  (:report "The program ran out of memory."))
+
+(defun label-address (compiled name)
+  (cdr (assoc name (xo-lisp:compiled-labels compiled) :test #'string-equal)))
+
+(defun variable-address (compiled name)
+  "Where the program keeps the global variable called NAME."
+  (cdr (assoc name (xo-lisp:compiled-variables compiled)
+              :key #'symbol-name :test #'string=)))
+
+(defun heap-used (compiled machine)
+  "How many bytes of the heap have been taken from the pointer that moves
+up, or 0 if the program has no heap."
+  (let ((top (label-address compiled "%HEAP-TOP"))
+        (memory (chip8:machine-memory machine)))
+    (if top
+        (- (+ (* 256 (aref memory top)) (aref memory (+ top 1)))
+           (label-address compiled "%HEAP-START"))
+        0)))
+
+(defun compile-test (forms &key (main "MAIN"))
+  "Compile FORMS as the running test's program, which a test does once."
+  (let ((compiled (xo-lisp:compile-program forms :main main)))
+    (note-rom compiled)
+    compiled))
+
+(defun result-of (compiled machine)
+  "What the program left in V0, or V0 and V1, as a number of its type."
+  (let* ((v (chip8:machine-v machine))
+         (byte (aref v 0))
+         (word (+ (* 256 (aref v 0)) (aref v 1))))
+    (case (xo-lisp:compiled-result compiled)
+      ((:u8 :boolean) byte)
+      (:s8 (if (> byte 127) (- byte 256) byte))
+      (:s16 (if (> word 32767) (- word 65536) word))
+      (:void nil)
+      (t word))))
+
+(defun run-program (forms &key keys (main "MAIN"))
+  "Compile FORMS and run them until the program ends. Gives back what MAIN
+returned, the machine, and what the program compiled to."
+  (let* ((compiled (compile-test forms :main main))
+         (machine (chip8:make-machine :platform :xo-chip))
+         (halted (label-address compiled "%HALTED")))
+    (chip8:load-rom machine (xo-lisp:compiled-bytes compiled))
+    (dolist (key keys) (chip8:set-key machine key t))
+    (loop for count from 1 to *most-instructions*
+          until (chip8:machine-fault machine)
+          do (chip8:step-machine machine)
+             ;; The timers count down as they would at 1800 instructions a
+             ;; second.
+             (when (zerop (mod count 30)) (chip8:tick-timers machine))
+             (when (eql halted (chip8:machine-pc machine))
+               (error 'out-of-memory)))
+    (let ((fault (chip8:machine-fault machine)))
+      (cond ((null fault) (error "The program was still running after ~D instructions."
+                                 *most-instructions*))
+            ((not (search "The program ended" fault))
+             (error "The machine stopped: ~A" fault))))
+    (values (result-of compiled machine) machine compiled)))
+
+(defun as-program (program)
+  "PROGRAM is either a list of definitions, or one form to be MAIN's body."
+  (if (and (consp program) (consp (first program))
+           (symbolp (first (first program)))
+           (member (symbol-name (first (first program)))
+                   '("DEFUN" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFMACRO"
+                     "DECLAIM" "DEFSTRUCT" "DEFSPRITE" "DEFTYPE")
+                   :test #'string=))
+      program
+      `((defun main () ,program))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun chain-of-calls (count)
+    "A program of COUNT functions, each calling the one before, and a MAIN
+that calls the last. MAIN's call is its last thing, and so a jump: the
+start of the program calls MAIN, and each function but the first calls the
+one before, which keeps COUNT return addresses at the deepest. It gives
+COUNT."
+    `((defun f1 () 1)
+      ,@(loop for i from 2 to count
+              collect `(defun ,(intern (format nil "F~D" i) '#:xo-lisp/tests) ()
+                         (+ 1 (,(intern (format nil "F~D" (- i 1)) '#:xo-lisp/tests)))))
+      (defun main () (,(intern (format nil "F~D" count) '#:xo-lisp/tests))))))
+
+;;; --- The tables ---------------------------------------------------------
+
+(defmacro define-run-tests (&body tests)
+  "Each of TESTS is (name program expected . options): the program is
+compiled and run, and what MAIN returns is compared with EXPECTED. PROGRAM
+is one form, or a list of definitions with a MAIN among them. OPTIONS are
+RUN-PROGRAM's, as :keys."
+  `(progn
+     ,@(loop for (name program expected . options) in tests
+             collect `(define-test ,name
+                        (let ((value (run-program (as-program ',program) ,@options))
+                              (expected ,expected))
+                          (values (eql value expected)
+                                  (format nil "It gave ~S, and ~S was expected."
+                                          value expected)))))))
+
+(defmacro define-heap-tests (&body tests)
+  "Each of TESTS is (name program expected bytes): as DEFINE-RUN-TESTS, and
+then the heap must have grown to BYTES and no more, which shows that what
+was freed was used again."
+  `(progn
+     ,@(loop for (name program expected bytes) in tests
+             collect `(define-test ,name
+                        (multiple-value-bind (value machine compiled)
+                            (run-program (as-program ',program))
+                          (let ((used (heap-used compiled machine)))
+                            (values (and (eql value ,expected) (eql used ,bytes))
+                                    (format nil "It gave ~S and took ~D bytes of heap; ~
+                                                 ~S and ~D were expected."
+                                            value used ,expected ,bytes))))))))
+
+(defun lit (rows)
+  "How many pixels of ROWS are lit."
+  (loop for row in rows sum (count #\. row :test #'char/=)))
+
+(defmacro define-screen-tests (&body tests)
+  "Each of TESTS is (name program row ...): the program is run, and the top
+left of the screen must show the rows, with nothing lit anywhere else. A row
+is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
+  `(progn
+     ,@(loop for (name program . rows) in tests
+             collect `(define-test ,name
+                        (let* ((machine (nth-value 1 (run-program (as-program ',program))))
+                               (screen (chip8:screen-rows machine))
+                               (rows ',rows))
+                          (values (and (loop for row in rows
+                                             for shown in screen
+                                             always (string= row shown :end2 (length row)))
+                                       (= (lit rows) (lit screen)))
+                                  (format nil "The screen shows~%~{       ~A~%~}"
+                                          (mapcar (lambda (row) (subseq row 0 24))
+                                                  (subseq screen 0 (+ 2 (length rows)))))))))))
+
+(defun refused (forms class &key about says (main "MAIN"))
+  "Whether compiling FORMS is refused with a condition of CLASS, one that is
+about ABOUT if that is given, and whose message has SAYS in it if that is.
+Gives back also what to say if not."
+  (handler-case
+      (progn (xo-lisp:compile-program forms :main main)
+             (values nil "It was compiled."))
+    (xo-lisp:xo-lisp-error (condition)
+      (values (and (typep condition class)
+                   (or (null about)
+                       (string= (princ-to-string about)
+                                (princ-to-string (xo-lisp:refusal-about condition))))
+                   (or (null says)
+                       (search says (xo-lisp:refusal-message condition)))
+                   t)
+              (format nil "It was refused with ~S: ~A" (type-of condition) condition)))))
+
+(defmacro define-refusal-tests (&body tests)
+  "Each of TESTS is (name program class [about [says]]): the program must be
+refused with a condition of CLASS; if ABOUT is given, one that is about
+that; and if SAYS is, one whose message has that in it."
+  `(progn
+     ,@(loop for (name program class about says) in tests
+             collect `(define-test ,name
+                        (refused (as-program ',program) ',class
+                                 :about ',about :says ,says)))))
