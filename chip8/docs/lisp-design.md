@@ -411,7 +411,7 @@ ordinary array.
 The machine's own font has only the sixteen hexadecimal digits, in two
 sizes. Any other letter is a sprite that the program brings.
 
-**Proposed.** A font is defined with `deffont`: a map from characters to
+**Decided.** A font is defined with `deffont`: a map from characters to
 sprites. It is not tied to ASCII or to any other numbering.
 
 ```lisp
@@ -422,7 +422,7 @@ sprites. It is not tied to ASCII or to any other numbering.
   "#..#...."
   "#..#....")
 
-(deffont small
+(deffont small (:advance 5)
   (#\A letter-a)
   (#\B letter-b)
   (#\Space blank))
@@ -440,6 +440,11 @@ sprites. It is not tied to ASCII or to any other numbering.
   letters that are never drawn.
 - **`draw-string`** takes a font, a string and a position, and draws the
   sprite for each byte of the string, moving across after each.
+- **How far across** is given once for the font, as `:advance`, and is the
+  same for every character of it.
+- **A character that a font has no sprite for** is refused when the program
+  is compiled, wherever the string and the font are both known then. Where
+  they aren't, nothing is drawn for it and the place is left empty.
 - **The sprites of one font are all of one kind**, as for any array of
   sprites.
 - **The digits are numbered 0 to 9**, so that a digit worked out as the
@@ -448,12 +453,12 @@ sprites. It is not tied to ASCII or to any other numbering.
 XO-Lisp comes with no font of letters. Each program defines the one it
 wants.
 
-**Open.**
-
-- How far across each character moves, and whether that is the same for
-  every character of a font.
-- What happens when a string has a character that a font has no sprite for.
-- How a font is laid out in the ROM.
+How a font is laid out in the ROM is the compiler's business and no part of
+the language: a program can't tell. There are two ways, and the compiler can
+take whichever is smaller for each font. One is a table of the addresses of
+the sprites, two bytes for a character, which lets fonts share a sprite. The
+other is the sprites themselves laid end to end in the order of their
+numbers, with no table, where a character is found by multiplying.
 
 #### Sprites
 
