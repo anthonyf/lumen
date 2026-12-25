@@ -303,4 +303,10 @@
    12))
 
 (define-refusal-tests
+  ("division of a number below zero, whose type was never said"
+   (floor -5 2)
+   xo-lisp:malformed-form nil "with a sign")
+  ("the remainder of a number below zero, whose type was never said"
+   (mod -5 2)
+   xo-lisp:malformed-form nil "with a sign")
   ("minus of nothing" (-) xo-lisp:malformed-form))
