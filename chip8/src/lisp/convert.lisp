@@ -969,6 +969,16 @@ when the ROM is made, and one that can't is none the worse."
                    (call (first kept)))))
       (setf (fn-source fn) (list (choose kept))))))
 
+(defun given-as-function (argument type form)
+  "ARGUMENT, a function, where what is declared to be taken is of TYPE:
+refused unless that is a function."
+  (let ((type (resolve type)))
+    (unless (and (consp type) (eq (first type) :function))
+      (refuse 'type-mismatch form
+              "~S is a function, given here where ~A is declared to be taken."
+              argument (type-words type) :found "a function"))
+    argument))
+
 (define-special "FUNCALL" (form context)
   (unless (rest form)
     (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
@@ -999,10 +1009,10 @@ when the ROM is made, and one that can't is none the worse."
                               (cons target
                                     (loop for argument in arguments
                                           for type in (second declared)
-                                          collect (if (or (keywordp argument)
-                                                          (function-form-p argument))
-                                                      argument
-                                                      (list *held* type argument))))
+                                          collect (cond ((keywordp argument) argument)
+                                                        ((function-form-p argument)
+                                                         (given-as-function argument type form))
+                                                        (t (list *held* type argument)))))
                               (if wanted :value context))))
                   (when wanted
                     (unify (third declared) (node-type node) form))
