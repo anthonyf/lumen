@@ -1535,7 +1535,7 @@ file can be put right in one go.
 
 ### Going to the place
 
-**Proposed.** The definitions of a program, `defun`, `defstruct`,
+**Decided.** The definitions of a program, `defun`, `defstruct`,
 `defsprite` and the rest, are Common Lisp macros of the language's own, in
 a package of its own, and a program is a Lisp file of them. Compiling that
 file in the editor, or one definition in it, compiles the program, and what
