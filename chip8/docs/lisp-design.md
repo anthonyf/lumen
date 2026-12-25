@@ -1158,30 +1158,60 @@ seventeenth call inside another is a fault. Saving values on the stack in
 memory does nothing for that, so recursion a few calls deep would fail with
 memory to spare.
 
-**Decided.**
+**Decided.** Which functions keep their return addresses in memory goes by
+loops of calls, taken whole. A loop here is a set of functions each of which
+can come to call every other, by calls of any kind, tail calls included.
 
-- **A recursive function doesn't use the machine's stack.** To call one, the
-  address to come back to, which is known when the program is compiled, is
-  pushed on the stack in memory with the values that are saved, and the call
-  is a jump. To return, the function pops that address and jumps to it,
-  through two bytes in low memory that are rewritten as a `JP`. So how deep
-  recursion can go is bounded by memory alone, and running out is the halt
-  described under "Running out of memory".
-- **Every call to a recursive function is made that way**, by name or
-  through a value. For calls through a value that means all the functions of
-  one type are called the same way: if any of them is recursive, all are
-  called so, and one that isn't recursive is entered through a few
-  instructions that make up the difference.
-- **Calls to other functions use `CALL` and `RET`**, and the compiler counts.
-  With recursive functions out of it, the calls that are left can't form a
-  loop, so the longest chain of them is known when the program is compiled,
-  counting the calls into the routines that are always in place: to copy a
-  function down, to follow a pointer, to push and to pop. A program whose
-  longest chain is more than the machine holds is refused, and the compiler
-  shows the chain.
+- **A loop with a call in it that isn't a tail call** can go round while
+  something waits, so it can nest without end. Every function in such a loop
+  keeps its return address in memory, the ones that are not themselves
+  recursive included. In the loop above where `g` calls `f` and waits, and
+  `f` makes a tail call to `g`, both do, though only `g` has values to save.
+- **A loop of tail calls alone** nests nothing. It is jumps, and its
+  functions use the machine's stack like any other.
 
-A call to a recursive function costs several instructions more than a
-`CALL`. A tail call is a jump either way and costs nothing more.
+**Decided.** How a function that keeps its return address in memory is
+called and returns:
+
+- **To call it**, the address to come back to, which is known when the
+  program is compiled, is pushed on the stack in memory, and the call is a
+  jump. That is so for every call to it, from inside its loop or from
+  outside, by name or through a value.
+- **To return**, it pops that address and jumps to it, through two bytes in
+  low memory that are rewritten as a `JP`.
+- **A tail call between two such functions** is a jump, and the address
+  already on the stack in memory serves for both.
+
+So how deep such calls can nest is bounded by memory alone, and running out
+is the halt described under "Running out of memory".
+
+**Decided.** Where the two kinds meet, a few instructions make up the
+difference, and nothing builds up on either stack:
+
+- **A tail call from a function that uses the machine's stack to one that
+  keeps its address in memory** pushes, as the address to come back to, the
+  address of a `RET` that is always in place, and jumps. When the function
+  returns it lands on that `RET`, which goes back to whoever called the
+  first.
+- **A tail call the other way** is made as a `CALL`, followed by a return of
+  the first function's own kind. It holds one place on the machine's stack
+  while the call lasts.
+- **For calls through a value**, all the functions of one type are called
+  the same way. If any of them keeps its return address in memory, the call
+  is made that way, and one that doesn't is entered through such
+  instructions.
+
+**Decided.** The compiler counts the machine's stack. A `CALL` is now only
+ever made from one loop to another, or between functions in no loop, never
+round a loop, so the calls that use the machine's stack can't nest without
+end. The longest chain of them is known when the program is compiled,
+counting the calls into the routines that are always in place: to copy a
+function down, to follow a pointer, to push and to pop. A program whose
+longest chain is more than the machine holds is refused, and the compiler
+shows the chain.
+
+A call to a function that keeps its return address in memory costs several
+instructions more than a `CALL`.
 
 **Open.** How many return addresses to count on. Sixteen is what the
 emulator here has.
@@ -1268,8 +1298,8 @@ memory are what the compiler makes of ordinary code.
 | `(draw sprite x y)` | whether it hit something lit | `PLANE` if need be, `LD I`, `DRW` |
 | `(draw-on planes sprite x y)` | the same | `PLANE`, `LD I`, `DRW`, once or twice |
 | `(draw-pixel x y)` | whether the pixel was lit | as `draw` |
-| `(draw-digit n x y)` | the same | `LD F`, `DRW` |
-| `(draw-big-digit n x y)` | the same | `LD HF`, `DRW` |
+| `(draw-digit n x y)` | the same | `PLANE` if need be, `LD F`, `DRW` |
+| `(draw-big-digit n x y)` | the same | `PLANE` if need be, `LD HF`, `DRW` |
 | `(high-resolution)` | | `HIGH` |
 | `(low-resolution)` | | `LOW` |
 | `(scroll-down n)` `(scroll-up n)` | | `PLANE` if need be, `SCD`, `SCU` |
@@ -1296,6 +1326,8 @@ function selects the planes it needs with `PLANE` before it acts:
 
 - `draw` and `draw-pixel` the first plane, or both for a sprite of two
   planes; `draw-on` the planes it is given;
+- `draw-digit` and `draw-big-digit` the first plane, since the machine's
+  fonts have one drawing for each digit;
 - `clear-screen` and the scrolls both planes, since they are meant to act on
   the whole picture.
 
