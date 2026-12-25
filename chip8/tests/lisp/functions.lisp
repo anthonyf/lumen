@@ -264,6 +264,14 @@
   ("a list of itself has a type with no end"
    (let ((xs nil)) (setq xs (list xs)) 0)
    xo-lisp:type-mismatch nil "itself as a part")
+  ("an inline function given a function that isn't of the type it declares"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun wide (n) (declare (type (unsigned-byte 16) n)) (+ n 1000))
+    (defun main () (call-it #'wide 3)))
+   xo-lisp:type-mismatch)
   ("a function type whose arguments are not a list"
    (let ((a 1)) (declare (type (function 8) a)) 3)
    xo-lisp:malformed-form)
