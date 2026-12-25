@@ -64,11 +64,10 @@
   (result (make-tvar))
   inline-p
   library-p
-  value-taken-p
   converted-p
   place           ; where it was written
   ;; filled in by the later passes
-  calls           ; (FN . tail-p), every call in the body
+  calls           ; (FN tail-p node), every call in the body
   (size 0)        ; how many slots its variables take
   (base 0)        ; the first slot that is its own
   (depth 0)       ; how many calls can be waiting below it

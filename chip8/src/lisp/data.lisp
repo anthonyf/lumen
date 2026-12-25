@@ -6,13 +6,6 @@
 ;;; The fields one after another in the order written, with no gaps: a
 ;;; byte for a number of 8 bits, two for one of 16 bits or a pointer.
 
-(defun struct-of (type form)
-  (let ((type (prune type)))
-    (unless (and (consp type) (eq (first type) :struct))
-      (refuse 'type-mismatch form "This is ~A, and a structure is wanted."
-              (type-words type)))
-    (gethash (second type) (program-structs *program*))))
-
 (defun block-size (bytes)
   "A block has to hold an address while it is free."
   (max 2 bytes))
@@ -78,11 +71,11 @@
                     `(%set-field ,name ,field-name ,(second place) ,value)))))))))
 
 (defun find-field (struct-name field-name form)
-  (let* ((info (or (gethash struct-name (program-structs *program*))
-                   (refuse 'unknown-name form "There is no structure ~A." struct-name)))
-         (field (or (assoc field-name (struct-info-fields info))
-                    (refuse 'unknown-name form "~A has no field ~A." struct-name field-name))))
-    (values info field)))
+  "The field of the structure STRUCT-NAME that is called FIELD-NAME."
+  (let ((info (or (gethash struct-name (program-structs *program*))
+                  (refuse 'unknown-name form "There is no structure ~A." struct-name))))
+    (or (assoc field-name (struct-info-fields info))
+        (refuse 'unknown-name form "~A has no field ~A." struct-name field-name))))
 
 (define-special "%MAKE-STRUCT" (form context)
   (destructuring-bind (name &rest values) (rest form)
@@ -96,8 +89,7 @@
 
 (define-special "%FIELD" (form context)
   (destructuring-bind (name field-name value) (rest form)
-    (multiple-value-bind (info field) (find-field name field-name form)
-      (declare (ignore info))
+    (let ((field (find-field name field-name form)))
       (let ((node (convert value)))
         (unify (list :struct name) (node-type node) (node-form node))
         (make-primitive :name "%FIELD" :arguments (list node) :data field :form form
@@ -105,8 +97,7 @@
 
 (define-special "%SET-FIELD" (form context)
   (destructuring-bind (name field-name structure value) (rest form)
-    (multiple-value-bind (info field) (find-field name field-name form)
-      (declare (ignore info))
+    (let ((field (find-field name field-name form)))
       (let ((structure (convert structure))
             (value (convert value)))
         (unify (list :struct name) (node-type structure) (node-form structure))
@@ -355,8 +346,7 @@ planes."
          (count (length rows))
          (characters (remove-duplicates (apply #'concatenate 'string rows)))
          (planes (if (intersection (coerce characters 'list) '(#\1 #\2 #\3)) 2 1)))
-    (unless (and (every #'stringp rows)
-                 (every (lambda (row) (= width (length row))) rows)
+    (unless (and (every (lambda (row) (= width (length row))) rows)
                  (or (and (= width 8) (<= 1 count 15))
                      (and (= width 16) (= count 16))))
       (refuse 'malformed-form form
@@ -462,8 +452,7 @@ planes."
 (define-primitive "%MASK" (1)
   ;; The least number that is all ones in binary and not less than N - 1.
   :typer #'type-arithmetic
-  :folder (lambda (node values)
-            (declare (ignore node))
+  :folder (lambda (values)
             (values (1- (ash 1 (integer-length (1- (max 1 (first values)))))) t))
   :generator (lambda (node)
                (refuse 'not-constant (node-form node)
