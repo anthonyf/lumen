@@ -8,6 +8,7 @@ program on it. Portable, with no dependencies and nothing that draws."
   :serial t
   :pathname "src/"
   :components ((:file "machine")
+               (:file "assembler")
                (:file "session"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/tests"))))
 

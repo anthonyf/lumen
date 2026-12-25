@@ -62,11 +62,45 @@ This runs the test ROMs without a window and compares what they draw with the
 pictures in `tests/expected/`. After a change that is meant to alter a
 picture, call `(chip8/tests:record)` and look at the difference.
 
+## Write a program
+
+`chip8:assemble` makes a ROM's bytes from a program written as a list:
+
+    (chip8/desktop:run
+     (chip8:assemble
+      '((ld v0 10)              ; x
+        (ld v1 12)              ; y
+        (ld i ball)             ; a label, before it is there
+        loop                    ; a symbol by itself is a label
+        (drw v0 v1 4)
+        (ld v2 6)
+        (sknp v2)               ; skip the next unless key 6 is down
+        (add v0 1)
+        (drw v0 v1 4)           ; draw again, which takes it away
+        (jp loop)
+        ball
+        (bytes #b01100000 #b11110000 #b11110000 #b01100000))))
+
+An instruction is written as the debugger shows it, without the commas: `LD
+V0, #0A` is `(ld v0 10)`, `LD ST, V2` is `(ld st v2)`, and `DRW V0, V1, 4` is
+`(drw v0 v1 4)`. Nothing in the assembler is about any one instruction: it
+reads the same table as the interpreter and the disassembler, and finds which
+instruction a form is by its shape. `(bytes ...)` puts bytes in as they are,
+for sprites and sounds. XO-CHIP's four-byte load is `(ld i (long address))`.
+
+Give `:platform` for a SUPER-CHIP or XO-CHIP program; an instruction that the
+platform lacks is refused, and what is wrong with a program is said with the
+form that it is wrong in. `chip8:instruction-form` goes the other way, from
+an instruction's number to its form. A program is a list, so Lisp is its
+macro language: build it with backquote and functions.
+
 ## Layout
 
 - `src/machine.lisp`: the machine. No dependencies, and no lumen. The
   instructions are one table, `define-instructions`, from which the
   interpreter and the disassembler are both made.
+- `src/assembler.lisp`: programs as lists of Lisp forms, assembled by the
+  same table.
 - `src/game.lisp`: the machine as a lumen game. It decides where things go
   and what they say; lumen does the drawing, input and sound.
 - `src/desktop.lisp`, `src/web.lisp`: the two ways to start it.
