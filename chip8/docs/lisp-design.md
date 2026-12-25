@@ -406,8 +406,54 @@ byte array.
 They are read-only. A string that the program changes is a copy in an
 ordinary array.
 
-**Open.** The machine's own font has only the hexadecimal digits. Drawing
-text needs a font of letters in the ROM, included only when text is drawn.
+#### Fonts and text
+
+The machine's own font has only the sixteen hexadecimal digits, in two
+sizes. Any other letter is a sprite that the program brings.
+
+**Proposed.** A font is defined with `deffont`: a map from characters to
+sprites. It is not tied to ASCII or to any other numbering.
+
+```lisp
+(defsprite letter-a
+  ".##....."
+  "#..#...."
+  "####...."
+  "#..#...."
+  "#..#....")
+
+(deffont small
+  (#\A letter-a)
+  (#\B letter-b)
+  (#\Space blank))
+
+(draw-string small "ABBA" 10 4)
+```
+
+- **The compiler numbers the characters itself**, from nought, in one
+  numbering for the whole program, so that a string can be drawn in any of
+  the program's fonts.
+- **A string written in the program** is turned into those numbers when the
+  program is compiled, and is kept in the ROM as bytes of them.
+- **A font, as the program runs, is a table from those numbers to sprites.**
+  It holds only the characters the program gave it, so no room goes on
+  letters that are never drawn.
+- **`draw-string`** takes a font, a string and a position, and draws the
+  sprite for each byte of the string, moving across after each.
+- **The sprites of one font are all of one kind**, as for any array of
+  sprites.
+- **The digits are numbered 0 to 9**, so that a digit worked out as the
+  program runs, as `store-decimal` gives, is already its character.
+
+XO-Lisp comes with no font of letters. Each program defines the one it
+wants.
+
+**Open.**
+
+- How far across each character moves, and whether that is the same for
+  every character of a font.
+- What happens when a string has a character that a font has no sprite for.
+- How a font is laid out in the ROM.
 
 #### Sprites
 
