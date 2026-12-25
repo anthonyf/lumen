@@ -336,6 +336,7 @@ goes, and NIL comes back if there is no MAIN yet."
       (let ((converted (append (and start (list start))
                                (remove-if-not #'fn-body functions))))
         (let ((*fn-kinds* (make-hash-table :test #'eq))
+              (*asked-early* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
           (dolist (fn converted)
             (guarded (check-ownership fn))))

@@ -168,12 +168,12 @@
           (let ((result nil))
             (loop (when (null list) (return))
                   (push (pop list) result))
-            (move result)))
+            result))
 
         (defun reverse (list)
           (let ((result nil))
             (dolist (each list) (push each result))
-            (move result)))
+            result))
 
         (defun mapcar (function list)
           (let ((result nil))
