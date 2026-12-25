@@ -1,6 +1,7 @@
-# A Lisp for CHIP-8: design
+# XO-Lisp: design
 
-A small Lisp that compiles to CHIP-8 programs. It has no garbage collector:
+XO-Lisp is a small Lisp that compiles to programs for XO-CHIP, the largest
+of the CHIP-8 family of machines. It has no garbage collector:
 memory is managed by ownership and borrowing, checked when the program is
 compiled. This document records what has been decided, what has only been
 proposed, and what is still open. Nothing here is built yet.
@@ -648,15 +649,30 @@ Numbers are copied into a closure, so they never need a borrow or a move.
 
 ## The machine
 
-**Decided.** The first target is XO-CHIP. It has 64K of memory, and its
-four-byte load, `(ld i (long address))`, makes 16-bit pointers to data
-practical. Plain CHIP-8 has 4K, of which the first 512 bytes are taken, and
-may be too small for a runtime and a heap. Whether to target it as well is
-left until there are real programs, and their sizes are known.
+**Decided.** The language is called XO-Lisp, after the machine it is for.
 
-**Open**, all of it:
+**Decided.** The target is XO-CHIP. It has 64K of memory, and its four-byte
+load, `(ld i (long address))`, makes 16-bit pointers to data practical.
 
-- **A name** for the language.
+The design has come to lean on XO-CHIP in several places, which is why the
+language carries its name:
+
+- code kept above `#x1000` and copied down to run, which needs the memory
+  above `#x1000` to keep it in;
+- pointers of 16 bits, and a heap and a stack with room to grow;
+- large sprites, sprites of two planes, sounds made from samples, scrolling,
+  the larger screen, and the flags that outlast the program.
+
+Most of the language itself would compile for plain CHIP-8: the types,
+ownership and borrowing, closures and tail calls ask nothing of the machine
+that it lacks. What would be lost is room. Plain CHIP-8 has 4K, of which
+the first 512 bytes are taken, so the code, the constants, the heap and the
+stack would share about 3.5K, and only a small program would fit. The
+machine functions would be fewer as well.
+
+**Open.** Whether to compile for plain CHIP-8 as well, as a smaller
+language. It is left until there are real programs, and their sizes are
+known.
 
 ## Where code runs
 
