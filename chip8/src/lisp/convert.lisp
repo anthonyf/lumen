@@ -606,6 +606,9 @@ variable that holds the block's value."
          (tags-p (first forms))
          (moved-p (second forms))
          (equal (binding-vars node) (list (moved-var (second forms))))
+         ;; A variable of the compiler's own, and not a LET that only looks
+         ;; like a block.
+         (null (symbol-package (var-name (moved-var (second forms)))))
          (moved-var (second forms)))))
 
 (defun give-last (node ending)
