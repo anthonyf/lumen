@@ -120,6 +120,11 @@ you keep them."
      (format t "~:[FAIL~;ok  ~] ~A~%" ok ,name)
      (unless ok (incf failures))))
 
+(defun failure (program &rest options)
+  "What ASSEMBLE says is wrong with PROGRAM, or NIL if it assembles."
+  (handler-case (progn (apply #'chip8:assemble program options) nil)
+    (chip8:assembly-error (condition) (princ-to-string condition))))
+
 (defun run-tests ()
   (let ((failures 0))
     (loop for (name rom-name frames . options) in *screens*
@@ -264,6 +269,53 @@ you keep them."
                   (equal '(#xAA #x55)
                          (coerce (subseq (chip8:machine-pattern machine) 0 2)
                                  'list)))))
+    (check "every instruction is assembled from the form that it is written as, and back"
+           ;; with each of its operands as nothing, as all it can be, and
+           ;; as two things between
+           (loop for entry in chip8:*instructions*
+                 always (loop for fill in '(#x000 #xFFF #xA5C #x123)
+                              always (let* ((op (logior (second entry)
+                                                        (logand fill (logxor #xFFFF (first entry)))))
+                                            (bytes (chip8:assemble
+                                                    (list (chip8:instruction-form op #xBEEF))
+                                                    :platform :xo-chip)))
+                                       (equal (coerce bytes 'list)
+                                              (list* (ash op -8) (logand op 255)
+                                                     (and (string= "F000" (third entry))
+                                                          '(#xBE #xEF))))))))
+    (check "a program is assembled with its labels and its bytes"
+           (multiple-value-bind (bytes labels)
+               (chip8:assemble '((ld i ball) loop (drw v0 v1 4) (add v0 1)
+                                 (jp loop) ball (bytes #x60 #xF0)))
+             (and (equalp #(#xA2 #x08 #xD0 #x14 #x70 #x01 #x12 #x02 #x60 #xF0) bytes)
+                  (equal '(("LOOP" . #x202) ("BALL" . #x208))
+                         (loop for (label . address) in labels
+                               collect (cons (symbol-name label) address))))))
+    (check "symbols are told by their names, in any package and either case"
+           (equalp (chip8:assemble '((ld v0 1) (ld st v0)))
+                   (chip8:assemble '((:ld :v0 1) (#:ld #:|st| #:|v0|)))))
+    (check "an assembled program runs"
+           ;; V0 = 5; V1 = 0; add V0 to V1 and take 1 from V0 until it is 0
+           (let ((machine (chip8:make-machine)))
+             (chip8:load-rom machine
+                             (chip8:assemble '((ld v0 5) (ld v1 0) (ld v2 1)
+                                               again (add v1 v0) (sub v0 v2)
+                                               (se v0 0) (jp again)
+                                               end (jp end))))
+             (loop repeat 40 do (chip8:step-machine machine))
+             (= 15 (aref (chip8:machine-v machine) 1))))
+    (check "another platform's instruction is refused, and the platform named"
+           (and (equalp #(#x00 #xC3) (chip8:assemble '((scd 3)) :platform :super-chip))
+                (search "SUPER-CHIP" (failure '((scd 3))))
+                (search "XO-CHIP" (failure '((ld i (long 0))) :platform :super-chip))))
+    (check "what can't be assembled is refused, with the reason"
+           (and (search "no label NOWHERE" (failure '((jp nowhere))))
+                (search "(ld vx byte)" (failure '((ld v0 300))))
+                (search "no instruction FROB" (failure '((frob v1))))
+                (search "twice" (failure '(a (cls) a)))
+                (search "register" (failure '(v3 (cls))))
+                (search "not a byte" (failure '((bytes 256))))
+                (search "neither" (failure '(7)))))
     (check "disassembly fills in the operands"
            (and (equal "ADD V3, V4" (chip8:disassemble-instruction #x8344))
                 (equal "LD VA, #2F" (chip8:disassemble-instruction #x6A2F))

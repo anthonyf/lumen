@@ -28,7 +28,10 @@
            #:status #:hex #:register-lines #:sprite-rows #:program-rows
            #:scroll-program #:follow-program #:session-view #:session-scrolled-p
            #:session-needs #:switch-platform
-           #:+program-start+))
+           #:+program-start+
+           ;; assembler.lisp
+           #:assemble #:assembly-error #:assembly-error-form
+           #:assembly-error-reason #:instruction-form))
 (in-package #:chip8)
 
 (defconstant +program-start+ #x200)
