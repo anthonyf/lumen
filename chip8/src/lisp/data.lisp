@@ -173,9 +173,7 @@ where %POINT last pointed."
                    (head-routine (struct-info-size info)))
              (mapcar #'car owned))
      `(,(label "~A" name)
-       (call %heap-p)
-       (sne vf 0)
-       (ret)
+       ,@(only-on-heap)
        ,@(when owned
            `((ld i ,cell)
              (ld [i] v1)
@@ -327,9 +325,7 @@ where %POINT last pointed."
     (values 2
             (list "%HEAP-P" "%POINT-DE" (head-routine size))
             `(,(label "~A" name)
-              (call %heap-p)
-              (sne vf 0)
-              (ret)
+              ,@(only-on-heap)
               (ld vd v0)
               (ld ve v1)
               ,@(give-back size)
@@ -400,23 +396,21 @@ planes."
            as in (declare (type (sprite 8) name))."
           (type-words (node-type (first (primitive-arguments node))))))
 
-(define-primitive "SPRITE-ROWS" (1)
-  :typer (lambda (node) (setf (node-type node) :u8))
-  :teller (sprite-teller #'second)
-  :generator #'sprite-kind-unknown
-  :pure-p t)
+(defmacro define-sprite-tellers (&body rows)
+  "Each of ROWS is (name type function): a primitive that tells something
+of a sprite, of TYPE, which FUNCTION reads from the sprite's own type."
+  `(progn
+     ,@(loop for (name type function) in rows
+             collect `(define-primitive ,name (1)
+                        :typer (lambda (node) (setf (node-type node) ,type))
+                        :teller (sprite-teller ,function)
+                        :generator #'sprite-kind-unknown
+                        :pure-p t))))
 
-(define-primitive "SPRITE-PLANES" (1)
-  :typer (lambda (node) (setf (node-type node) :u8))
-  :teller (sprite-teller #'third)
-  :generator #'sprite-kind-unknown
-  :pure-p t)
-
-(define-primitive "SPRITE-LARGE-P" (1)
-  :typer (lambda (node) (setf (node-type node) :boolean))
-  :teller (sprite-teller (lambda (type) (if (= 16 (second type)) 1 0)))
-  :generator #'sprite-kind-unknown
-  :pure-p t)
+(define-sprite-tellers
+  ("SPRITE-ROWS"    :u8      #'second)
+  ("SPRITE-PLANES"  :u8      #'third)
+  ("SPRITE-LARGE-P" :boolean (lambda (type) (if (= 16 (second type)) 1 0))))
 
 ;;; --- Planes -------------------------------------------------------------
 ;;;
