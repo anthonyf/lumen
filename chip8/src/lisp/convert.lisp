@@ -452,7 +452,8 @@ that was given one."
   (if (symbolp form)
       (rest (assoc form *function-values*))
       (list (if (named-p (first form) "FUNCTION") (second form) form)
-            *vars* *tags* *blocks* *function-values* *inlining*)))
+            *vars* *tags* *blocks* *function-values* *inlining*
+            *function-types*)))
 
 (defun undeclare (declaration names)
   "DECLARATION as it applies where an inline function is put in place: with
@@ -519,6 +520,17 @@ the function in place."
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
     (setf types (check-given-functions (fn-declarations fn) functions form))
+    ;; A function passed on by a parameter that had a type keeps it, unless
+    ;; this function declares one of its own.
+    (loop for parameter in (fn-parameters fn)
+          for argument in arguments
+          do (when (and (symbolp argument)
+                        (assoc (var-name parameter) functions)
+                        (not (assoc (var-name parameter) types))
+                        (assoc argument *function-types*))
+               (push (cons (var-name parameter)
+                           (cdr (assoc argument *function-types*)))
+                     types)))
     (declare-variables (loop for declaration in (fn-declarations fn)
                              for kept = (undeclare declaration (mapcar #'first functions))
                              when kept collect kept)
@@ -956,7 +968,8 @@ when the ROM is made, and one that can't is none the worse."
       (refuse 'malformed-form form "~S is not a function." function))
     (if (not (function-form-p function))
         (call-value function arguments form)
-        (destructuring-bind (target vars tags blocks functions inlining) (capture function)
+        (destructuring-bind (target vars tags blocks functions inlining types)
+            (capture function)
       (let ((declared (and (symbolp function)
                            (cdr (assoc function *function-types*)))))
       (if (symbolp target)
@@ -994,10 +1007,17 @@ when the ROM is made, and one that can't is none the worse."
                                   (*tags* tags)
                                   (*blocks* blocks)
                                   (*function-values* functions)
+                                  (*function-types* types)
                                   (*inlining* inlining))
-                              (convert-body forms context form))))
-                  (when (and declared (not (eq context :effect))
-                             (not (eq (third declared) :void)))
+                              ;; What it is declared to give, it has to
+                              ;; give, whether or not that is wanted here.
+                              (convert-body forms
+                                            (if (and declared (eq context :effect)
+                                                     (not (eq (third declared) :void)))
+                                                :value
+                                                context)
+                                            form))))
+                  (when (and declared (not (eq (third declared) :void)))
                     (unify (third declared) (node-type node) form))
                   (if new
                       (make-binding :vars new :body node :form form

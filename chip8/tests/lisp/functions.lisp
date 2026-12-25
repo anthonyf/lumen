@@ -146,6 +146,19 @@
     (defun square (n) (* n n))
     (defun main () (+ (call-it #'square 3) (call-it (lambda (x) (+ x 1)) 3))))
    13)
+  ("a lambda isn't held to the type of an inner parameter of the same name"
+   ((declaim (inline inner outer))
+    (defun inner (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 16)) (unsigned-byte 16)) f))
+      ;; the lambda calls OUTER's F, which gives 16 bits
+      (+ (funcall f n)
+         (coerce (inner (lambda (x) (if (= 0 (funcall f 1000)) x 7)) 3)
+                 '(unsigned-byte 16))))
+    (defun main () (outer (lambda (y) (+ y 1000)) 1000)))
+   2007)
   ("a function that calls through a value, and is never called"
    ((defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
@@ -285,6 +298,22 @@
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f n))
     (defun main () (call-it (lambda (x) (declare (type (unsigned-byte 16) x)) 1) 3)))
+   xo-lisp:type-mismatch)
+  ("a lambda held to its declared type when its value isn't wanted"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n)
+      0)
+    (defun main () (call-it (lambda (x) 1000) 3)))
+   xo-lisp:type-mismatch)
+  ("a lambda held to its declared type through another inline function"
+   ((declaim (inline inner outer))
+    (defun inner (g n) (funcall g n))
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (inner f n))
+    (defun main () (outer (lambda (x) 1000) 3)))
    xo-lisp:type-mismatch)
   ("a function type whose arguments are not a list"
    (let ((a 1)) (declare (type (function 8) a)) 3)
