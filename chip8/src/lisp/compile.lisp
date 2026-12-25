@@ -343,9 +343,12 @@ goes, and NIL comes back if there is no MAIN yet."
                                (remove-if-not #'fn-body functions))))
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
+              (*changes* (make-hash-table :test #'eq))
+              (*lendings* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
           (dolist (fn converted)
-            (guarded (check-ownership fn))))
+            (guarded (check-ownership fn)))
+          (check-lendings converted))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded

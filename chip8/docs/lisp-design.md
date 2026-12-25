@@ -1839,6 +1839,17 @@ These were settled in the building, and none has been agreed:
   value then borrows from the arguments of the call.
 - **A borrow lasts as long as the variable that holds it is in scope**, not
   until its last use.
+- **A function that may change a global variable can't be called while
+  something borrows from that variable.** What each function gives a new
+  value, changes, pops or moves among the global variables is noted, with
+  what the functions it calls do, and a call is refused if what is lent to
+  it, or held by a variable in scope where it is made, is part of one of
+  those. It is worked out for whole functions, so a call is refused even
+  if the function would only change the variable on a path it doesn't
+  take, or after it is done with what it was lent.
+- **Nothing an argument borrows from may be changed by a later argument of
+  the same call**, nor what a variable of a LET borrows by the value of a
+  later variable of that LET.
 - **`coerce` makes one kind of integer of another**, with the type quoted.
   Numbers of 8 and of 16 bits are never mixed without it.
 - **A number of 8 bits in a cons is in the second byte of its slot.**
