@@ -16,6 +16,7 @@
   `(cffi:foreign-funcall ,name ,@types-and-arguments ,result))
 
 (defconstant +al-pitch+ #x1003)
+(defconstant +al-looping+ #x1007)
 (defconstant +al-buffer+ #x1009)
 (defconstant +al-gain+ #x100A)
 (defconstant +al-source-state+ #x1010)
@@ -79,7 +80,8 @@
         :pointer state)
     (/= (cffi:mem-ref state :int) +al-playing+)))
 
-(defmethod play-sound ((backend gl-backend) sound &key (volume 1f0) (pitch 1f0))
+(defmethod play-sound ((backend gl-backend) sound
+                       &key (volume 1f0) (pitch 1f0) loop)
   (let ((source (and sound
                      (find-if #'source-free-p
                               (audio-sources (backend-audio backend))))))
@@ -89,6 +91,9 @@
           :float (float volume 1f0))
       (al "alSourcef" :void :unsigned-int source :int +al-pitch+
           :float (float pitch 1f0))
+      ;; Said each time: the source may have gone round for another sound.
+      (al "alSourcei" :void :unsigned-int source :int +al-looping+
+          :int (if loop 1 0))
       (al "alSourcePlay" :void :unsigned-int source))))
 
 (defmethod stop-sound ((backend gl-backend) sound)
@@ -100,3 +105,17 @@
         (when (and (= sound (cffi:mem-ref buffer :int))
                    (not (source-free-p source)))
           (al "alSourceStop" :void :unsigned-int source))))))
+
+(defmethod free-sound ((backend gl-backend) sound)
+  (let ((audio (backend-audio backend)))
+    (when (and sound audio (member sound (audio-buffers audio)))
+      (stop-sound backend sound)
+      ;; A buffer can't be deleted while a source has it, even a stopped one.
+      (dolist (source (audio-sources audio))
+        (cffi:with-foreign-object (buffer :int)
+          (al "alGetSourcei" :void :unsigned-int source :int +al-buffer+
+              :pointer buffer)
+          (when (= sound (cffi:mem-ref buffer :int))
+            (al "alSourcei" :void :unsigned-int source :int +al-buffer+ :int 0))))
+      (delete-al-name (cffi:foreign-symbol-pointer "alDeleteBuffers") sound)
+      (setf (audio-buffers audio) (remove sound (audio-buffers audio))))))

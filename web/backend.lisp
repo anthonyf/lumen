@@ -216,6 +216,16 @@
           (lambda (event) (note-key backend (key-name (js:get event "code")) nil)))
       (on window "blur"
           (lambda (event) (declare (ignore event)) (release-all backend)))
+      ;; A hidden page gets no frames, so nothing would stop a sound that
+      ;; goes round. Sound waits until the page is seen again.
+      (on (js:global "document") "visibilitychange"
+          (lambda (event)
+            (declare (ignore event))
+            (let ((audio (backend-audio backend)))
+              (when audio
+                (if (eq t (js:get (js:global "document") "hidden"))
+                    (js:call audio "suspend")
+                    (js:call audio "resume"))))))
       (on canvas "pointerdown"
           (lambda (event)
             ;; Keep getting moves if the pointer slides off the canvas.
@@ -355,13 +365,15 @@
       (load-sound backend sound))
     sound))
 
-(defmethod play-sound ((backend web-backend) sound &key (volume 1f0) (pitch 1f0))
+(defmethod play-sound ((backend web-backend) sound
+                       &key (volume 1f0) (pitch 1f0) loop)
   (let ((audio (backend-audio backend)))
     ;; While sound is off, starting one would only save it up for later.
     (when (and sound audio (equal "running" (js:get audio "state")))
       (let ((source (js:call audio "createBufferSource"))
             (gain (js:call audio "createGain")))
         (js:set source "buffer" (web-sound-buffer sound))
+        (when loop (js:set source "loop" t))
         (js:set (js:get source "playbackRate") "value" pitch)
         (js:set (js:get gain "gain") "value" volume)
         (js:call source "connect" gain)
@@ -371,8 +383,10 @@
         (let ((now (js:get audio "currentTime")))
           (setf (web-sound-playing sound)
                 (cons (cons source
-                            (+ now (/ (length (web-sound-samples sound))
-                                      (* pitch +sample-rate+))))
+                            (if loop
+                                most-positive-fixnum ; it doesn't end
+                                (+ now (/ (length (web-sound-samples sound))
+                                          (* pitch +sample-rate+)))))
                       (remove-if (lambda (playing) (< (cdr playing) now))
                                  (web-sound-playing sound))))))))
   nil)
@@ -382,6 +396,13 @@
     (dolist (playing (web-sound-playing sound))
       (js:call (car playing) "stop"))
     (setf (web-sound-playing sound) '()))
+  nil)
+
+(defmethod free-sound ((backend web-backend) sound)
+  (when sound
+    (stop-sound backend sound)
+    (setf (backend-sounds backend) (remove sound (backend-sounds backend))
+          (web-sound-buffer sound) nil))
   nil)
 
 (defmethod quit ((backend web-backend))

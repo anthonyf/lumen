@@ -28,9 +28,12 @@
    ;; Whether the screen is tall, so that the debugger goes under the game.
    (portrait :initform nil :accessor emulator-portrait-p)
    (font :accessor emulator-font)
-   (beeps :initform (make-array 256 :initial-element nil) :reader emulator-beeps)
-   (beep-left :initform 0 :accessor emulator-beep-left)
-   (beeping :initform nil :accessor emulator-beeping) ; the sound, while it plays
+   ;; The sounds made so far: the beep under :BEEP, and each of a program's
+   ;; own under the 16 bytes of its pattern, as a list.
+   (sounds :initform (make-hash-table :test #'equal) :reader emulator-sounds)
+   ;; What is heard now, as (name . pitch), and the sound that is playing it.
+   (heard :initform nil :accessor emulator-heard)
+   (beeping :initform nil :accessor emulator-beeping)
    ;; A tap can begin and end between two updates, and a program may need a
    ;; few frames to notice a key. So a tapped key stays down for a moment.
    (tapped :initform nil :accessor emulator-tapped)
@@ -231,30 +234,90 @@ NIL."
                              (and (plusp (emulator-tap-left game))
                                   (eql position (emulator-tapped game))))))))))
 
+;;; Sounds go round until they are stopped, so each is made to join end to
+;;; beginning: a whole number of turns of its wave in a whole number of
+;;; samples.
+
+(defun beep-samples ()
+  "Half a second of 440 hertz: 220 turns, as a square with its corners
+rounded."
+  (let ((samples (make-array (floor +sample-rate+ 2)
+                             :element-type '(signed-byte 16))))
+    (dotimes (n (length samples) samples)
+      (let ((wave (sin (* 2 (float pi 1f0) (mod (/ (* 440f0 n) +sample-rate+) 1f0)))))
+        (setf (aref samples n)
+              (round (* 32767 0.6f0 (max -1f0 (min 1f0 (* 3 wave))))))))))
+
+(defconstant +pattern-rate+ 4000
+  "How many bits of its pattern XO-CHIP plays in a second, at a pitch of 64.")
+
+(defun pattern-samples (pattern)
+  "PATTERN's 128 bits, first bit first, as XO-CHIP plays them at a pitch of
+64. Five turns, which are 0.16 seconds and a whole number of samples. NIL for
+a pattern of nothing, which is silence."
+  (when (find 0 pattern :test #'/=)
+    (let ((samples (make-array (/ (* 5 128 +sample-rate+) +pattern-rate+)
+                               :element-type '(signed-byte 16))))
+      (dotimes (n (length samples) samples)
+        (let ((bit (mod (floor (* n +pattern-rate+) +sample-rate+) 128)))
+          (setf (aref samples n)
+                (if (logbitp (- 7 (mod bit 8)) (elt pattern (floor bit 8)))
+                    19660
+                    -19660)))))))
+
+(defparameter *sounds-kept* 64
+  "How many sounds are kept ready. A program that plays music by changing its
+pattern makes hundreds.")
+
+(defun new-sounds (game backend)
+  "The table of GAME's sounds, with room for one more. None is playing."
+  (let ((sounds (emulator-sounds game)))
+    (when (>= (hash-table-count sounds) *sounds-kept*)
+      (loop for sound being the hash-values of sounds
+            do (free-sound backend sound))
+      (clrhash sounds))
+    sounds))
+
+(defun heard-now (machine running)
+  "What MACHINE should sound like now, as (name . pitch), or NIL for nothing.
+A program that has given a pattern is heard for as long as the sound timer
+counts. One that hasn't beeps, as the first machines did: those were silent
+for a timer of 1."
+  (let ((frames (chip8:machine-sound machine)))
+    (cond ((not running) nil)
+          ((chip8:machine-own-sound machine)
+           (and (plusp frames)
+                (cons (coerce (chip8:machine-pattern machine) 'list)
+                      (chip8:machine-pitch machine))))
+          ((> frames 1) '(:beep . 64)))))
+
 (defun beep (game backend running)
-  "Beep for as long as the sound timer says, starting when it is set. Stop
-when the program does: when it is paused, starts again, stops at a fault, or
-clears the timer."
-  (let ((frames (chip8:machine-sound (emulator-machine game)))
-        (beeps (emulator-beeps game)))
-    (when (plusp (emulator-beep-left game)) (decf (emulator-beep-left game)))
-    (cond ((not (and running (> frames 1))) ; the original was silent for 1
-           (when (emulator-beeping game)
-             (stop-sound backend (emulator-beeping game))
-             (setf (emulator-beeping game) nil
-                   (emulator-beep-left game) 0)))
-          ((> frames (emulator-beep-left game))
-           ;; The timer was set, perhaps while an earlier beep still sounds.
-           (when (emulator-beeping game)
-             (stop-sound backend (emulator-beeping game)))
-           (setf (emulator-beep-left game) frames
-                 (emulator-beeping game)
-                 (or (aref beeps frames)
-                     (setf (aref beeps frames)
-                           (make-sound backend
-                                       (tone (/ frames 60f0) 440f0 440f0
-                                             :decay 0f0)))))
-           (play-sound backend (emulator-beeping game) :volume 0.25f0)))))
+  "Make the machine's sound for as long as its sound timer says. Stop when
+the program does: when it is paused, starts again, stops at a fault, or
+clears the timer. Start again when the program changes the sound."
+  (let ((heard (heard-now (emulator-machine game) running)))
+    (unless (equal heard (emulator-heard game))
+      (when (emulator-beeping game)
+        (stop-sound backend (emulator-beeping game)))
+      (setf (emulator-heard game) heard
+            (emulator-beeping game)
+            (and heard
+                 (destructuring-bind (name . pitch) heard
+                   (declare (ignore pitch))
+                   (multiple-value-bind (sound made)
+                       (gethash name (emulator-sounds game))
+                     (if made
+                         sound
+                         (setf (gethash name (new-sounds game backend))
+                               (let ((samples (if (eq name :beep)
+                                                  (beep-samples)
+                                                  (pattern-samples name))))
+                                 (and samples
+                                      (make-sound backend samples)))))))))
+      (when (emulator-beeping game)
+        ;; 48 steps of pitch are an octave.
+        (play-sound backend (emulator-beeping game) :volume 0.25f0 :loop t
+                    :pitch (expt 2f0 (/ (- (cdr heard) 64) 48f0)))))))
 
 (defmethod setup ((game emulator) backend)
   (setf (emulator-font game) (make-font backend)))

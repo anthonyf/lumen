@@ -10,16 +10,23 @@
   (:documentation "Prepare SAMPLES, one channel at +SAMPLE-RATE+, for playing.")
   (:method (backend samples) (declare (ignore backend samples)) nil))
 
-(defgeneric play-sound (backend sound &key volume pitch)
+(defgeneric play-sound (backend sound &key volume pitch loop)
   (:documentation "Start SOUND and return at once. VOLUME is 0 to 1. A PITCH of
-2 is an octave up and twice as fast.")
-  (:method (backend sound &key volume pitch)
-    (declare (ignore backend sound volume pitch))
+2 is an octave up and twice as fast. With LOOP it goes round, its end joined
+to its beginning, until STOP-SOUND.")
+  (:method (backend sound &key volume pitch loop)
+    (declare (ignore backend sound volume pitch loop))
     nil))
 
 (defgeneric stop-sound (backend sound)
   (:documentation "Stop SOUND wherever it is playing, however often it was
 started. Nothing happens if it isn't playing.")
+  (:method (backend sound) (declare (ignore backend sound)) nil))
+
+(defgeneric free-sound (backend sound)
+  (:documentation "Stop SOUND and give back what it takes. It can't be played
+again. For a game that makes sounds as it goes: one that makes a few at the
+start needn't.")
   (:method (backend sound) (declare (ignore backend sound)) nil))
 
 (defun synthesize (seconds function)

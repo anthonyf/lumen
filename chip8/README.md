@@ -102,5 +102,8 @@ the quirks, that it was written for. On a desktop, give `xo-chip` as the
 machine; three of them (Skyward, Super NeatBoy and Super Octo Track XO) want
 a quirk changed, which `programs.json` there says and `chip8:set-quirk` does.
 
-XO-CHIP programs can set a sound pattern and pitch. The machine keeps them,
-but for now every sound is played as the same beep.
+XO-CHIP programs can set a sound pattern and pitch, and are heard with them:
+the pattern's 128 bits go round at 4000 a second, faster or slower by the
+pitch. A program that sets none beeps. A new pattern is played from its
+first bit, where Octo carries on from the bit it had reached, so a tune made
+by changing the pattern can sound a little different here.
