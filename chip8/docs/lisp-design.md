@@ -171,7 +171,7 @@ up with `reduce`, and a function that passes its arguments on to another is
 a macro. `apply` to a list whose length the compiler can see could be added
 later if it is wanted.
 
-**Proposed.** The value of a function that has `&optional` or `&key`
+**Decided.** The value of a function that has `&optional` or `&key`
 parameters can't be taken as it is. It is wrapped in a `lambda` that says
 which arguments it passes:
 
@@ -221,7 +221,7 @@ that calls made in the body are to be inline. And a form around one call, as
 `tail` is, to make that call alone inline, which could be added later
 beside `declaim` if the room a program takes calls for it.
 
-**Proposed.** The compiler may make a function inline unasked where that can
+**Decided.** The compiler may make a function inline unasked where that can
 only save room, as for a function called from one place.
 
 **Decided.** The functions for the machine, to draw, to read a key, to set a
@@ -632,7 +632,7 @@ over and over at a pitch. A sound is drawn as its samples, `#` for high and
 The pitch is part of the sound's type, as a sprite's kind is, so the function
 that plays a sound sets it.
 
-**Proposed.** `defsound` can make the common waves itself, such as a square
+**Decided.** `defsound` can make the common waves itself, such as a square
 wave or noise, from a name in place of the drawing.
 
 **Open.**
@@ -660,7 +660,7 @@ The machine has one thread, but rule 3 still matters. The danger is freeing:
 borrow the third cell of a list, cut the list short another way, and the cell
 is freed while something still points at it.
 
-**Proposed.** Borrowing one element of an array borrows the whole array, so
+**Decided.** Borrowing one element of an array borrows the whole array, so
 the array can't be freed while the element is in use.
 
 **Decided.** A borrow that can change a value is declared by the function
@@ -1132,7 +1132,7 @@ bytes.
 
 **Decided.** The heap grows up, towards the stack.
 
-**Proposed.** It begins after the constants and the code kept in high memory.
+**Decided.** It begins after the constants and the code kept in high memory.
 
 ### Running out of memory
 
