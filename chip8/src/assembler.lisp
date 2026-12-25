@@ -24,9 +24,11 @@
   ((form :initarg :form :reader assembly-error-form)
    (reason :initarg :reason :reader assembly-error-reason))
   (:report (lambda (condition stream)
-             (format stream "~S can't be assembled: ~A"
-                     (assembly-error-form condition)
-                     (assembly-error-reason condition)))))
+             ;; The form may be one that goes round.
+             (let ((*print-circle* t))
+               (format stream "~S can't be assembled: ~A"
+                       (assembly-error-form condition)
+                       (assembly-error-reason condition))))))
 
 (defun assembly-error (form control &rest arguments)
   (error 'assembly-error :form form
@@ -62,11 +64,18 @@ Any other word there is written as itself: I, DT, ST, K, [I] and so on.")
     (nreverse words)))
 
 (defun proper-list-p (thing)
-  "Whether THING is a list that ends: (ld . 5) isn't."
-  (loop for rest = thing then (cdr rest)
-        for steps from 0 below 1000
-        do (cond ((null rest) (return t))
-                 ((atom rest) (return nil)))))
+  "Whether THING is a list that ends in NIL: (ld . 5) isn't, and nor is a
+list that goes round."
+  ;; SLOW goes one step for every two of FAST, which meets it in a circle.
+  (loop with slow = thing
+        for fast = thing then (cddr fast)
+        for first = t then nil
+        do (cond ((null fast) (return t))
+                 ((atom fast) (return nil))
+                 ((null (cdr fast)) (return t))
+                 ((atom (cdr fast)) (return nil))
+                 ((and (not first) (eq fast slow)) (return nil)))
+           (unless first (setf slow (cdr slow)))))
 
 (defun named-p (thing name)
   "Whether THING is a symbol called NAME, in any package and either case."
