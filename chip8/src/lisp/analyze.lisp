@@ -311,6 +311,12 @@ use."
   "How many slots are registers: V2 to VB. VC, VD and VE are for working.")
 (defconstant +first-register+ 2)
 (defconstant +scratch-memory+ #x108 "Eight bytes for the routines.")
+(defconstant +saved-registers+ +scratch-memory+
+  "Four bytes where multiplying and dividing keep the registers they use.")
+(defconstant +popped-cell+ (+ +scratch-memory+ 4)
+  "Two bytes where POP keeps the cell it took off.")
+(defconstant +bumped-block+ (+ +scratch-memory+ 6)
+  "Two bytes where %BUMP keeps the block it is giving.")
 (defconstant +static-memory+ #x110
   "Where variables that are not in registers begin: the room below the
 program that the fonts leave.")

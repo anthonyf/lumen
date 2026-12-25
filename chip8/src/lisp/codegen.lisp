@@ -73,7 +73,7 @@ block or a type."
 (define-routine "%MUL16" ()
   ;; V0:V1 times VD:VE, into V0:V1.
   %mul16
-  (ld i #.+scratch-memory+)
+  (ld i #.+saved-registers+)
   (save v2 v3)
   (ld v2 0)
   (ld v3 0)
@@ -100,7 +100,7 @@ block or a type."
   %mul16-done
   (ld v0 v2)
   (ld v1 v3)
-  (ld i #.+scratch-memory+)
+  (ld i #.+saved-registers+)
   (load v2 v3)
   (ret))
 
@@ -127,7 +127,7 @@ block or a type."
 (define-routine "%DIV16" ()
   ;; V0:V1 by VD:VE: the quotient into V0:V1, the remainder into VD:VE.
   %div16
-  (ld i #.+scratch-memory+)
+  (ld i #.+saved-registers+)
   (save v2 v5)
   (ld v2 0)
   (ld v3 0)
@@ -163,7 +163,7 @@ block or a type."
   (jp %div16-loop)
   (ld vd v2)
   (ld ve v3)
-  (ld i #.+scratch-memory+)
+  (ld i #.+saved-registers+)
   (load v2 v5)
   (ret))
 
@@ -596,55 +596,72 @@ COPY they are VD and VE, and can be changed."
                       do (emit 'ld (v to) (v from)))
                 scratch))))))
 
-(defun gen-arithmetic (node)
-  (destructuring-bind (a b) (primitive-arguments node)
-    (let* ((name (primitive-name node))
-           (size (node-size node))
-           (operand (gen-pair a b size)))
-      (flet ((registers (&key copy) (mapcar #'v (in-registers operand size :copy copy))))
-        (cond
-          ((string= name "+")
-           (cond ((and (= size 1) (eq :constant (first operand)))
-                  (unless (zerop (logand 255 (second operand)))
-                    (emit 'add (v 0) (logand 255 (second operand)))))
-                 ((= size 1) (emit 'add (v 0) (first (registers))))
-                 (t (destructuring-bind (high low) (registers)
-                      (emit 'add (v 1) low)
-                      (emit 'add (v 0) 'vf)
-                      (emit 'add (v 0) high)))))
-          ((string= name "-")
-           (cond ((and (= size 1) (eq :constant (first operand)))
-                  (unless (zerop (logand 255 (second operand)))
-                    (emit 'add (v 0) (logand 255 (- (second operand))))))
-                 ((= size 1) (emit 'sub (v 0) (first (registers))))
-                 (t (destructuring-bind (high low) (registers)
-                      (emit 'sub (v 1) low)
-                      (emit 'se 'vf 1)
-                      (emit 'add (v 0) 255)
-                      (emit 'sub (v 0) high)))))
-          ((member name '("LOGAND" "LOGIOR" "LOGXOR") :test #'string=)
-           (let ((op (cdr (assoc name '(("LOGAND" . and) ("LOGIOR" . or) ("LOGXOR" . xor))
-                                 :test #'string=))))
-             (loop for register in (registers)
-                   for mine from 0
-                   do (emit op (v mine) register))))
-          ((string= name "*")
-           (registers :copy t)
-           (call-routine (if (= size 1) "%MUL8" "%MUL16")))
+;;; Each operator has a function that makes its code from SIZE, 1 or 2
+;;; bytes, and OPERAND, the second argument as GEN-PAIR left it: the first
+;;; is in V0, or V0 and V1. The table of them is DEFINE-ARITHMETIC, below.
+
+(defun operand-registers (operand size &key copy)
+  (mapcar #'v (in-registers operand size :copy copy)))
+
+(defun byte-constant-p (operand size)
+  (and (= size 1) (eq :constant (first operand))))
+
+(defun add-byte (value)
+  "Add VALUE to V0, if that does anything."
+  (unless (zerop (logand 255 value))
+    (emit 'add (v 0) (logand 255 value))))
+
+(defun gen-add (size operand)
+  (cond ((byte-constant-p operand size) (add-byte (second operand)))
+        ((= size 1) (emit 'add (v 0) (first (operand-registers operand 1))))
+        (t (destructuring-bind (high low) (operand-registers operand 2)
+             (emit 'add (v 1) low)
+             (emit 'add (v 0) 'vf)
+             (emit 'add (v 0) high)))))
+
+(defun gen-subtract (size operand)
+  (cond ((byte-constant-p operand size) (add-byte (- (second operand))))
+        ((= size 1) (emit 'sub (v 0) (first (operand-registers operand 1))))
+        (t (destructuring-bind (high low) (operand-registers operand 2)
+             (emit 'sub (v 1) low)
+             (emit 'se 'vf 1)
+             (emit 'add (v 0) 255)
+             (emit 'sub (v 0) high)))))
+
+(defun bitwise (instruction)
+  "What makes the code of an operator that is INSTRUCTION on each byte."
+  (lambda (size operand)
+    (loop for register in (operand-registers operand size)
+          for mine from 0
+          do (emit instruction (v mine) register))))
+
+(defun gen-multiply (size operand)
+  (operand-registers operand size :copy t)
+  (call-routine (if (= size 1) "%MUL8" "%MUL16")))
+
+(defun division (remainder-p)
+  "What makes the code of a division that gives the quotient, or the
+remainder if REMAINDER-P."
+  (lambda (size operand)
+    (operand-registers operand size :copy t)
+    (cond ((= size 1)
+           (call-routine "%DIV8")
+           (when remainder-p (emit 'ld (v 0) (v 1))))
           (t
-           (when (signed-type-p (node-type node))
-             (refuse 'malformed-form (node-form node)
-                     "Division of numbers with a sign is not built yet."))
-           (registers :copy t)
-           (let ((remainder (member name '("MOD" "REM") :test #'string=)))
-             (cond ((= size 1)
-                    (call-routine "%DIV8")
-                    (when remainder (emit 'ld (v 0) (v 1))))
-                   (t
-                    (call-routine "%DIV16")
-                    (when remainder
-                      (emit 'ld (v 0) (v +vd+))
-                      (emit 'ld (v 1) (v +ve+))))))))))))
+           (call-routine "%DIV16")
+           (when remainder-p
+             (emit 'ld (v 0) (v +vd+))
+             (emit 'ld (v 1) (v +ve+)))))))
+
+(defun arithmetic-generator (operator &key unsigned-only)
+  "The generator of a primitive of two numbers whose code OPERATOR makes."
+  (lambda (node)
+    (when (and unsigned-only (signed-type-p (node-type node)))
+      (refuse 'malformed-form (node-form node)
+              "Division of numbers with a sign is not built yet."))
+    (destructuring-bind (a b) (primitive-arguments node)
+      (let ((size (node-size node)))
+        (funcall operator size (gen-pair a b size))))))
 
 (defun gen-shift (node)
   (destructuring-bind (value count) (primitive-arguments node)
@@ -696,68 +713,67 @@ COPY they are VD and VE, and can be changed."
   (emit (if sense 'sne 'se) register truth)
   (emit 'jp label))
 
-(defun test-comparison (node label sense)
-  (destructuring-bind (a b) (primitive-arguments node)
-    (let* ((name (primitive-name node))
-           (size (node-size a))
-           (signed (signed-type-p (node-type a)))
-           (equality (member name '("=" "/=" "EQ") :test #'string=))
-           (operand (gen-pair a b size)))
-      (when (string= name "/=") (setf sense (not sense)))
-      (cond
-        (equality
-         (cond ((and (= size 1) (eq :constant (first operand)))
-                (emit (if sense 'sne 'se) (v 0) (logand 255 (second operand)))
-                (emit 'jp label))
-               ((= size 1)
-                (emit (if sense 'sne 'se) (v 0) (v (second operand)))
-                (emit 'jp label))
-               (t
-                (destructuring-bind (high low) (mapcar #'v (in-registers operand 2))
-                  (cond (sense
-                         (let ((differ (make-label)))
-                           (emit 'se (v 0) high)
-                           (emit 'jp differ)
-                           (emit 'sne (v 1) low)
-                           (emit 'jp label)
-                           (emit-label differ)))
-                        (t
-                         (emit 'se (v 0) high)
-                         (emit 'jp label)
-                         (emit 'se (v 1) low)
-                         (emit 'jp label)))))))
+(defun test-equal (size operand label sense)
+  "Go to LABEL if V0, or V0 and V1, is OPERAND, when SENSE, or if it isn't."
+  (cond ((= size 1)
+         (emit (if sense 'sne 'se) (v 0)
+               (if (eq :constant (first operand))
+                   (logand 255 (second operand))
+                   (v (second operand))))
+         (emit 'jp label))
         (t
-         ;; With a sign: turn the top bit over on both sides, and compare
-         ;; as without.
-         (when signed
-           (if (eq :constant (first operand))
-               (setf operand (list :constant
-                                   (logxor (logand (second operand)
-                                                   (if (= size 1) #xFF #xFFFF))
-                                           (if (= size 1) #x80 #x8000))))
-               (let ((mine (in-registers operand size :copy t)))
-                 (emit 'ld (v +vc+) 128)
-                 (emit 'xor (v (first mine)) (v +vc+))
-                 (setf operand (cons :registers mine))))
-           (emit 'ld (v +vc+) 128)
-           (emit 'xor (v 0) (v +vc+)))
-         (cond
-           ((= size 1)
-            (let ((other (v (first (in-registers operand 1)))))
-              (cond ((member name '("<" ">=") :test #'string=)
-                     (emit 'sub (v 0) other)
-                     (jump-on-flag 'vf (if (string= name "<") 0 1) label sense))
-                    (t
-                     (emit 'subn (v 0) other)
-                     (jump-on-flag 'vf (if (string= name ">") 0 1) label sense)))))
-           (t
-            (in-registers operand 2 :copy t)
-            (cond ((member name '("<" ">=") :test #'string=)
-                   (call-routine "%LESS16")
-                   (jump-on-flag (v 0) (if (string= name "<") 1 0) label sense))
-                  (t
-                   (call-routine "%GREATER16")
-                   (jump-on-flag (v 0) (if (string= name ">") 1 0) label sense))))))))))
+         (destructuring-bind (high low) (operand-registers operand 2)
+           (cond (sense
+                  (let ((differ (make-label)))
+                    (emit 'se (v 0) high)
+                    (emit 'jp differ)
+                    (emit 'sne (v 1) low)
+                    (emit 'jp label)
+                    (emit-label differ)))
+                 (t
+                  (emit 'se (v 0) high)
+                  (emit 'jp label)
+                  (emit 'se (v 1) low)
+                  (emit 'jp label)))))))
+
+(defun flip-signs (size operand)
+  "Turn over the top bit of V0 and of OPERAND, so that numbers with a sign
+compare as numbers without. Gives back the operand as it then is."
+  (prog1 (if (eq :constant (first operand))
+             (list :constant (logxor (logand (second operand) (if (= size 1) #xFF #xFFFF))
+                                     (if (= size 1) #x80 #x8000)))
+             (let ((mine (in-registers operand size :copy t)))
+               (emit 'ld (v +vc+) 128)
+               (emit 'xor (v (first mine)) (v +vc+))
+               (cons :registers mine)))
+    (emit 'ld (v +vc+) 128)
+    (emit 'xor (v 0) (v +vc+))))
+
+(defun equality-tester (&key differ)
+  "The tester of a primitive that is true when its two arguments are the
+same, or when they are not if DIFFER."
+  (lambda (node label sense)
+    (destructuring-bind (a b) (primitive-arguments node)
+      (let ((size (node-size a)))
+        (test-equal size (gen-pair a b size) label (if differ (not sense) sense))))))
+
+(defun ordering-tester (instruction borrow routine truth)
+  "The tester of a primitive that puts its two arguments in order. For a
+byte, INSTRUCTION subtracts one from the other and the primitive is true
+when VF is then BORROW. For two, ROUTINE leaves TRUTH in V0 when it is."
+  (lambda (node label sense)
+    (destructuring-bind (a b) (primitive-arguments node)
+      (let* ((size (node-size a))
+             (operand (gen-pair a b size)))
+        (when (signed-type-p (node-type a))
+          (setf operand (flip-signs size operand)))
+        (cond ((= size 1)
+               (emit instruction (v 0) (first (operand-registers operand 1)))
+               (jump-on-flag 'vf borrow label sense))
+              (t
+               (in-registers operand 2 :copy t)
+               (call-routine routine)
+               (jump-on-flag (v 0) truth label sense)))))))
 
 ;;; --- The primitives -----------------------------------------------------
 
@@ -780,31 +796,54 @@ COPY they are VD and VE, and can be changed."
 (defun truth-folder (function)
   (lambda (values) (values (if (apply function values) 1 0) t)))
 
-(defmacro define-arithmetic (&rest names-and-functions)
+(defmacro define-arithmetic (&body rows)
+  "Each of ROWS is (name function generator [spreader]): a primitive of two
+numbers that gives a number. FUNCTION works it out when both are known, if
+there is one that can; GENERATOR makes its code; and SPREADER says what it
+means with more arguments or fewer."
   `(progn
-     ,@(loop for (name function) on names-and-functions by #'cddr
+     ,@(loop for (name function generator spreader) in rows
              collect `(define-primitive ,name (2)
                         :typer #'type-arithmetic
                         :folder ,(and function `(folder ,function))
-                        :generator #'gen-arithmetic
+                        :generator ,generator
+                        :spreader ,spreader
                         :pure-p t))))
 
 (define-arithmetic
-  "+" #'+ "-" #'- "*" #'* "LOGAND" #'logand "LOGIOR" #'logior "LOGXOR" #'logxor
-  "FLOOR" nil "TRUNCATE" nil "MOD" nil "REM" nil)
+  ("+"        #'+      (arithmetic-generator #'gen-add)       (any-number 0))
+  ("-"        #'-      (arithmetic-generator #'gen-subtract)  (one-or-more 0))
+  ("*"        #'*      (arithmetic-generator #'gen-multiply)  (any-number 1))
+  ("LOGAND"   #'logand (arithmetic-generator (bitwise 'and))  (any-number -1))
+  ("LOGIOR"   #'logior (arithmetic-generator (bitwise 'or))   (any-number 0))
+  ("LOGXOR"   #'logxor (arithmetic-generator (bitwise 'xor))  (any-number 0))
+  ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t))
+  ("TRUNCATE" nil      (arithmetic-generator (division nil) :unsigned-only t))
+  ("MOD"      nil      (arithmetic-generator (division t) :unsigned-only t))
+  ("REM"      nil      (arithmetic-generator (division t) :unsigned-only t)))
 
-(defmacro define-comparisons (&rest names-and-functions)
+(defmacro define-comparisons (&body rows)
+  "Each of ROWS is (name function tester): a primitive of two numbers that
+is true or false. FUNCTION works it out when both are known, and TESTER
+makes the code that jumps on it."
   `(progn
-     ,@(loop for (name function) on names-and-functions by #'cddr
+     ,@(loop for (name function tester) in rows
              collect `(define-primitive ,name (2)
                         :typer #'type-comparison
                         :folder (truth-folder ,function)
                         :generator #'gen-boolean
-                        :tester #'test-comparison
+                        :tester ,tester
                         :pure-p t))))
 
+;;; V0 - x leaves VF 0 if it borrowed, which is V0 < x; x - V0 the same for
+;;; V0 > x.
 (define-comparisons
-  "=" #'= "/=" #'/= "<" #'< ">" #'> "<=" #'<= ">=" #'>=)
+  ("="  #'=  (equality-tester))
+  ("/=" #'/= (equality-tester :differ t))
+  ("<"  #'<  (ordering-tester 'sub 0 "%LESS16" 1))
+  (">=" #'>= (ordering-tester 'sub 1 "%LESS16" 0))
+  (">"  #'>  (ordering-tester 'subn 0 "%GREATER16" 1))
+  ("<=" #'<= (ordering-tester 'subn 1 "%GREATER16" 0)))
 
 (define-primitive "EQ" (2)
   :typer (lambda (node)
@@ -813,7 +852,7 @@ COPY they are VD and VE, and can be changed."
              (setf (node-type node) :boolean)))
   :folder (truth-folder #'eql)
   :generator #'gen-boolean
-  :tester #'test-comparison
+  :tester (equality-tester)
   :pure-p t)
 
 (define-primitive "NOT" (1)

@@ -58,7 +58,7 @@
   %bump
   (ld i %heap-top)
   (ld v1 [i])
-  (ld i #.(+ +scratch-memory+ 6))
+  (ld i #.+bumped-block+)
   (ld [i] v1)
   (add v1 ve)
   (add v0 vf)
@@ -69,7 +69,7 @@
   (jp %out-of-memory)
   (ld i %heap-top)
   (ld [i] v1)
-  (ld i #.(+ +scratch-memory+ 6))
+  (ld i #.+bumped-block+)
   (ld v1 [i])
   (ret)
   %heap-top
@@ -193,6 +193,13 @@ routine called NAME that frees a value of TYPE, whose first word is KIND."))
 
 (defun free-forms (type name) (free-forms-of (first type) type name))
 
+(defun only-on-heap ()
+  "How a routine that frees begins: with nothing to do for a pointer that
+is not into the heap, which is NIL, or something in the ROM."
+  '((call %heap-p)
+    (sne vf 0)
+    (ret)))
+
 (defmethod free-forms-of ((kind (eql :list)) type name)
   (let* ((element (second type))
          (inner (and (owned-type-p element) (free-routine element)))
@@ -205,9 +212,7 @@ routine called NAME that frees a value of TYPE, whose first word is KIND."))
              (and inner (list inner)))
      `(,(label "~A" name)
        ,loop
-       (call %heap-p)
-       (sne vf 0)
-       (ret)
+       ,@(only-on-heap)
        (call %point)
        ,@(when inner
            ;; Free what the car owns, keeping the cell meanwhile.
@@ -311,7 +316,7 @@ routine called NAME that frees a value of TYPE, whose first word is KIND."))
 
 (defun gen-pop (node)
   (let ((var (reference-var (first (primitive-arguments node))))
-        (kept (+ +scratch-memory+ 4)))
+        (kept +popped-cell+))
     (load-var var)
     (point)
     (offset-i 2)
