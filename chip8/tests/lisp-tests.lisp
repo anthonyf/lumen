@@ -1373,6 +1373,53 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
      (car a))
    1 4))
 
+(define-heap-tests
+  ("a borrower outside a block may hold part of a list bound at the block's end"
+   ((defun f (n)
+      (let ((p nil))
+        (block b
+          (when (= n 0) (return-from b 0))
+          (let ((xs (list 1 2)))
+            (setq p (cdr xs))
+            (car p)))))
+    (defun main () (+ (f 0) (f 1) (f 2))))
+   4 8))
+
+(define-refusal-tests
+  ("but not if the block is not the last thing in the borrower's scope"
+   ((defun f (n)
+      (let ((p nil))
+        (block b
+          (when (= n 0) (return-from b 0))
+          (let ((xs (list 1 2)))
+            (setq p (cdr xs))
+            (car p)))
+        (car p)))
+    (defun main () (f 1)))
+   xo-lisp:borrow-outlives xs))
+
+(define-heap-tests
+  ("lists moved round three variables, bound last first"
+   (let* ((v nil) (x nil) (w nil))
+     (setq w (list 1 2 3))
+     (setq v (move w))
+     (setq x (move v))
+     (setq w (list 4))
+     (setq x (move w))
+     (setq w (move x))
+     (car w))
+   4 16)
+  ("lists moved round three variables, bound another way"
+   (let* ((x nil) (w nil) (v nil))
+     (setq w (list 1 2 3))
+     (setq v (move w))
+     (setq x (move v))
+     (setq w (list 4))
+     (setq x (move w))
+     (setq w (move x))
+     (car w))
+   4 16))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
