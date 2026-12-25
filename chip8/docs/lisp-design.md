@@ -100,6 +100,24 @@ from closures.
 
 Every form is an expression with a value, `if` included.
 
+### An `if` whose test is known
+
+**Decided.** When the compiler can work the test of an `if` out to a
+constant, it compiles the branch that is taken and nothing of the other.
+No test is made as the program runs, and the branch not taken has no bytes
+in the ROM. This is promised, as tail calls are, because inline functions
+lean on it: `draw` chooses its instructions with an `if` on the kind of
+sprite, and only the chosen ones are compiled.
+
+There is no separate form for an `if` that must be settled when the program
+is compiled. The ordinary `if` does it.
+
+**Decided.** Macros don't see types. A macro runs before the types are
+worked out, and is given the forms it was written with and nothing else. So
+whatever depends on a type is an inline function and not a macro: it keeps
+what a call means, with each argument worked out once and borrowed or moved
+as in a call, and it can be passed as a value.
+
 ### Parameters
 
 So far a function takes a fixed number of arguments, each one written at
@@ -398,7 +416,8 @@ like it:
 For `(draw ball 10 20)`, with `ball` of six rows, `(sprite-large-p ball)` is
 false and `(sprite-rows ball)` is 6, both known when the program is
 compiled. The `if` has a test that is a constant, so only one branch is
-kept, and what is left is three instructions:
+compiled, as "An `if` whose test is known" promises, and what is left is
+three instructions:
 
 ```lisp
 (ld i (long ball))
