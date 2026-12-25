@@ -16,6 +16,7 @@
   (structs (make-hash-table :test #'eq))      ; name -> STRUCT-INFO
   (setters (make-hash-table :test #'eq))      ; name -> function of (place value)
   (data '())                                  ; (label . bytes), last first
+  (routines (make-hash-table :test #'equal))  ; routines made for this program
   (labels 0))                                 ; how many labels have been made
 
 (defvar *program*)
@@ -96,7 +97,7 @@
   (binding vars body)           ; LET: each VAR has its INIT; BODY is a node
   (series forms)                ; PROGN
   (tags items)                  ; TAGBODY: labels and nodes
-  (jump label)                  ; GO
+  (jump label releases)         ; GO, after freeing what RELEASES own
   (call fn arguments tail-p)    ; a call to a function by name
   (primitive name arguments)    ; something the compiler knows how to do
   (moved var)                   ; (MOVE x)

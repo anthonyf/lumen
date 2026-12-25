@@ -189,7 +189,13 @@ of the form and the context.")
   folder          ; function of the arguments' values, or NIL if it can't be worked out
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
-  pure-p)         ; whether it only works a value out
+  pure-p          ; whether it only works a value out
+  hold-all-p      ; whether every argument must be at rest before it starts
+  takes           ; what it does with each argument that is a pointer:
+                  ; :BORROW, :TAKE, which keeps it, or :MUTATE; the last
+                  ; of the list serves for any arguments after it
+  gives)          ; what its value is, if a pointer: :FRESH, or :BORROW,
+                  ; which is part of its first argument
 
 (defvar *primitives* (make-hash-table :test #'equal))
 
@@ -521,8 +527,10 @@ wanted."
                                                        :type (var-type var))
                                                       body)
                                                   label))
-                                    (make-reference :var var :form form
-                                                    :type (var-type var)))))))))))
+                                    ;; A move, so that a block can give
+                                    ;; back what it owns.
+                                    (make-moved :var var :form form
+                                                :type (var-type var)))))))))))
 
 (define-special "RETURN-FROM" (form context)
   (destructuring-bind (name &optional value) (rest form)

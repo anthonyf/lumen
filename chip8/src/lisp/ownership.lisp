@@ -1,0 +1,548 @@
+;;;; Ownership. Every block on the heap has one owner, and is freed when
+;;;; its owner goes out of scope. This pass checks the rules, and puts in
+;;;; the freeing: a RELEASE node wherever an owner's scope ends.
+;;;;
+;;;; A value that is a pointer is one of three kinds:
+;;;;   :FRESH             made here and owned by nothing yet
+;;;;   (:BORROW root ...) part of what the ROOTs own, each a variable
+;;;;   :NONE              NIL, a constant in the ROM, or not a pointer at all
+;;;;
+;;;; A variable is an owner if anything fresh is ever put in it, and a
+;;;; borrow if not. Parameters borrow, unless declared OWNED.
+(in-package #:xo-lisp)
+
+(defvar *fn-kinds* nil "FN -> the kind of what it gives back.")
+(defvar *classes* nil "VAR -> :OWNER, or (:BORROW root ...).")
+(defvar *sources* nil "VAR -> the nodes whose values are put in it.")
+(defvar *transit* nil "VAR -> the kind of the value it carries past a freeing.")
+(defvar *moved* '() "(VAR . form) for each variable that may have been moved, or :DEAD where the program can't come.")
+(defvar *surely* '() "The variables that have certainly been moved.")
+(defvar *scope* '() "What is in scope, innermost first: (:OWNER var), (:BORROW var) and (:TAGS node).")
+(defvar *label-states* nil "label -> (:PENDING state ...) or (:SEEN moved).")
+(defvar *fresh-globals* '() "Global variables that nothing has been put in yet.")
+
+;;; --- Kinds --------------------------------------------------------------
+
+(defun combine-kinds (a b form)
+  (cond ((eq a :none) b)
+        ((eq b :none) a)
+        ((and (eq a :fresh) (eq b :fresh)) :fresh)
+        ((and (consp a) (consp b)) (cons :borrow (union (rest a) (rest b))))
+        (t (refuse 'move-missing form
+                   "One branch here owns its value and the other only borrows ~
+                    one, so there is no saying whether it is to be freed. Make ~
+                    both the same: MOVE a variable to give it up, or bind the ~
+                    new value to a variable first."))))
+
+(defun var-class (var)
+  "How VAR holds a pointer: :OWNER, (:BORROW root ...), or NIL if it holds
+none."
+  (cond ((not (owned-type-p (var-type var))) nil)
+        ((eq (var-kind var) :global) :owner)
+        (t (multiple-value-bind (class found) (gethash var *classes*)
+             (if found
+                 class
+                 (progn
+                   ;; While it is worked out, it borrows nothing.
+                   (setf (gethash var *classes*) (list :borrow))
+                   (setf (gethash var *classes*) (compute-class var))))))))
+
+(defun compute-class (var)
+  (let ((parameter-p (eq (var-kind var) :parameter)))
+    (if (and parameter-p (eq (var-ownership var) :owned))
+        :owner
+        (let ((roots (and parameter-p (list var))))
+          (dolist (source (append (and (var-init var) (list (var-init var)))
+                                  (gethash var *sources*))
+                          (cons :borrow roots))
+            (let ((kind (kind-of source)))
+              (cond ((eq kind :fresh) (return :owner))
+                    ((consp kind) (setf roots (union roots (rest kind)))))))))))
+
+(defun fn-kind (fn)
+  (multiple-value-bind (kind found) (gethash fn *fn-kinds*)
+    (cond ((not found) (check-ownership fn) (gethash fn *fn-kinds*))
+          ((eq kind :working) :none)
+          (t kind))))
+
+(defun kind-of (node)
+  "The kind of the value of NODE."
+  (if (not (owned-type-p (node-type node)))
+      :none
+      (etypecase node
+        ((or literal address tags jump release assembly) :none)
+        (reference (var-kind-of (reference-var node)))
+        (moved (if (eq :owner (var-class (moved-var node)))
+                   :fresh
+                   (var-kind-of (moved-var node))))
+        (assignment (var-kind-of (assignment-var node)))
+        (conditional
+         (multiple-value-bind (truth known) (constant-truth (conditional-test node))
+           (cond ((not known)
+                  (combine-kinds (kind-of (conditional-then node))
+                                 (kind-of (conditional-else node))
+                                 (node-form node)))
+                 (truth (kind-of (conditional-then node)))
+                 (t (kind-of (conditional-else node))))))
+        (binding (kind-of (binding-body node)))
+        (series (kind-of (first (last (series-forms node)))))
+        (call
+         (let ((kind (fn-kind (call-fn node))))
+           (if (consp kind)
+               (let ((roots '())
+                     (parameters (fn-parameters (call-fn node))))
+                 (dolist (root (rest kind) (cons :borrow roots))
+                   (let ((at (position root parameters)))
+                     (if at
+                         (setf roots (union roots (roots-of (nth at (call-arguments node)))))
+                         (pushnew root roots)))))
+               kind)))
+        (primitive
+         (ecase (primitive-info-gives (primitive-info (primitive-name node)))
+           ((nil) :none)
+           (:fresh :fresh)
+           (:borrow (cons :borrow (roots-of (first (primitive-arguments node))))))))))
+
+(defun var-kind-of (var)
+  (multiple-value-bind (kind found) (gethash var *transit*)
+    (if found
+        kind
+        (let ((class (var-class var)))
+          (cond ((eq class :owner) (list :borrow var))
+                ((null class) :none)
+                (t class))))))
+
+(defun roots-of (node)
+  "What the value of NODE borrows from. Something fresh that is borrowed
+from at once has the root :DEAD: it would be gone before the borrow."
+  (let ((kind (kind-of node)))
+    (cond ((eq kind :fresh) (list :dead))
+          ((consp kind) (rest kind))
+          (t '()))))
+
+;;; --- What has been moved ------------------------------------------------
+
+(defun check-alive (var form)
+  (let ((entry (and (listp *moved*) (assoc var *moved*))))
+    (when entry
+      (refuse 'used-after-move form
+              "~A was moved, and holds nothing now. It was given up at ~S. ~
+               Use it before that, or put something new in it."
+              (var-name var) (cdr entry)
+              :moved-at (cdr entry) :about (var-name var)))))
+
+(defun unmark (var)
+  (when (listp *moved*)
+    (setf *moved* (remove var *moved* :key #'car)))
+  (setf *surely* (remove var *surely*)))
+
+(defun join (moved surely)
+  "Make the state that of the program coming here either from where it is
+or from a place where the state was MOVED and SURELY."
+  (cond ((eq moved :dead))
+        ((eq *moved* :dead) (setf *moved* moved *surely* surely))
+        (t (setf *moved* (union *moved* moved :key #'car)
+                 *surely* (intersection *surely* surely)))))
+
+(defun check-unborrowed (var form what &optional except)
+  "Refuse if anything in scope, but EXCEPT, borrows from VAR."
+  (dolist (entry *scope*)
+    (when (eq (first entry) :borrow)
+      (let ((borrower (second entry)))
+        (when (and (not (eq borrower except))
+                   (member var (rest (var-class borrower))))
+          (refuse 'borrow-conflict form
+                  "~A can't be ~A here, while ~A still borrows from it. Do it ~
+                   after the LET of ~A has ended."
+                  (var-name var) what (var-name borrower) (var-name borrower)
+                  :borrower (var-name borrower) :about (var-name var)))))))
+
+(defun check-mutable (node)
+  "Refuse if what NODE points to can't be changed here."
+  (let ((through (and (reference-p node) (reference-var node))))
+    (dolist (root (roots-of node))
+      (unless (eq root :dead)
+        (when (and (eq (var-kind root) :parameter)
+                   (not (member (var-ownership root) '(:owned :mutable))))
+          (refuse 'borrow-conflict (node-form node)
+                  "~A is borrowed here only to be read, and this would change ~
+                   it. Say (declare (mutable ~A)) in ~A, and its callers will ~
+                   know that it changes what they give it."
+                  (var-name root) (var-name root) (fn-name *fn*)
+                  :about (var-name root)))
+        (check-unborrowed root (node-form node) "changed" through)))))
+
+;;; --- Temporaries --------------------------------------------------------
+
+(defun owner-temporary (node)
+  "A variable that owns the fresh value of NODE until it is freed."
+  (let ((var (make-temporary node *fn*)))
+    (setf (gethash var *classes*) :owner)
+    var))
+
+(defun transit-temporary (node)
+  "A variable that carries the value of NODE past a freeing."
+  (let ((var (make-temporary node *fn*)))
+    (setf (gethash var *transit*) (kind-of node))
+    var))
+
+(defun reference-to (var form)
+  (make-reference :var var :type (var-type var) :form form))
+
+(defun releases (owners)
+  (loop for var in owners
+        unless (member var *surely*)
+          collect (make-release :var var :type :void)))
+
+(defun finish-binding (node owners)
+  "NODE is a binding whose body has been checked. Free what OWNERS own when
+it ends, and refuse a value that borrows from them."
+  (let* ((body (binding-body node))
+         (kind (kind-of body))
+         (roots (and (consp kind) (rest kind))))
+    (dolist (root roots)
+      (when (or (eq root :dead) (member root owners))
+        (refuse 'borrow-outlives (node-form body)
+                "This is part of what ~:[something made here~;~:*~A~] owns, ~
+                 which is freed where this ends, so it can't be the value. ~
+                 ~:[Bind what is made to a variable that lasts as long as ~
+                 this is used.~;Write (move ~:*~A) to give the whole of it.~]"
+                (and (var-p root) (symbol-package (var-name root)) (var-name root))
+                (and (reference-p body) (eq root (reference-var body))
+                     (var-name root))
+                :about (and (var-p root) (var-name root)))))
+    (let ((releases (releases owners)))
+      (when releases
+        (setf (binding-body node)
+              (if (eq :void (resolve (node-type body)))
+                  (make-series :forms (cons body releases) :type :void
+                               :form (node-form body))
+                  (let ((transit (transit-temporary body)))
+                    (make-binding
+                     :vars (list transit) :type (node-type body) :form (node-form body)
+                     :body (make-series
+                            :forms (append releases
+                                           (list (reference-to transit (node-form body))))
+                            :type (node-type body) :form (node-form body))))))))
+    (dolist (var (binding-vars node)) (unmark var))
+    (dolist (var owners) (unmark var))
+    node))
+
+(defun wrap-temporaries (node temporaries)
+  (if temporaries
+      (finish-binding (make-binding :vars temporaries :body node
+                                    :type (node-type node) :form (node-form node))
+                      temporaries)
+      node))
+
+;;; --- The walk -----------------------------------------------------------
+
+(defun visit (node mode)
+  "Check NODE, and give back the node to use in its place. MODE says what
+becomes of its value: :TAKE, it is kept by what it is given to; :BORROW, it
+is only looked at; :EFFECT, it is not wanted; :ANY, it is given back by the
+function."
+  (let ((node (visit-node node mode)))
+    (ecase mode
+      ((:borrow :any) (when (conditional-p node) (kind-of node)) node)
+      (:take
+       (let ((kind (kind-of node)))
+         (when (consp kind)
+           (let ((var (and (reference-p node) (reference-var node))))
+             (if (and var (eq :owner (var-class var)))
+                 (refuse 'move-missing (node-form node)
+                         "~A is kept by what it is given to here, so it has to ~
+                          be given up: write (move ~A). After that ~A holds ~
+                          nothing."
+                         (var-name var) (var-name var) (var-name var)
+                         :about (var-name var))
+                 (refuse 'borrow-outlives (node-form node)
+                         "This is borrowed~@[ from ~A~], and here it would be ~
+                          kept for longer than the borrow lasts. Only ~
+                          something owned can be kept: a new value, or a ~
+                          variable that is moved."
+                         (let ((root (first (rest kind))))
+                           (and (var-p root) (var-name root)))))))
+         node))
+      (:effect
+       (if (eq :fresh (kind-of node))
+           ;; Nothing wants it, so it is freed.
+           (let ((var (owner-temporary node)))
+             (make-binding :vars (list var) :type :void :form (node-form node)
+                           :body (make-release :var var :type :void)))
+           node)))))
+
+(defun lend (node collect)
+  "NODE, which has been checked and is to be borrowed. Something fresh gets
+a variable to own it, which COLLECT is given."
+  (if (eq :fresh (kind-of node))
+      (let ((var (owner-temporary node)))
+        (funcall collect var)
+        (reference-to var (node-form node)))
+      node))
+
+(defun visit-arguments (arguments modes)
+  "Check ARGUMENTS, each as MODES says: :TAKE, :BORROW or :MUTATE. Gives the
+new arguments, and the variables made to own what was fresh."
+  (let* ((temporaries '())
+         (new (loop for argument in arguments
+                    for mode in modes
+                    collect (if (eq mode :take)
+                                (visit argument :take)
+                                (let ((node (lend (visit argument :borrow)
+                                                  (lambda (var) (push var temporaries)))))
+                                  (when (eq mode :mutate) (check-mutable node))
+                                  node)))))
+    ;; Nothing is given up or changed while another argument borrows it.
+    (loop for argument in new
+          for mode in modes
+          for claimed = (cond ((and (moved-p argument)
+                                    (eq :owner (var-class (moved-var argument))))
+                               (list (moved-var argument)))
+                              ((eq mode :mutate) (roots-of argument)))
+          do (loop for other in new
+                   unless (eq other argument)
+                     do (let ((shared (intersection claimed (roots-of other))))
+                          (when shared
+                            (refuse 'borrow-conflict (node-form argument)
+                                    "~A is ~:[changed~;given up~] by this ~
+                                     argument and borrowed by another of the ~
+                                     same call."
+                                    (var-name (first shared)) (moved-p argument)
+                                    :about (var-name (first shared)))))))
+    (values new (nreverse temporaries))))
+
+(defun parameter-mode (parameter)
+  (cond ((not (owned-type-p (var-type parameter))) :borrow)
+        ((eq (var-ownership parameter) :owned) :take)
+        ((eq (var-ownership parameter) :mutable) :mutate)
+        (t :borrow)))
+
+(defun visit-test (node)
+  (let ((node (visit node :borrow)))
+    (if (eq :fresh (kind-of node))
+        ;; A new value that is only tested: own it, test it, free it.
+        (let ((var (owner-temporary node)))
+          (flet ((no (argument)
+                   (make-primitive :name "NOT" :arguments (list argument)
+                                   :type :boolean :form (node-form node))))
+            (wrap-temporaries (no (no (reference-to var (node-form node))))
+                              (list var))))
+        node)))
+
+(defun visit-node (node mode)
+  (etypecase node
+    ((or literal address release assembly) node)
+    (reference
+     (check-alive (reference-var node) (node-form node))
+     node)
+    (moved
+     (let* ((var (moved-var node))
+            (class (var-class var)))
+       (check-alive var (node-form node))
+       (cond ((null class) (reference-to var (node-form node)))
+             ((gethash var *transit*) (reference-to var (node-form node)))
+             ((not (eq class :owner))
+              (if (symbol-package (var-name var))
+                  (refuse 'borrow-conflict (node-form node)
+                          "~A is only borrowed here, so it is not this ~
+                           function's to give up.~@[ Say (declare (owned ~A)) ~
+                           if the function is meant to keep it.~]"
+                          (var-name var)
+                          (and (eq (var-kind var) :parameter) (var-name var))
+                          :about (var-name var))
+                  (reference-to var (node-form node))))
+             (t (check-unborrowed var (node-form node) "moved")
+                (when (listp *moved*)
+                  (push (cons var (node-form node)) *moved*)
+                  (pushnew var *surely*))
+                node))))
+    (assignment (visit-assignment node))
+    (conditional
+     (setf (conditional-test node) (visit-test (conditional-test node)))
+     (multiple-value-bind (truth known) (constant-truth (conditional-test node))
+       (cond ((not known)
+              (let ((moved *moved*) (surely *surely*))
+                (setf (conditional-then node) (visit (conditional-then node) mode))
+                (let ((moved-then *moved*) (surely-then *surely*))
+                  (setf *moved* moved *surely* surely)
+                  (setf (conditional-else node) (visit (conditional-else node) mode))
+                  (join moved-then surely-then))))
+             (truth (setf (conditional-then node) (visit (conditional-then node) mode)))
+             (t (setf (conditional-else node) (visit (conditional-else node) mode)))))
+     node)
+    (binding
+     (let ((scope *scope*) (owners '()))
+       (dolist (var (binding-vars node))
+         (setf (var-init var)
+               (visit (var-init var) (if (eq :owner (var-class var)) :take :borrow))))
+       (dolist (var (binding-vars node))
+         (let ((class (var-class var)))
+           (cond ((eq class :owner)
+                  (push var owners)
+                  (push (list :owner var) *scope*))
+                 (class (push (list :borrow var) *scope*)))))
+       (setf (binding-body node) (visit (binding-body node) mode))
+       (setf *scope* scope)
+       (finish-binding node (nreverse owners))))
+    (series
+     (setf (series-forms node)
+           (loop for (each . more) on (series-forms node)
+                 collect (visit each (if more :effect mode))))
+     node)
+    (tags
+     (let ((scope *scope*))
+       (push (list :tags node) *scope*)
+       (dolist (item (tags-items node))
+         (unless (node-p item)
+           (setf (gethash item *label-states*) (list :pending))))
+       (setf (tags-items node)
+             (loop for item in (tags-items node)
+                   collect (cond ((node-p item) (visit item :effect))
+                                 (t (dolist (state (rest (gethash item *label-states*)))
+                                      (join (car state) (cdr state)))
+                                    ;; A loop may come back here, so nothing
+                                    ;; is certain.
+                                    (setf *surely* '())
+                                    (setf (gethash item *label-states*)
+                                          (list :seen *moved*))
+                                    item))))
+       (setf *scope* scope)
+       node))
+    (jump (visit-jump node))
+    (call
+     (multiple-value-bind (arguments temporaries)
+         (visit-arguments (call-arguments node)
+                          (mapcar #'parameter-mode (fn-parameters (call-fn node))))
+       (setf (call-arguments node) arguments)
+       (wrap-temporaries node temporaries)))
+    (primitive
+     (let* ((info (primitive-info (primitive-name node)))
+            (takes (primitive-info-takes info)))
+       (if (equal takes '(:pop))
+           (let ((var (reference-var (first (primitive-arguments node)))))
+             (check-alive var (node-form node))
+             (unless (eq :owner (var-class var))
+               (refuse 'borrow-conflict (node-form node)
+                       "POP takes a cell from the list and frees it, so ~A ~
+                        has to own the list, and here it only borrows it."
+                       (var-name var) :about (var-name var)))
+             (check-unborrowed var (node-form node) "popped")
+             node)
+           (multiple-value-bind (arguments temporaries)
+               (visit-arguments
+                (primitive-arguments node)
+                (loop for nil in (primitive-arguments node)
+                      for at from 0
+                      collect (or (nth at takes) (first (last takes)) :borrow)))
+             (setf (primitive-arguments node) arguments)
+             (wrap-temporaries node temporaries)))))))
+
+(defun visit-assignment (node)
+  (let* ((var (assignment-var node))
+         (form (node-form node)))
+    (cond
+      ((eq :owner (var-class var))
+       (setf (assignment-value node) (visit (assignment-value node) :take))
+       (check-unborrowed var form "given a new value")
+       (let ((empty (or (member var *surely*)
+                        (and (fn-start-p *fn*) (member var *fresh-globals*)))))
+         (unmark var)
+         (setf *fresh-globals* (remove var *fresh-globals*))
+         (if empty
+             node
+             ;; What it owned is freed, once the new value is made: that
+             ;; may be made from the old.
+             (let ((new (transit-temporary (assignment-value node))))
+               (setf (assignment-value node) (reference-to new form))
+               (make-binding
+                :vars (list new) :type (node-type node) :form form
+                :body (make-series :type (node-type node) :form form
+                                   :forms (list (make-release :var var :type :void)
+                                                node)))))))
+      (t
+       (setf (assignment-value node) (visit (assignment-value node) :borrow))
+       node))))
+
+(defun visit-jump (node)
+  (let* ((label (jump-label node))
+         (state (gethash label *label-states*))
+         (outside (member-if (lambda (entry)
+                               (and (eq (first entry) :tags)
+                                    (member label (tags-items (second entry)))))
+                             *scope*))
+         (inside (ldiff *scope* outside))
+         (owners (loop for entry in inside
+                       when (eq (first entry) :owner) collect (second entry)))
+         (releases (releases owners)))
+    (when (listp *moved*)
+      (let ((moved (remove-if (lambda (entry) (member (car entry) owners)) *moved*))
+            (surely (set-difference *surely* owners)))
+        (ecase (first state)
+          (:pending (push (cons moved surely) (rest (gethash label *label-states*))))
+          (:seen
+           (dolist (entry moved)
+             (unless (assoc (car entry) (second state))
+               (refuse 'used-after-move (cdr entry)
+                       "~A is moved here, inside a loop, and the next time ~
+                        round it would hold nothing. Put something new in it ~
+                        before the loop goes round, or move it after the loop."
+                       (var-name (car entry))
+                       :moved-at (cdr entry) :about (var-name (car entry)))))))))
+    (setf *moved* :dead)
+    (if releases
+        (make-series :forms (append releases (list node)) :type (node-type node)
+                     :form (node-form node))
+        node)))
+
+;;; --- A function ---------------------------------------------------------
+
+(defun collect-sources (body)
+  (let ((table (make-hash-table :test #'eq)))
+    (walk (lambda (node)
+            (when (assignment-p node)
+              (push (assignment-value node) (gethash (assignment-var node) table))))
+          body)
+    table))
+
+(defun check-ownership (fn)
+  "Check FN's body, put the freeing in it, and note what kind of value FN
+gives back."
+  (unless (nth-value 1 (gethash fn *fn-kinds*))
+    (setf (gethash fn *fn-kinds*) :working)
+    (let* ((*fn* fn)
+           (*definition* (fn-name fn))
+           (*place* (fn-place fn))
+           (*sources* (collect-sources (fn-body fn)))
+           (*classes* (make-hash-table :test #'eq))
+           (*transit* (make-hash-table :test #'eq))
+           (*label-states* (make-hash-table :test #'eq))
+           (*moved* '()) (*surely* '())
+           (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
+                                  (fn-parameters fn)))
+           (*scope* (mapcar (lambda (var) (list :owner var)) owners))
+           (body (visit (fn-body fn) :any))
+           (kind (kind-of body)))
+      (when (consp kind)
+        (dolist (root (rest kind))
+          (unless (and (var-p root)
+                       (or (eq (var-kind root) :global)
+                           (and (member root (fn-parameters fn))
+                                (not (member root owners)))))
+            (refuse 'borrow-outlives (node-form body)
+                    "~A gives back part of what ~:[something made in it~;~:*~A~] ~
+                     owns, which is freed when ~A returns.~@[ Write (move ~A) ~
+                     to give back the whole of it.~]"
+                    (fn-name fn)
+                    (and (var-p root) (var-name root))
+                    (fn-name fn)
+                    (and (reference-p body) (var-p root) (var-name root))
+                    :about (and (var-p root) (var-name root))))))
+      (setf (fn-body fn)
+            (if (releases owners)
+                (finish-binding (make-binding :vars '() :body body
+                                              :type (node-type body)
+                                              :form (node-form body))
+                                owners)
+                body))
+      (setf (gethash fn *fn-kinds*) kind))))
