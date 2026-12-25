@@ -106,7 +106,7 @@ and after them can come keywords for the slots of CLASS."
     (apply #'error class
            :form (as-written form) :definition *definition* :place *place*
            :within (as-written *within*)
-           :message (apply #'format nil control for-message)
+           :message (apply #'format nil control (mapcar #'as-written for-message))
            initargs)))
 
 (defun not-built (form what)
