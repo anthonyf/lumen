@@ -347,6 +347,8 @@ goes, and NIL comes back if there is no MAIN yet."
               (*lendings* '())
               (*parameter-holds* (make-hash-table :test #'eq))
               (*parameter-passes* '())
+              (*parameter-cuts* (make-hash-table :test #'eq))
+              (*given-to-change* '())
               (*mutable-lendings* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
           (dolist (fn converted)

@@ -40,6 +40,12 @@ of a global variable is borrowed: HELD is those variables.")
   "parameter -> the global variables that are borrowed from in its function
 while what the parameter was lent is changed. What it was lent may be part
 of one of them.")
+(defvar *parameter-cuts* nil
+  "parameter -> true if its function changes what it was lent in a way that
+may free something, itself. Putting a number in it is no such change.")
+(defvar *given-to-change* '()
+  "(fn global parameter): FN gives part of GLOBAL to a function to change,
+as its PARAMETER. FN changes GLOBAL if that function does.")
 (defvar *parameter-passes* '()
   "(parameter . other): what PARAMETER was lent is given on to a function to
 change, as its parameter OTHER.")
@@ -50,15 +56,17 @@ function to change, as its PARAMETER.")
   "What the arguments already worked out borrow from, of the calls that the
 node being looked at is a later argument of.")
 
-(defun note-change (var form what)
-  "VAR, an owner, is WHAT here: given a new value, changed, moved."
+(defun note-change (var form what &optional given)
+  "VAR, an owner, is WHAT here: given a new value, changed, moved. If GIVEN,
+it is only given to a function to change, and whether that changes it is
+for that function to say."
   (when (member var *pending*)
     (refuse 'borrow-conflict form
             "~A can't be ~A here: something worked out just before this, ~
              for the same call or the same LET, still borrows from it. Do ~
              this first, and bind what it gives to a variable."
             (var-name var) what :about (var-name var)))
-  (when (and *changes* (eq (var-kind var) :global))
+  (when (and *changes* (not given) (eq (var-kind var) :global))
     (pushnew var (gethash *fn* *changes*))))
 
 (defun held-globals (arguments)
@@ -78,10 +86,12 @@ ARGUMENTS is made."
   (remove-if-not (lambda (root) (and (var-p root) (eq (var-kind root) :global)))
                  roots))
 
-(defun note-parameter-change (root)
-  "What ROOT, a parameter of this function, was lent is changed here."
+(defun note-parameter-change (root &optional given (arguments '()))
+  "What ROOT, a parameter of this function, was lent is changed here, or if
+GIVEN, given to a function to change, in a call with ARGUMENTS."
   (when (and *parameter-holds* (eq (var-kind root) :parameter))
-    (dolist (global (held-globals '()))
+    (unless given (setf (gethash root *parameter-cuts*) t))
+    (dolist (global (held-globals arguments))
       (pushnew global (gethash root *parameter-holds*)))))
 
 (defun note-lending (called arguments form)
@@ -101,7 +111,12 @@ ARGUMENTS is made."
                (let ((roots (remove :dead (roots-of argument))))
                  (dolist (root roots)
                    (when (eq (var-kind root) :parameter)
-                     (push (cons root parameter) *parameter-passes*)))
+                     (push (cons root parameter) *parameter-passes*)
+                     ;; What another argument of this call borrows from is
+                     ;; held while the function called changes this one.
+                     (note-parameter-change root t arguments)))
+                 (dolist (global (globals-among roots))
+                   (push (list *fn* global parameter) *given-to-change*))
                  (when (globals-among roots)
                    (push (list parameter (globals-among roots) form
                                *definition* *place*)
@@ -110,9 +125,32 @@ ARGUMENTS is made."
 (defun check-lendings (fns)
   "Refuse each call that was made while a global variable was borrowed from,
 to a function that may change that variable. FNS are all the functions."
-  (let ((all (make-hash-table :test #'eq)))
+  (let ((all (make-hash-table :test #'eq))
+        (cuts (make-hash-table :test #'eq))
+        (holds (make-hash-table :test #'eq)))
+    ;; What a parameter is given on to be changed as, it may be changed as.
+    (maphash (lambda (parameter cut) (setf (gethash parameter cuts) cut))
+             *parameter-cuts*)
+    (maphash (lambda (parameter globals)
+               (setf (gethash parameter holds) (copy-list globals)))
+             *parameter-holds*)
+    (loop while (let ((grown nil))
+                  (loop for (parameter . other) in *parameter-passes*
+                        do (when (and (gethash other cuts)
+                                      (not (gethash parameter cuts)))
+                             (setf (gethash parameter cuts) t grown t))
+                           (dolist (global (gethash other holds))
+                             (unless (member global (gethash parameter holds))
+                               (push global (gethash parameter holds))
+                               (setf grown t))))
+                  grown))
     (dolist (fn fns)
       (setf (gethash fn all) (copy-list (gethash fn *changes*))))
+    ;; A function that gives a global to be changed changes it, if what it
+    ;; gives it to does more than put numbers in it.
+    (loop for (fn global parameter) in *given-to-change*
+          do (when (gethash parameter cuts)
+               (pushnew global (gethash fn all))))
     ;; What a function calls may change, it may change.
     (loop while (let ((grown nil))
                   (dolist (fn fns grown)
@@ -151,21 +189,11 @@ to a function that may change that variable. FNS are all the functions."
                                    borrow is over."
                                   name (fn-name called) name name (fn-name called)
                                   :about name))))))))
-    ;; What a parameter is given on to be changed as, it may be changed as.
-    (let ((holds (make-hash-table :test #'eq)))
-      (maphash (lambda (parameter globals)
-                 (setf (gethash parameter holds) (copy-list globals)))
-               *parameter-holds*)
-      (loop while (let ((grown nil))
-                    (loop for (parameter . other) in *parameter-passes*
-                          do (dolist (global (gethash other holds))
-                               (unless (member global (gethash parameter holds))
-                                 (push global (gethash parameter holds))
-                                 (setf grown t))))
-                    grown))
+    (progn
       (loop for (parameter globals form definition place)
               in (reverse *mutable-lendings*)
-            do (let ((shared (intersection globals (gethash parameter holds))))
+            do (let ((shared (and (gethash parameter cuts)
+                                  (intersection globals (gethash parameter holds)))))
                  (when shared
                    (call-guarded
                     (lambda ()
@@ -424,8 +452,10 @@ or from a place where the state was MOVED and SURELY."
                       (var-name var) what :about (var-name var)))))))))
 
 (defun check-mutable (node &optional harmless)
-  "Refuse if what NODE points to can't be changed here. If HARMLESS, the
-change frees nothing: a number is put in the place of a number."
+  "Refuse if what NODE points to can't be changed here. If HARMLESS is true,
+the change frees nothing: a number is put in the place of a number. If it
+is :GIVEN, NODE is given to a function to change, and what that does to a
+global variable or a parameter is noted where the call is."
   (let ((through (and (reference-p node) (reference-var node))))
     (dolist (root (roots-of node))
       (unless (eq root :dead)
@@ -438,9 +468,11 @@ change frees nothing: a number is put in the place of a number."
                   (var-name root) (var-name root) (fn-name *fn*)
                   :about (var-name root)))
         (check-unborrowed root (node-form node) "changed" through)
-        (unless harmless
-          (note-change root (node-form node) "changed")
-          (note-parameter-change root))))))
+        (cond ((eq harmless :given)
+               (note-change root (node-form node) "changed" t))
+              ((not harmless)
+               (note-change root (node-form node) "changed")
+               (note-parameter-change root)))))))
 
 ;;; --- Temporaries --------------------------------------------------------
 
@@ -629,11 +661,12 @@ says that they are those of something built in, which changes what it is
 given only by putting the other arguments in it."
   (let* ((temporaries '())
          ;; Putting a number where a number was frees nothing.
-         (harmless (and primitive-p
-                        (loop for argument in arguments
-                              for mode in modes
-                              always (or (eq mode :mutate)
-                                         (not (owned-type-p (node-type argument)))))))
+         (harmless (if primitive-p
+                       (loop for argument in arguments
+                             for mode in modes
+                             always (or (eq mode :mutate)
+                                        (not (owned-type-p (node-type argument)))))
+                       :given))
          (held '())
          (new (loop for argument in arguments
                     for mode in modes
