@@ -340,6 +340,11 @@ you keep them."
                       (progn (steps 3)
                              (and (= #x206 (chip8:machine-pc machine))
                                   (= #x1F8 (top)) (= 7 (lit))))
+                      ;; scrolled from there, it moves by as much as asked
+                      (progn (chip8:scroll-program session -1)
+                             (prog1 (= #x1F6 (top))
+                               (chip8:scroll-program session 1)
+                               (chip8:follow-program session)))
                       ;; and off the end of it
                       (progn (steps 1) (and (= #x200 (top)) (= 4 (lit))))
                       ;; and far from it
