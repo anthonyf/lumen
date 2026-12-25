@@ -81,8 +81,8 @@ environment on the heap. What is to be thought through to build it:
   was captured. The value that is kept and passed about is a pointer to
   that block, of two bytes, so it comes back from a function as any
   pointer does.
-- **One type, two shapes.** A function with no captures is one byte today,
-  and a closure would be a pointer of two. A field that can hold either
+- **One type, two shapes.** A function with no captures is one byte in the
+  design, and not built yet; a closure would be a pointer of two. A field that can hold either
   needs them to be one shape: every function value a pointer, with a block
   of one byte, in the data and never freed, for a function that captures
   nothing; or two types, and a closure can't go where a plain function is
