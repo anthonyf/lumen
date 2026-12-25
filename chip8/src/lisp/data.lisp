@@ -366,7 +366,7 @@ planes."
                   (plane "#"))
               count planes))))
 
-(define-definer "DEFSPRITE" (form library-p)
+(define-definer ("DEFSPRITE" :kind "VALUE") (form library-p)
   (destructuring-bind (name &rest rows) (rest form)
     (unless (and name (symbolp name) rows)
       (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
