@@ -576,3 +576,43 @@
             (setq n (+ n 1))))))
     (defun main () (g)))
    xo-lisp:borrow-outlives xs))
+
+(define-refusal-tests
+  ("a return can't give part of a list that it frees, though the block ends a let"
+   ((defun g (n)
+      (let ((r (let ((q 5))
+                 (block b
+                   (let ((xs (list 3 4)))
+                     (when (= n 0) (return-from b (cdr xs)))
+                     nil)))))
+        (let ((z (list 9 9))) (+ (car z) (if r (car r) 0)))))
+    (defun main () (g 0)))
+   xo-lisp:borrow-outlives xs)
+  ("nor can an inline function's return"
+   ((declaim (inline hh))
+    (defun hh (n) (let ((xs (list 3 n))) (return-from hh (cdr xs))))
+    (defun g (n) (let ((r (hh n))) (let ((z (list 8 8))) (+ (car z) (car r)))))
+    (defun main () (g 0)))
+   xo-lisp:borrow-outlives xs)
+  ("a go back to a tag, with a borrower still pointing into the list it leaves"
+   ((defun g ()
+      (let ((q nil) (n 0))
+        (tagbody
+         top
+           (let ((xs (list n 4)))
+             (when q (setq n (+ n (car q))))
+             (setq q (cdr xs))
+             (setq n (+ n 1))
+             (when (< n 9) (go top))))
+        n))
+    (defun main () (g)))
+   xo-lisp:borrow-outlives xs))
+
+(define-run-tests
+  ("a function that calls itself with nine things it was lent, each moved along one"
+   ((defun f (a b c d e g h i j n)
+      (if (= n 0) a (f b c d e g h i j a (- n 1))))
+    (defun main ()
+      (let ((x (list 1)) (y (list 2)))
+        (car (f x y x y x y x y x 1)))))
+   2))
