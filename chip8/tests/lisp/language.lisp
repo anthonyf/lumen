@@ -2,6 +2,8 @@
 ;;;; and what is refused of them.
 (in-package #:xo-lisp/tests)
 
+(tests-of "language")
+
 (define-run-tests
   ("a number is itself"                 42                                42)
   ("a sum"                              (+ 1 2)                           3)
