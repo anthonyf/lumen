@@ -54,6 +54,19 @@ pages, both in `web/`:
 The gallery's pictures are in `web/shots/`. `sbcl --script tools/shots.lisp`
 makes them again, by running each program for ten seconds with no window.
 
+## XO-Lisp
+
+`src/lisp/` is a compiler for XO-Lisp, a small Lisp that compiles to XO-CHIP
+programs. `docs/lisp-design.md` is its design, and ends with what is built.
+`examples/snake.lisp` is a game written in it:
+
+    sbcl --load chip8/tools/xo-lisp.lisp chip8/examples/snake.lisp
+    sbcl --load chip8/run.lisp chip8/examples/snake.ch8 xo-chip
+
+In a REPL, `(asdf:load-system "chip8/lisp")`, then
+`(xo-lisp:compile-program '((defun main () (+ 1 2))))` gives the ROM, and
+`(xo-lisp:compile-rom "chip8/examples/snake.lisp")` writes one from a file.
+
 ## Test
 
     (asdf:test-system "chip8")
