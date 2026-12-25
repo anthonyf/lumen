@@ -472,6 +472,27 @@ NIL if nothing of it is left."
                                 left)))
                  declaration)))))
 
+(defun check-given-functions (declarations functions form)
+  "Hold each function with a name that an inline function was given to the
+type DECLARATIONS say its parameter has. A LAMBDA is checked where it is
+put in place."
+  (dolist (declaration declarations)
+    (when (and (consp declaration) (proper-list-p declaration)
+               (or (named-p (first declaration) "TYPE")
+                   (type-spec-p (first declaration))))
+      (let* ((typed (named-p (first declaration) "TYPE"))
+             (spec (if typed (second declaration) (first declaration))))
+        (dolist (name (if typed (cddr declaration) (rest declaration)))
+          (let* ((given (second (assoc name functions)))
+                 (fn (and given (symbolp given)
+                          (or (gethash given (program-functions *program*))
+                              (known (program-functions *program*) given)))))
+            (when fn
+              (unify (parse-type spec declaration)
+                     (list :function (mapcar #'var-type (fn-parameters fn))
+                           (fn-result fn))
+                     form))))))))
+
 (defun inline-call (fn arguments form context)
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
@@ -486,6 +507,7 @@ the function in place."
                        collect (make-var :name (var-name parameter) :kind :local
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
+    (check-given-functions (fn-declarations fn) functions form)
     (declare-variables (loop for declaration in (fn-declarations fn)
                              for kept = (undeclare declaration (mapcar #'first functions))
                              when kept collect kept)
