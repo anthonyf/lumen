@@ -88,13 +88,20 @@ value has to be of TYPE. No name that can be written is this symbol.")
 
 (defun as-written (form)
   "FORM without what the compiler wrote into it to hold a value to a type."
-  (cond ((atom form) form)
-        ((eq (first form) *held*) (as-written (third form)))
-        (t (let ((first (as-written (car form)))
-                 (rest (as-written (cdr form))))
-             (if (and (eq first (car form)) (eq rest (cdr form)))
-                 form
-                 (cons first rest))))))
+  ;; A form that comes back to itself is left as it is where it does.
+  (let ((above (make-hash-table :test #'eq)))
+    (labels ((written (form)
+               (cond ((atom form) form)
+                     ((gethash form above) form)
+                     ((eq (first form) *held*) (written (third form)))
+                     (t (setf (gethash form above) t)
+                        (let ((first (written (car form)))
+                              (rest (written (cdr form))))
+                          (remhash form above)
+                          (if (and (eq first (car form)) (eq rest (cdr form)))
+                              form
+                              (cons first rest)))))))
+      (written form))))
 
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
