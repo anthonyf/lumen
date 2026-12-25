@@ -48,3 +48,14 @@
   ("a sprite type with too many parts"
    ((defun f (s) (declare (type (sprite 8 1 1) s)) 0) (defun main () 0))
    xo-lisp:malformed-form))
+
+(define-refusal-tests
+  ("a type of the program's given the wrong parts"
+   ((deftype small (bits) (list 'unsigned-byte bits))
+    (defun main () (the (small) 0)))
+   xo-lisp:malformed-form)
+  ("function with nothing"      (function) xo-lisp:malformed-form nil "parts it takes")
+  ("function of two things"     (function car cdr) xo-lisp:malformed-form nil "parts it takes")
+  ("function of a number"       (function 3) xo-lisp:malformed-form nil "name a function")
+  ("a lambda with nothing"      (lambda) xo-lisp:malformed-form nil "parts it takes")
+  ("a lambda with no parameters list" (lambda 42) xo-lisp:malformed-form nil "list of parameters"))
