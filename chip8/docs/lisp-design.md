@@ -950,10 +950,13 @@ program runs.
 
 ## The machine functions
 
-**Proposed**, all of this section: the names, and what each takes and gives
-back. They are inline functions written with `asm`, in a library, as
-"Inline functions" says. A call to one compiles to the instructions shown
-and no more.
+**Decided**: the names, and what each takes and gives back. They are inline
+functions written with `asm`, in a library, as "Inline functions" says. A
+call to one compiles to the instructions shown and no more.
+
+Between them they reach everything the machine can do that the language
+doesn't do itself. Arithmetic, jumps, calls and the reading and writing of
+memory are what the compiler makes of ordinary code.
 
 ### The screen
 
@@ -978,6 +981,9 @@ The machine can't be asked which planes are being drawn on, so the compiler
 keeps track. A program that only ever draws in the first plane has no `PLANE`
 instruction in it at all.
 
+`clear-screen` and the scrolls act on the whole picture: in a program that
+draws in both planes, on both.
+
 `draw-digit` draws one of the sixteen hexadecimal digits from the machine's
 own font, five rows tall, and `draw-big-digit` one of the ten of the big
 font, ten rows tall.
@@ -999,7 +1005,7 @@ Both count down sixty times a second and stop at nought.
 | `(setf (delay-timer) n)` | | `LD DT, Vx` |
 | `(wait n)` | | a loop on the delay timer |
 
-`wait` is not inline: it is a small function that sets the delay timer to
+`wait` is not inline. It is a small function that sets the delay timer to
 `n` and goes round until it is nought, so `(wait 1)` waits for the next
 sixtieth of a second. It is how a game keeps to a steady speed.
 
@@ -1023,10 +1029,18 @@ been. `(setf (pitch) p)` changes the pitch of what is playing.
 | --- | --- | --- |
 | `(random-bits mask)` | a random byte, ANDed with `mask` | `RND` |
 | `(store-decimal n array)` | | `LD I`, `LD B, Vx` |
+| `(save-flags array)` | | `LD R, Vx` |
+| `(load-flags array)` | | `LD Vx, R` |
 | `(exit)` | | `EXIT` |
 
 `store-decimal` puts the hundreds, tens and units of `n` into an array of
 three bytes, ready for `draw-digit`.
+
+The machine keeps sixteen bytes, its flags, that outlast the program: what
+is saved in them is there the next time the program is run, which is where
+a high score can be kept. `save-flags` saves an array of up to sixteen bytes
+in them, and `load-flags` fills the array from them. They go through the
+registers, so like `wait` they are small functions and not inline.
 
 ### How they are written
 
@@ -1048,7 +1062,7 @@ three bytes, ready for `draw-digit`.
             (ld v0 0))))
 ```
 
-**Proposed.** What these lean on:
+**Decided.** What these lean on:
 
 - **The value of `asm`** is what its instructions leave in `V0`, or in `V0`
   and `V1`, and `the` says what type that is. With no `the`, it has no value.
@@ -1069,8 +1083,6 @@ three bytes, ready for `draw-digit`.
 
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
-- The sixteen flags that outlast the program, `LD R, Vx` and `LD Vx, R`,
-  which could keep a high score.
 - A random number below a limit that is not a power of two.
 
 ## What exists
