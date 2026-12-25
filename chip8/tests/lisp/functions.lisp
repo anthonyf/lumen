@@ -598,14 +598,7 @@
     (defun sq (x) (* x x))
     (defun b (&key g n) (funcall g n))
     (defun main () (b :g #'sq :n (+ 1 2))))
-   9)
-  ("a macro given where a function type is declared"
-   ((declaim (inline call-it))
-    (defun call-it (f)
-      (declare (type (function ((unsigned-byte 8) (list (unsigned-byte 8)))) f))
-      (let ((xs (list 1 2))) (funcall f 3 xs) (car xs)))
-    (defun main () (call-it #'push)))
-   3))
+   9))
 
 (define-test "what is refused shows the program as it was written"
   (let ((refusals
@@ -710,30 +703,72 @@
       (+ (funcall (lambda () 1)) (funcall #'(lambda (x) x) 2) ((lambda (y) y) 3))))
    6))
 
-;;; A macro, or a form of the language, given as a function takes its
-;;; arguments as they are written. Only what it gives is held.
+;;; A macro, or a form of the language, is no function.
 
 (define-refusal-tests
-  ("a form of the language that gives what isn't of the type declared"
+  ("a macro of the language given as a function"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (let ((xs (list 1 2))) (funcall f 3 xs) (car xs)))
+    (defun main () (call-it #'push)))
+   xo-lisp:unknown-function push "no function")
+  ("a form of the language given as a function, where a type is declared"
    ((declaim (inline call-it))
     (defun call-it (f a b)
-      (declare (type (function ((unsigned-byte 16) (unsigned-byte 16)) (unsigned-byte 8)) f))
+      (declare (type (function ((unsigned-byte 8) (unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f a b))
+    (defun main () (call-it #'and 3 4)))
+   xo-lisp:unknown-function and)
+  ("a macro the program defines given as a function"
+   ((defmacro twice (x) (list '+ x x))
+    (declaim (inline call-it))
+    (defun call-it (f n) (funcall f n))
+    (defun main () (call-it #'twice 3)))
+   xo-lisp:unknown-function twice)
+  ("a macro given as a function that is never called"
+   ((declaim (inline call-it))
+    (defun call-it (f n) n)
+    (defun main () (call-it #'when 3)))
+   xo-lisp:unknown-function when)
+  ("FUNCALL of a macro"
+   ((defun main () (funcall #'when 1 2)))
+   xo-lisp:unknown-function when)
+  ("the reader of one structure given where another is declared"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defstruct op (n 0 :type (unsigned-byte 8)))
+    (declaim (inline call-it))
+    (defun call-it (f p)
+      (declare (type (function (op) (unsigned-byte 8)) f))
+      (funcall f p))
+    (defun main () (let ((p (make-pt :x 7))) (call-it #'pt-x p))))
+   xo-lisp:type-mismatch)
+  ("a function the compiler has as a macro, given what isn't of the type declared"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
     (defun main ()
-      (let ((a 300) (b 400))
-        (declare (type (unsigned-byte 16) a b))
-        (if (= 400 (call-it #'and a b)) 1 0))))
+      (let ((n 300))
+        (declare (type (unsigned-byte 16) n))
+        (call-it #'1+ n))))
    xo-lisp:type-mismatch))
 
 (define-run-tests
-  ("a macro given as a function, whose argument means something only in it"
-   ((defmacro with-it (v body) (list 'let (list (list 'it v)) body))
-    (declaim (inline c))
-    (defun c (f)
-      (declare (type (function ((unsigned-byte 8) (unsigned-byte 8)) (unsigned-byte 8)) f))
-      (funcall f 4 (+ it 1)))
-    (defun main () (c #'with-it)))
-   5)
+  ("functions the compiler has as macros, given as functions"
+   ((declaim (inline call-it))
+    (defun call-it (f n) (funcall f n))
+    (defun main ()
+      (let ((xs (list 5 6)))
+        (+ (call-it #'1+ 3) (call-it #'first xs) (call-it #'second xs)
+           (if (call-it #'zerop 0) 100 0)))))
+   115)
+  ("a function the compiler has as a macro, under a declared type"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (call-it #'1+ 3)))
+   4)
   ("a LAMBDA with a parameter whose name is empty"
    ((defun main () (funcall (lambda (||) 1) 2)))
    1)

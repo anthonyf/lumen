@@ -589,6 +589,9 @@ the function in place."
                        collect (make-var :name (var-name parameter) :kind :local
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
+    (loop for (nil given) in functions
+          do (when (and given (symbolp given))
+               (check-given-is-function given form)))
     (setf types (check-given-functions (fn-declarations fn) functions form))
     ;; A function passed on by a parameter that had a type keeps it, and
     ;; a type this function declares for it has to be the same one.
@@ -1046,19 +1049,35 @@ when the ROM is made, and one that can't is none the worse."
                    (call (first kept)))))
       (setf (fn-source fn) (list (choose kept))))))
 
+(defparameter *functions-written-as-macros*
+  '("1+" "1-" "CADR" "CDDR" "CONSP" "ENDP" "EVENP" "FIRST" "LIST" "MINUSP"
+    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP" "ARRAY-LENGTH")
+  "What the compiler has as a macro or a form of its own and Common Lisp
+has as a function: each works out each of its arguments, once.")
+
 (defun called-as-function-p (name)
-  "Whether a call of NAME is a call of a function, with arguments that are
-each worked out, and not a macro or a form of the language."
+  "Whether NAME is a function, to be given as one: not a macro, nor a form
+of the language, which Common Lisp doesn't take as functions either."
   (let ((program *program*)
         (string (symbol-name name)))
     (cond ((gethash name (program-functions program)) t)
-          ((or (gethash name (program-macros program))
-               (gethash string *specials*)
-               (gethash string *macros*))
-           nil)
+          ((gethash name (program-macros program))
+           (and (gethash name (program-readers program)) t))
+          ((member string *functions-written-as-macros* :test #'string=) t)
+          ((or (gethash string *specials*) (gethash string *macros*)) nil)
           ((gethash string *primitives*) t)
           ((known (program-macros program) name) nil)
           (t t))))
+
+(defun check-given-is-function (name form)
+  "Refuse FORM if NAME, given as a function, is a macro or a form of the
+language."
+  (unless (called-as-function-p name)
+    (refuse 'unknown-function form
+            "~A is a macro or a form of the language, and no function, so it ~
+             can't be given as one. Give a LAMBDA that uses it, as in ~
+             (lambda (x) (~(~A~) x))."
+            name name :about name)))
 
 (defun check-value-wanted (name declared context form)
   "Refuse FORM if the value is wanted of NAME, which is DECLARED to give
@@ -1094,7 +1113,7 @@ refused unless that is a function."
       (let ((declared (and (symbolp function)
                            (cdr (assoc function *function-types*)))))
       (check-value-wanted function declared context form)
-      (cond ((symbolp target))
+      (cond ((symbolp target) (check-given-is-function target form))
             ((function-name-p target)
              (refuse 'not-built form
                      "Calling a function that SETF calls with FUNCALL is not ~
@@ -1117,20 +1136,11 @@ refused unless that is a function."
                 (let* ((wanted (not (eq (third declared) :void)))
                        (node (convert
                               (cons target
-                                    ;; A function's arguments are held to
-                                    ;; the types declared. A macro, or a
-                                    ;; form of the language, takes its
-                                    ;; arguments as they are written: one
-                                    ;; may be a place, or mean something
-                                    ;; only inside it. Only what it gives
-                                    ;; is held.
-                                    (if (called-as-function-p target)
-                                        (loop for argument in arguments
-                                              for type in (second declared)
-                                              collect (if (keywordp argument)
-                                                          argument
-                                                          (list *held* type argument)))
-                                        arguments))
+                                    (loop for argument in arguments
+                                          for type in (second declared)
+                                          collect (if (keywordp argument)
+                                                      argument
+                                                      (list *held* type argument))))
                               (if wanted :value :effect))))
                   (when wanted
                     (unify (third declared) (node-type node) form))

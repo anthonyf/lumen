@@ -36,6 +36,7 @@
       (flet ((name-of (control &rest arguments)
                (intern (apply #'format nil control arguments) (symbol-package name))))
         ;; The constructor takes each field by name.
+        (setf (gethash (name-of "MAKE-~A" name) (program-readers *program*)) t)
         (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))
               (lambda (whole)
                 (let ((given (rest whole)))
@@ -61,6 +62,7 @@
         (dolist (field (struct-info-fields info))
           (let ((reader (name-of "~A-~A" name (first field)))
                 (field-name (first field)))
+            (setf (gethash reader (program-readers *program*)) t)
             (setf (gethash reader (program-macros *program*))
                   (lambda (whole)
                     (unless (= 2 (length whole))

@@ -15,6 +15,8 @@
   (types (make-hash-table :test #'eq))        ; name -> function of the arguments
   (structs (make-hash-table :test #'eq))      ; name -> STRUCT-INFO
   (setters (make-hash-table :test #'eq))      ; name -> function of (place value)
+  (readers (make-hash-table :test #'eq))      ; names a DEFSTRUCT made, which
+                                              ; are functions, though macros here
   (data '())                                  ; (label . bytes), last first
   (routines (make-hash-table :test #'equal))  ; routines made for this program
   (taken '())                                 ; (FN . number): functions kept as values
