@@ -64,7 +64,7 @@ kept, and NIL is the value."
   (define-function form library-p))
 
 (define-definer ("DEFMACRO" :least 2 :named-p t) (form library-p)
-  (destructuring-bind (name lambda-list &rest body) (rest form)
+  (with-parts (name lambda-list &rest body) ((rest form) form)
     (setf (gethash name (program-macros *program*))
           (let ((whole (gensym "FORM")))
             (compile nil `(lambda (,whole)
@@ -72,7 +72,7 @@ kept, and NIL is the value."
                               ,@body)))))))
 
 (defun define-variable (form)
-  (destructuring-bind (name &optional init documentation) (rest form)
+  (with-parts (name &optional init documentation) ((rest form) form)
     (declare (ignore documentation))
     (let ((var (make-var :name name :kind :global :assigned-p t)))
       (setf (gethash name (program-globals *program*)) var)
@@ -86,7 +86,7 @@ kept, and NIL is the value."
   (define-variable form))
 
 (define-definer ("DEFCONSTANT" :least 2 :named-p t :kind "VALUE") (form library-p)
-  (destructuring-bind (name value &optional documentation) (rest form)
+  (with-parts (name value &optional documentation) ((rest form) form)
     (declare (ignore documentation))
     (let ((value (constant-form-value value form)))
       (setf (gethash name (program-constants *program*))
@@ -94,7 +94,7 @@ kept, and NIL is the value."
               (constant value (make-integer-tvar value) form))))))
 
 (define-definer ("DEFTYPE" :least 2 :named-p t) (form library-p)
-  (destructuring-bind (name lambda-list &rest body) (rest form)
+  (with-parts (name lambda-list &rest body) ((rest form) form)
     (setf (gethash name (program-types *program*))
           (let ((arguments (gensym "ARGUMENTS")))
             (compile nil `(lambda (,arguments)
@@ -142,7 +142,7 @@ kept, and NIL is the value."
 (defun define-function (form library-p)
   (unless (>= (length form) 3)
     (refuse 'malformed-form form "DEFUN takes a name, parameters and a body."))
-  (destructuring-bind (name lambda-list &rest body) (rest form)
+  (with-parts (name lambda-list &rest body) ((rest form) form)
     (unless (or (and name (symbolp name))
                 (and (consp name) (named-p (first name) "SETF") (symbolp (second name))))
       (refuse 'malformed-form form "~S can't be the name of a function." name))

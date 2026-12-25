@@ -177,7 +177,7 @@ It does nothing for NIL, or for a constant in the ROM."
     (or (gethash key table)
         (progn
           (when (member type *freeing* :test #'equal)
-            (refuse 'malformed-form nil
+            (refuse 'not-built nil
                     "A value of the type ~A can own another of the same type, ~
                      and freeing such a type is not built yet."
                     (type-words type)))

@@ -15,7 +15,7 @@
   "The instructions that change their first operand.")
 
 (defun asm-register-p (symbol)
-  (and (chip8::register-number symbol) t))
+  (and (chip8:register-number symbol) t))
 
 (define-special "ASM" (form context)
   (let ((labels (loop for item in (rest form)
