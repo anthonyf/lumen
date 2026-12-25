@@ -1906,9 +1906,18 @@ These were settled in the building, and none has been agreed:
   function. What follows from it:
   - A macro or a form of the language, such as `push` or `and`, is no
     function and can't be given as one, as in Common Lisp: a `lambda` that
-    uses it is given. What the compiler has as a macro and Common Lisp as a
-    function can be: `1+`, `first`, `list` and the like, and what
-    `defstruct` makes.
+    uses it is given.
+- **A form of the language is one that has to be.** `if`, `let`, `setq`,
+  `block`, `tagbody`, `quote`, `function`, `lambda`, `declare`, `the`,
+  `move`, `asm` and the like do what no function could. Everything else is
+  a function: it works out each of its arguments, once, and can be given
+  as one. Where the compiler writes a function as a macro, as it does
+  `1+`, `first` and `list`, or converts it itself, the definition says
+  that it is a function all the same. Three are converted by the compiler
+  because something of the call has to be known when the program is
+  compiled: `coerce` and `make-array` take a type, written out, and
+  `make-array` a size; `funcall` puts a `lambda` or an inline function in
+  place. What `defstruct` makes are functions too.
   - The value of a function declared to give none can't be used. It is
     refused wherever a value is wanted, which includes the last form of a
     function, the value of a `return`, and the first form of a `prog1`,
