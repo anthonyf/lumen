@@ -379,7 +379,7 @@ when the program is compiled, as the heap needs.
 On its own a structure lives on the heap, and a cons holds a pointer to it.
 In an array, structures are stored in place.
 
-**Proposed.**
+**Decided.**
 
 - Reading and setting a field are inline, and compile to a load or a store
   at a fixed distance from the start of the structure.
@@ -387,7 +387,9 @@ In an array, structures are stored in place.
 - Setting a field needs the structure to be owned, or borrowed as `mutable`.
   Borrowing what a field points to borrows the whole structure, as with an
   element of an array.
-- A field's type can be left off where the starting value tells it.
+- A field's type can be left off where the starting value tells it. A
+  number such as 0 tells that the field is a number and not how wide: that
+  is worked out from how the field is used, as it is for a variable.
 
 **Decided.** There is no `:include`, to build one structure on another, for
 now. It would need one type to count as another, which nothing else in the
