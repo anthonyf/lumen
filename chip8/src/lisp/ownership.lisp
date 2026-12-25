@@ -108,12 +108,42 @@ it is what the round before made it."
                     ((eq kind :fresh) (setf owner-p t))
                     ((consp kind) (setf roots (union roots (rest kind)))))))))))
 
+(defvar *asked-early* '()
+  "(FN . asker): ASKER wanted the kind of what FN gives back while FN was
+still being checked, as happens when functions end by calling each other,
+and was told it is no pointer.")
+
 (defun fn-kind (fn)
   (multiple-value-bind (kind found) (gethash fn *fn-kinds*)
     (cond ((null (fn-body fn)) :none) ; it was refused
           ((not found) (check-ownership fn) (gethash fn *fn-kinds*))
-          ((eq kind :working) :none)
+          ((eq kind :working)
+           (push (cons fn *fn*) *asked-early*)
+           :none)
           (t kind))))
+
+(defun check-early-answers (fn body kind)
+  "FN gives back KIND, the kind of BODY. Refuse if something that asked
+before that was known was told wrong."
+  (let ((askers (loop for (asked . asker) in *asked-early*
+                      when (eq asked fn) collect asker)))
+    (flet ((same-p (a b)
+             (if (and (consp a) (consp b))
+                 (null (set-exclusive-or (rest a) (rest b)))
+                 (eq a b))))
+      (when (and askers
+                 (or (and (remove fn askers) (not (eq kind :none)))
+                     ;; FN asked about itself: is the answer still the same,
+                     ;; now that it is known?
+                     (not (same-p kind (kind-of body)))))
+        (refuse 'borrow-outlives nil
+                "~A~{ and ~A~} end by calling each other, and give back a ~
+                 pointer: whose it is can't be worked out round such a ~
+                 loop. Have one function do the going round, with a loop ~
+                 or by calling itself."
+                (fn-name fn)
+                (mapcar #'fn-name (remove-duplicates (remove fn askers)))
+                :about (fn-name fn))))))
 
 (defun kind-of (node)
   "The kind of the value of NODE."
@@ -202,7 +232,9 @@ or from a place where the state was MOVED and SURELY."
         ;; A lent parameter stands for what it was lent, and is no
         ;; borrower of itself.
         (when (and (not (eq borrower except))
-                   (not (eq borrower var))
+                   ;; unless it has been pointed somewhere since, which may
+                   ;; be further into the same thing
+                   (not (and (eq borrower var) (null (gethash var *sources*))))
                    (member var (rest (var-class borrower))))
           ;; A variable the compiler made, as for a block's value, has no
           ;; name to show.
@@ -688,4 +720,5 @@ gives back."
                                                 :form (node-form body))
                                   owners))
                 body))
-      (setf (gethash fn *fn-kinds*) kind))))
+      (setf (gethash fn *fn-kinds*) kind)
+      (check-early-answers fn body kind))))

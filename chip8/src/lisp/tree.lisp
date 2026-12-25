@@ -94,7 +94,8 @@
   (reference var)
   (assignment var value)
   (conditional test then else)
-  (binding vars body)           ; LET: each VAR has its INIT; BODY is a node
+  (binding vars body block-p)   ; LET: each VAR has its INIT; BODY is a node.
+                                ; BLOCK-P if it was made of a BLOCK
   (series forms)                ; PROGN
   (tags items)                  ; TAGBODY: labels and nodes
   (jump label releases)         ; GO, after freeing what RELEASES own
