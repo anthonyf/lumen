@@ -21,6 +21,7 @@
 (defvar *checks* 0)
 (defvar *tests* '() "The tests, last first: (name topic function).")
 (defvar *topic* nil "What the tests being defined are about: their file.")
+(defvar *topic-file* nil "The file that is being loaded for *TOPIC*.")
 (defvar *test* nil "The name of the test that is running.")
 
 (defun report (name ok &optional detail)
@@ -36,17 +37,35 @@ file again then leaves none that it no longer has."
                              (or (not (typep test '(cons string (cons t (cons function null)))))
                                  (equal topic (second test))))
                            *tests*)
-        *topic* topic))
+        *topic* topic
+        *topic-file* *load-truename*))
 
 (defun add-test (name function)
-  "Make FUNCTION the test called NAME, in place of one of that name and of
-the same topic: a test can be defined again, but two can't share a name."
-  (let ((found (assoc name *tests* :test #'string=)))
-    (cond ((null found) (push (list name *topic* function) *tests*))
-          ((equal (second found) *topic*) (setf (third found) function))
-          (t (error "There is a test called ~S among those of ~A already, ~
-                     and this one is of ~A." name (second found) *topic*)))
+  "Make FUNCTION the test called NAME. While a file of tests is loaded it
+is of that file's topic. A test evaluated by itself, from the editor, takes
+the place of the one of its name, whatever was loaded last."
+  (let* ((loading-p (and *load-truename* (equal *load-truename* *topic-file*)))
+         (named (remove name *tests* :key #'first :test-not #'string=))
+         (topic (if (or loading-p (/= 1 (length named)))
+                    *topic*
+                    (second (first named))))
+         (found (find topic named :key #'second :test #'equal)))
+    (if found
+        (setf (third found) function)
+        (push (list name topic function) *tests*))
     name))
+
+(defun check-names ()
+  "Two tests can't share a name: one would be taken for the other in the
+record of ROMs. It can happen when a test is moved to another file and only
+that file is loaded again."
+  (loop for (test . more) on *tests*
+        for other = (find (first test) more :key #'first :test #'string=)
+        do (when other
+             (error "There are two tests called ~S, among those of ~A and of ~
+                     ~A. If one was moved, load the tests again: ~
+                     (asdf:load-system \"chip8/lisp/tests\" :force t)."
+                    (first test) (second other) (second test)))))
 
 (defmacro define-test (name &body body)
   "A test called NAME. BODY gives back whether it passed and, if it didn't,
@@ -109,6 +128,9 @@ read: that is not the same as a program having changed."
                                 (typep entry '(cons string (cons string null))))
                               recorded))
             (error "it is not a list of names and bytes"))
+          (loop for (entry . more) on recorded
+                do (when (assoc (first entry) more :test #'string=)
+                     (error "~S is in it twice" (first entry))))
           recorded))
     (error (condition)
       (error "~A can't be read: ~A~%(xo-lisp/tests:record-roms) writes it again."
@@ -146,6 +168,7 @@ read: that is not the same as a program having changed."
                     (subseq changed 0 (min 12 (length changed)))))))
 
 (defun run-all ()
+  (check-names)
   (setf *failures* 0 *checks* 0 *roms* '())
   ;; The tests of the editor begin a program, which is not to be the end of
   ;; one being written in this Lisp.
@@ -153,30 +176,38 @@ read: that is not the same as a program having changed."
         (xo-lisp::*reported* xo-lisp::*reported*))
     (mapc #'run-test (reverse *tests*))))
 
+(defmacro with-run (&body body)
+  "BODY is a run of the tests, with counts and compiled programs of its own:
+another run going on in this Lisp doesn't change them."
+  `(let ((*failures* 0) (*checks* 0) (*roms* '()))
+     ,@body))
+
 (defun run-tests ()
-  (run-all)
-  (check-roms)
-  (format t "~D checks of XO-Lisp, ~D failed.~%" *checks* *failures*)
-  (when (plusp *failures*)
-    (error "~D test~:P of XO-Lisp failed." *failures*)))
+  (with-run
+    (run-all)
+    (check-roms)
+    (format t "~D checks of XO-Lisp, ~D failed.~%" *checks* *failures*)
+    (when (plusp *failures*)
+      (error "~D test~:P of XO-Lisp failed." *failures*))))
 
 (defun record-roms ()
   "Run the tests, and write down what every program compiled to."
   ;; Every file of tests has to be here, or what the missing ones compile
   ;; would be taken for gone.
-  (asdf:load-system "chip8/lisp/tests")
-  (let ((*standard-output* (make-broadcast-stream)))
-    (run-all))
-  (when (plusp *failures*)
-    (error "~D test~:P failed, so nothing was recorded. Run the tests to see ~
-            which." *failures*))
-  (with-open-file (stream (roms-path) :direction :output :if-exists :supersede)
-    (with-standard-io-syntax
-      (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
-                      ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
-      (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
-      (format stream ")~%")))
-  (format t "~D programs recorded.~%" (length *roms*)))
+  (with-run
+    (asdf:load-system "chip8/lisp/tests")
+    (let ((*standard-output* (make-broadcast-stream)))
+      (run-all))
+    (when (plusp *failures*)
+      (error "~D test~:P failed, so nothing was recorded. Run the tests to see ~
+              which." *failures*))
+    (with-open-file (stream (roms-path) :direction :output :if-exists :supersede)
+      (with-standard-io-syntax
+        (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
+                        ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
+        (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
+        (format stream ")~%")))
+    (format t "~D programs recorded.~%" (length *roms*))))
 
 ;;; --- Running a program --------------------------------------------------
 

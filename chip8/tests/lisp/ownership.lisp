@@ -536,3 +536,43 @@
         (let ((xs (list 1 2 3))) (setq q (g xs 0)))
         (if q (car q) 0))))
    xo-lisp:borrow-outlives))
+
+(define-heap-tests
+  ("a return from a function leaves a lent parameter that pointed into a list of its own"
+   ((defun f (p)
+      (let ((xs (list 1 2)))
+        (setq p (cdr xs))
+        (return-from f (car p))))
+    (defun g (n)
+      (let ((q nil))
+        (block b
+          (let ((xs (list 3 4)))
+            (setq q (cdr xs))
+            (when (= n 0) (return-from b (car q)))
+            (car xs)))))
+    (defun main () (let ((ys (list 5))) (+ (f ys) (g 0) (g 1)))))
+   9 12))
+
+(define-refusal-tests
+  ("but not a return from a block the borrower outlasts"
+   ((defun g (n)
+      (let ((q nil))
+        (block b
+          (let ((xs (list 3 4)))
+            (setq q (cdr xs))
+            (when (= n 0) (return-from b 0))
+            (car xs)))
+        (car q)))
+    (defun main () (g 0)))
+   xo-lisp:borrow-outlives xs)
+  ("nor a go round a loop, with the borrower still pointing into the last turn's list"
+   ((defun g ()
+      (let ((q nil) (n 0))
+        (loop
+          (let ((xs (list n 4)))
+            (when q (setq n (+ n (car q))))
+            (setq q (cdr xs))
+            (when (> n 9) (return n))
+            (setq n (+ n 1))))))
+    (defun main () (g)))
+   xo-lisp:borrow-outlives xs))
