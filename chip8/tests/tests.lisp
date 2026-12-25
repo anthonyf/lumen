@@ -340,7 +340,19 @@ you keep them."
                 (search "twice" (failure '(a (cls) a)))
                 (search "register" (failure '(v3 (cls))))
                 (search "not a byte" (failure '((bytes 256))))
-                (search "neither" (failure '(7)))))
+                (search "neither" (failure '(7)))
+                (search "neither" (failure '((ld . 5))))
+                (search "neither" (failure '((bytes 1 . 2))))
+                (search "(ld i long)"
+                        (failure '((ld i (long . 512))) :platform :xo-chip))
+                (search "(ld i long)"
+                        (failure '((ld i (long 1 2))) :platform :xo-chip))))
+    (check "a label too far for an instruction is said to be so, not to be missing"
+           (and (search "TARGET is at #x1000"
+                        (failure '(target (jp target)) :start #x1000))
+                (equalp #(#xF0 #x00 #x10 #x00)
+                        (chip8:assemble '(target (ld i (long target)))
+                                        :platform :xo-chip :start #x1000))))
     (check "disassembly fills in the operands"
            (and (equal "ADD V3, V4" (chip8:disassemble-instruction #x8344))
                 (equal "LD VA, #2F" (chip8:disassemble-instruction #x6A2F))
