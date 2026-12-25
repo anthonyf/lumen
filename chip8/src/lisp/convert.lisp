@@ -312,10 +312,18 @@ slots of DEFINER."
 
 ;;; --- Conversion ---------------------------------------------------------
 
+(defvar *held* (make-symbol "HELD")
+  "The head of a form the compiler writes, (held type form): FORM, whose
+value has to be of TYPE. No name that can be written is this symbol.")
+
 (defun convert (form &optional (context :value))
   "The node for FORM. CONTEXT is :VALUE, or :EFFECT where the value is not
 wanted."
-  (cond ((integerp form) (constant form (make-integer-tvar form) form))
+  (cond ((and (consp form) (eq (first form) *held*))
+         (let ((node (convert (third form))))
+           (unify (second form) (node-type node) (third form))
+           node))
+        ((integerp form) (constant form (make-integer-tvar form) form))
         ((null form) (nil-node form))
         ((eq form t) (constant 1 :boolean form))
         ((characterp form) (not-built form "Characters are"))
@@ -497,7 +505,9 @@ held to it where it is put in place."
                           "~A is given a function here, and is declared to be ~A."
                           name (type-words type) :found (type-words type)))
                 (push (cons name type) types)
-                (when fn
+                ;; A function put in place has no types of its own to
+                ;; hold: each call of it is held, where it is made.
+                (when (and fn (not (fn-inline-p fn)))
                   (unify type
                          (list :function (mapcar #'var-type (fn-parameters fn))
                                (fn-result fn))
@@ -520,17 +530,18 @@ the function in place."
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
     (setf types (check-given-functions (fn-declarations fn) functions form))
-    ;; A function passed on by a parameter that had a type keeps it, unless
-    ;; this function declares one of its own.
+    ;; A function passed on by a parameter that had a type keeps it, and
+    ;; a type this function declares for it has to be the same one.
     (loop for parameter in (fn-parameters fn)
           for argument in arguments
           do (when (and (symbolp argument)
                         (assoc (var-name parameter) functions)
-                        (not (assoc (var-name parameter) types))
                         (assoc argument *function-types*))
-               (push (cons (var-name parameter)
-                           (cdr (assoc argument *function-types*)))
-                     types)))
+               (let ((had (cdr (assoc argument *function-types*)))
+                     (own (cdr (assoc (var-name parameter) types))))
+                 (if own
+                     (unify own had form)
+                     (push (cons (var-name parameter) had) types)))))
     (declare-variables (loop for declaration in (fn-declarations fn)
                              for kept = (undeclare declaration (mapcar #'first functions))
                              when kept collect kept)
@@ -973,7 +984,29 @@ when the ROM is made, and one that can't is none the worse."
       (let ((declared (and (symbolp function)
                            (cdr (assoc function *function-types*)))))
       (if (symbolp target)
-          (convert (cons target arguments) context)
+          (if (not declared)
+              (convert (cons target arguments) context)
+              ;; What the inline function says of its parameter holds for
+              ;; a function with a name too, whatever kind it is.
+              (progn
+                (unless (= (length arguments) (length (second declared)))
+                  (refuse 'type-mismatch form
+                          "~A is declared to take ~D argument~:P, and is ~
+                           given ~D here."
+                          function (length (second declared)) (length arguments)))
+                (let* ((wanted (not (eq (third declared) :void)))
+                       (node (convert
+                              (cons target
+                                    (loop for argument in arguments
+                                          for type in (second declared)
+                                          collect (if (or (keywordp argument)
+                                                          (function-form-p argument))
+                                                      argument
+                                                      (list *held* type argument))))
+                              (if wanted :value context))))
+                  (when wanted
+                    (unify (third declared) (node-type node) form))
+                  node)))
           (with-parts (parameters &rest body) ((rest target) form)
             (unless (= (length parameters) (length arguments))
               (refuse 'malformed-form form
