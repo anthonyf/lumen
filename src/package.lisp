@@ -24,7 +24,7 @@
    ;; buttons and the pointer
    #:draw-button #:inside-p #:pointer-inside-p #:pressed-inside-p #:pointer-in-view #:from-view
    ;; sound
-   #:make-sound #:play-sound #:stop-sound #:free-sound
+   #:make-sound #:play-sound #:stop-sound #:tune-sound #:free-sound
    #:synthesize #:tone #:join-samples
    #:samples #:+sample-rate+
    ;; shaders
