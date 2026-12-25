@@ -64,9 +64,12 @@
            ,result)))))
 
 (define-macro dolist ((variable list &optional result) &body body)
-  (let ((top (gensym "TOP")) (rest (gensym "REST")))
+  (let ((top (gensym "TOP")) (rest (gensym "REST")) (whole (gensym "LIST")))
     `(block nil
-       (let ((,rest ,list))
+       ;; Two variables, so that a list made here is owned by the first
+       ;; while the second goes along it.
+       (let* ((,whole ,list)
+              (,rest ,whole))
          (tagbody
             ,top
             (when ,rest
@@ -121,6 +124,15 @@
 
 ;;; --- Places -------------------------------------------------------------
 
+(defvar *setters* (make-hash-table :test #'equal)
+  "The places that come with the language: name -> function of the place's
+arguments and the value, which gives the form that sets it.")
+
+(defmacro define-setter (name lambda-list (value) &body body)
+  `(setf (gethash ,(string name) *setters*)
+         (lambda (arguments ,value)
+           (destructuring-bind ,lambda-list arguments ,@body))))
+
 (defun expand-setf (place value form)
   "The form that puts VALUE in PLACE."
   (cond ((symbolp place) `(setq ,place ,value))
@@ -131,6 +143,10 @@
          `(,(setter-name (first place)) ,value ,@(rest place)))
         ((known (program-setters *program*) (first place))
          (funcall (known (program-setters *program*) (first place)) place value))
+        ((and (not (gethash (first place) (program-functions *program*)))
+              (not (gethash (first place) (program-macros *program*)))
+              (gethash (symbol-name (first place)) *setters*))
+         (funcall (gethash (symbol-name (first place)) *setters*) (rest place) value))
         ((and (not (gethash (first place) (program-functions *program*)))
               (or (gethash (first place) (program-macros *program*))
                   (gethash (symbol-name (first place)) *macros*)))

@@ -200,7 +200,7 @@ every call FN makes."
 (defun simple-p (node)
   "Whether NODE can be fetched without disturbing anything: a constant, an
 address or a variable."
-  (or (literal-p node) (address-p node) (reference-p node) (moved-p node)
+  (or (literal-p node) (address-p node) (reference-p node)
       (nth-value 1 (constant-value node))))
 
 (defun assigns-p (var node)
@@ -291,7 +291,10 @@ use."
            (wrap node temporaries))))
       (primitive
        (let* ((arguments (mapcar #'again (primitive-arguments node)))
-              (last-complex (position-if-not #'simple-p arguments :from-end t)))
+              (last-complex
+                (if (primitive-info-hold-all-p (primitive-info (primitive-name node)))
+                    (length arguments)
+                    (position-if-not #'simple-p arguments :from-end t))))
          (multiple-value-bind (arguments temporaries)
              (hold-arguments
               arguments

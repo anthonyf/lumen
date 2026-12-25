@@ -10,7 +10,8 @@ program on it. Portable, with no dependencies and nothing that draws."
   :components ((:file "machine")
                (:file "assembler")
                (:file "session"))
-  :in-order-to ((asdf:test-op (asdf:test-op "chip8/tests"))))
+  :in-order-to ((asdf:test-op (asdf:test-op "chip8/tests")
+                              (asdf:test-op "chip8/lisp/tests"))))
 
 (asdf:defsystem "chip8/lisp"
   :license "MIT"
@@ -26,6 +27,8 @@ through the assembler. The design is in docs/lisp-design.md."
                (:file "macros")
                (:file "analyze")
                (:file "codegen")
+               (:file "heap")
+               (:file "ownership")
                (:file "later")
                (:file "compile"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/lisp/tests"))))

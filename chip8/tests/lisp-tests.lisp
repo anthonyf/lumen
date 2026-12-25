@@ -20,16 +20,38 @@
 (defparameter *most-instructions* 2000000
   "A program that runs longer than this has gone wrong.")
 
+(define-condition out-of-memory (error) ()
+  (:report "The program ran out of memory."))
+
+(defun label-address (compiled name)
+  (cdr (assoc name (xo-lisp:compiled-labels compiled) :test #'string-equal)))
+
+(defun heap-used (compiled machine)
+  "How many bytes of the heap have been taken from the pointer that moves
+up, or 0 if the program has no heap."
+  (let ((top (label-address compiled "%HEAP-TOP"))
+        (memory (chip8:machine-memory machine)))
+    (if top
+        (- (+ (* 256 (aref memory top)) (aref memory (+ top 1)))
+           (label-address compiled "%HEAP-START"))
+        0)))
+
+(defvar *compiled* nil "The program that was run last.")
+
 (defun run-program (forms &key keys)
   "Compile FORMS and run them until the program ends. Gives back what MAIN
 returned, and the machine."
   (let* ((compiled (xo-lisp:compile-program forms))
-         (machine (chip8:make-machine :platform :xo-chip)))
+         (machine (chip8:make-machine :platform :xo-chip))
+         (halted (label-address compiled "%HALTED")))
+    (setf *compiled* compiled)
     (chip8:load-rom machine (xo-lisp:compiled-bytes compiled))
     (dolist (key keys) (chip8:set-key machine key t))
     (loop repeat *most-instructions*
           until (chip8:machine-fault machine)
-          do (chip8:step-machine machine))
+          do (chip8:step-machine machine)
+             (when (eql halted (chip8:machine-pc machine))
+               (error 'out-of-memory)))
     (let ((fault (chip8:machine-fault machine)))
       (cond ((null fault) (error "The program was still running after ~D instructions."
                                  *most-instructions*))
@@ -357,6 +379,284 @@ about that."
     (defun f13 () (+ 1 (f12))) (defun f14 () (+ 1 (f13))) (defun f15 () (+ 1 (f14)))
     (defun main () (f15)))
    15))
+
+(defmacro define-heap-tests (&body tests)
+  "Each of TESTS is (name program expected bytes): as DEFINE-RUN-TESTS, and
+then the heap must have grown to BYTES and no more, which shows that what
+was freed was used again."
+  `(progn
+     ,@(loop for (name program expected bytes) in tests
+             collect `(push (lambda ()
+                              (handler-case
+                                  (multiple-value-bind (value machine)
+                                      (run-program (as-program ',program))
+                                    (let ((used (heap-used *compiled* machine)))
+                                      (report ,name
+                                              (and (eql value ,expected) (eql used ,bytes))
+                                              (format nil "It gave ~S and took ~D bytes of heap; ~S and ~D were expected."
+                                                      value used ,expected ,bytes))))
+                                (error (condition)
+                                  (report ,name nil (princ-to-string condition)))))
+                            *tests*))))
+
+(define-heap-tests
+  ("a cons and its car"                 (let ((xs (cons 7 nil))) (car xs))  7 4)
+  ("a list and its second"              (let ((xs (list 1 2 3))) (second xs)) 2 12)
+  ("the third of a list"                (let ((xs (list 1 2 3))) (third xs)) 3 12)
+  ("a list of 16-bit numbers"           (let ((xs (list 1000 2000))) (+ (first xs) (second xs))) 3000 8)
+  ("the cdr of the last cell is nil"    (let ((xs (list 1))) (if (cdr xs) 1 0)) 0 4)
+  ("the car of nil is nought"           (let ((xs (list 1))) (car (cdr xs))) 0 4)
+  ("null"                               (let ((xs (list 1))) (if (null (cdr xs)) 1 0)) 1 4)
+  ("dolist adds a list up"
+   (let ((xs (list 1 2 3 4)) (total 0)) (dolist (x xs) (incf total x)) total)
+   10 16)
+  ("dolist over a list made in place frees it"
+   (let ((total 0))
+     (dotimes (i 5) (dolist (x (list 1 2 3)) (incf total x)))
+     total)
+   30 12)
+  ("a list is freed when its let ends, and its cells used again"
+   (let ((total 0))
+     (dotimes (i 50)
+       (let ((xs (list i i i)))
+         (incf total (car xs))))
+     total)
+   201 12)
+  ("push builds a list"
+   (let ((xs nil))
+     (dotimes (i 5) (push i xs))
+     (car xs))
+   4 20)
+  ("pop takes from a list and frees the cell"
+   (let ((xs (list 1 2 3)))
+     (let ((a (pop xs)) (b (pop xs)))
+       (push 9 xs)
+       (+ a b (car xs))))
+   12 12)
+  ("pop on an empty list gives nought"
+   (let ((xs (list 5)))
+     (pop xs)
+     (pop xs))
+   0 4)
+  ("setf of a car"
+   (let ((xs (list 1 2 3)))
+     (setf (car xs) 10)
+     (setf (second xs) 20)
+     (+ (first xs) (second xs) (third xs)))
+   33 12)
+  ("setf of a cdr frees what was there"
+   (let ((xs (list 1 2 3)))
+     (setf (cdr xs) nil)
+     (let ((ys (list 4 5)))
+       (+ (car xs) (second ys))))
+   6 12)
+  ("setf of a cdr puts a new tail on"
+   (let ((xs (list 1)))
+     (setf (cdr xs) (list 2 3))
+     (third xs))
+   3 12)
+  ("a list is changed once a borrow of part of it has ended"
+   (let ((xs (list 1 2 3)))
+     (let ((tail (cdr xs)))
+       (car tail))
+     (setf (cdr xs) nil)
+     (if (cdr xs) 1 0))
+   0 12)
+  ("a quoted list is in the ROM"
+   (let ((total 0)) (dolist (x '(1 2 3 4)) (incf total x)) total)
+   10 0)
+  ("a quoted list of 16-bit numbers"
+   (second '(1000 2000 3000))
+   2000 0)
+  ("a quoted list of lists"
+   (let ((total 0))
+     (dolist (row '((1 2) (3 4) (5 6)))
+       (dolist (x row) (incf total x)))
+     total)
+   21 0)
+  ("a function borrows a list"
+   ((defun sum (xs) (let ((total 0)) (dolist (x xs) (incf total x)) total))
+    (defun main () (let ((xs (list 1 2 3))) (+ (sum xs) (sum xs)))))
+   12 12)
+  ("a function is given a new list, which is freed after"
+   ((defun sum (xs) (let ((total 0)) (dolist (x xs) (incf total x)) total))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 10) (incf total (sum (list 1 2 3))))
+        total)))
+   60 12)
+  ("a function makes a list and gives it back"
+   ((defun range (n)
+      (let ((xs nil))
+        (dotimes (i n) (push i xs))
+        (move xs)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 4)
+          (let ((xs (range 5)))
+            (dolist (x xs) (incf total x))))
+        total)))
+   40 20)
+  ("a function keeps what it is given"
+   ((defvar *saved* nil)
+    (defun remember (xs) (declare (owned xs)) (setq *saved* (move xs)))
+    (defun main ()
+      (dotimes (i 5)
+        (let ((xs (list i i)))
+          (remember (move xs))))
+      (car *saved*)))
+   ;; The new list is made before the old one is let go.
+   4 16)
+  ("an owned parameter that is not kept is freed"
+   ((defun use-up (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 5) (incf total (use-up (list i 9))))
+        total)))
+   10 8)
+  ("a function changes the list it is lent"
+   ((defun bump-all (xs)
+      (declare (mutable xs))
+      (let ((cell xs))
+        (loop (when (null cell) (return))
+              (setf (car cell) (+ (car cell) 1))
+              (setq cell (cdr cell)))))
+    (defun main ()
+      (let ((xs (list 1 2 3)))
+        (bump-all xs)
+        (+ (first xs) (second xs) (third xs)))))
+   9 12)
+  ("a function gives back part of what it borrowed"
+   ((defun skip (xs) (cdr (cdr xs)))
+    (defun main () (let ((xs (list 1 2 3))) (car (skip xs)))))
+   3 12)
+  ("a list of lists frees the inner lists"
+   (let ((total 0))
+     (dotimes (i 10)
+       (let ((rows (list (list 1 2) (list 3 4))))
+         (incf total (car (second rows)))))
+     total)
+   30 24)
+  ("a list built in a tail call"
+   ((defun build (n acc)
+      (declare (owned acc))
+      (if (= n 0) (move acc) (build (- n 1) (cons n (move acc)))))
+    (defun main () (let ((xs (build 5 nil))) (+ (first xs) (second xs)))))
+   3 20)
+  ("a global list is replaced, and the old one freed"
+   ((defvar *xs* (list 1 2))
+    (defun main ()
+      (dotimes (i 5) (setq *xs* (list i i)))
+      (car *xs*)))
+   4 16)
+  ("return-from inside a let frees what the let owns"
+   ((defun find-big (limit)
+      (dotimes (i 10)
+        (let ((xs (list i i)))
+          (when (> (car xs) limit) (return-from find-big (car xs)))))
+      0)
+    (defun main () (+ (find-big 3) (find-big 5))))
+   10 8)
+  ("an if that makes a list on each side"
+   (let ((n 3))
+     (let ((xs (if (> n 2) (list 1 2) (list 3))))
+       (car xs)))
+   1 8)
+  ("a new value that is only tested is freed"
+   (let ((n 0))
+     (dotimes (i 5) (when (list 1) (incf n)))
+     n)
+   5 4)
+  ("a new value that nothing wants is freed"
+   (let ((n 0))
+     (dotimes (i 5) (list 1 2) (incf n))
+     n)
+   5 8))
+
+(push (lambda ()
+        (handler-case
+            (progn (run-program '((defvar *all* nil)
+                                  (defun main ()
+                                    (loop (push 1 *all*)))))
+                   (report "a program that takes memory for ever is stopped" nil
+                           "It ended."))
+          (out-of-memory () (report "a program that takes memory for ever is stopped" t))
+          (error (condition)
+            (report "a program that takes memory for ever is stopped" nil
+                    (princ-to-string condition)))))
+      *tests*)
+
+(define-refusal-tests
+  ("a list used after it was moved"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main () (let ((xs (list 1 2))) (keep (move xs)) (car xs))))
+   xo-lisp:used-after-move xs)
+  ("an owned parameter given a variable without move"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main () (let ((xs (list 1 2))) (keep xs))))
+   xo-lisp:move-missing xs)
+  ("a list changed while part of it is borrowed"
+   (let ((xs (list 1 2 3)))
+     (let ((tail (cdr xs)))
+       (setf (cdr xs) nil)
+       (car tail)))
+   xo-lisp:borrow-conflict xs)
+  ("a list moved while part of it is borrowed"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2 3)))
+        (let ((tail (cdr xs)))
+          (keep (move xs))
+          (car tail)))))
+   xo-lisp:borrow-conflict xs)
+  ("a borrowed list that is changed"
+   ((defun zero (xs) (setf (car xs) 0))
+    (defun main () (let ((xs (list 1))) (zero xs) (car xs))))
+   xo-lisp:borrow-conflict xs)
+  ("a let that gives back its own list without move"
+   ((defun make () (let ((xs (list 1 2))) xs))
+    (defun main () (let ((xs (make))) (car xs))))
+   xo-lisp:borrow-outlives xs)
+  ("part of a list that is about to be freed"
+   ((defun tail () (let ((xs (list 1 2))) (cdr xs)))
+    (defun main () (car (tail))))
+   xo-lisp:borrow-outlives xs)
+  ("part of a list that nothing owns"
+   (car (cdr (cdr (list 1 2 3))))
+   xo-lisp:borrow-outlives)
+  ("a borrowed part kept in a global"
+   ((defvar *saved* nil)
+    (defun main () (let ((xs (list 1 2))) (setq *saved* (cdr xs)) 0)))
+   xo-lisp:borrow-outlives)
+  ("a parameter that is only borrowed can't be moved"
+   ((defvar *saved* nil)
+    (defun keep (xs) (setq *saved* (move xs)))
+    (defun main () (keep (list 1)) 0))
+   xo-lisp:borrow-conflict xs)
+  ("a list moved inside a loop"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)))
+        (dotimes (i 3) (keep (move xs)))
+        0)))
+   xo-lisp:used-after-move xs)
+  ("a list moved on one side of an if, and used after"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (n 1))
+        (when (= n 1) (keep (move xs)))
+        (car xs))))
+   xo-lisp:used-after-move xs)
+  ("a list given up and borrowed in one call"
+   ((defun both (a b) (declare (owned b)) (+ (car a) (car b)))
+    (defun main () (let ((xs (list 1))) (both xs (move xs)))))
+   xo-lisp:borrow-conflict xs)
+  ("a number where a list is wanted"
+   (car 5)
+   xo-lisp:type-mismatch)
+  ("a list of numbers given a list"
+   (let ((xs (list 1 2))) (push (list 1) xs) 0)
+   xo-lisp:type-mismatch))
 
 (defun run-tests ()
   (setf *failures* 0 *checks* 0)

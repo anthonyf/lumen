@@ -1,0 +1,443 @@
+;;;; The heap, and lists on it.
+;;;;
+;;;; A block has no header: its size is known from its type wherever it is
+;;;; taken and given back. There is a list of free blocks for each size,
+;;;; threaded through the blocks, and a pointer that moves up through the
+;;;; memory after the program when a list is empty.
+;;;;
+;;;; The routines here work in V0, V1, VC, VD, VE and VF, and leave V2 to VB
+;;;; alone, since those hold variables.
+(in-package #:xo-lisp)
+
+(defun owned-type-p (type)
+  "Whether a value of TYPE is a block on the heap, which something owns."
+  (let ((type (prune type)))
+    (and (consp type) (member (first type) '(:list :struct :array)) t)))
+
+;;; --- Reaching memory through a pointer ----------------------------------
+
+(define-routine "%POINT" ()
+  ;; I := V0:V1. The address stays in the instruction, and %REPOINT puts I
+  ;; back there without it being given again.
+  %point
+  (ld i %point-address)
+  (save v0 v1)
+  %repoint
+  (bytes #xF0 #x00)
+  %point-address
+  (bytes 0 0)
+  (ret))
+
+(define-routine "%POINT-DE" ()
+  ;; I := VD:VE.
+  %point-de
+  (ld i %point-de-address)
+  (save vd ve)
+  (bytes #xF0 #x00)
+  %point-de-address
+  (bytes 0 0)
+  (ret))
+
+(define-routine "%HEAP-P" ()
+  ;; VF := 1 if V0:V1 points into the heap, and 0 if it is NIL or points
+  ;; at a constant in the ROM. Changes VC.
+  %heap-p
+  (ld vc (:high %heap-start))
+  (se v0 vc)
+  (jp %heap-p-high)
+  (ld vc (:low %heap-start))
+  (subn vc v1)
+  (ret)
+  %heap-p-high
+  (subn vc v0)
+  (ret))
+
+(define-routine "%BUMP" ()
+  ;; Take VD:VE bytes from the pointer that moves up: the block into V0:V1.
+  ;; If there is no room, stop, and show how many bytes were wanted.
+  %bump
+  (ld i %heap-top)
+  (ld v1 [i])
+  (ld i #.(+ +scratch-memory+ 6))
+  (ld [i] v1)
+  (add v1 ve)
+  (add v0 vf)
+  (se vf 0)
+  (jp %out-of-memory)
+  (add v0 vd)
+  (se vf 0)
+  (jp %out-of-memory)
+  (ld i %heap-top)
+  (ld [i] v1)
+  (ld i #.(+ +scratch-memory+ 6))
+  (ld v1 [i])
+  (ret)
+  %heap-top
+  (bytes (:high %heap-start) (:low %heap-start))
+  %out-of-memory
+  (cls)
+  (ld v0 0)
+  (ld v1 0)
+  (ld vc vd)
+  (shr vc vc) (shr vc vc) (shr vc vc) (shr vc vc)
+  (ld f vc)
+  (drw v0 v1 5)
+  (add v0 5)
+  (ld vc 15)
+  (and vc vd)
+  (ld f vc)
+  (drw v0 v1 5)
+  (add v0 5)
+  (ld vc ve)
+  (shr vc vc) (shr vc vc) (shr vc vc) (shr vc vc)
+  (ld f vc)
+  (drw v0 v1 5)
+  (add v0 5)
+  (ld vc 15)
+  (and vc ve)
+  (ld f vc)
+  (drw v0 v1 5)
+  %halted
+  (jp %halted))
+
+(defun call-entry (routine label)
+  "Call LABEL, which is a way into ROUTINE."
+  (use-routine routine)
+  (pushnew routine (fn-uses *fn*) :test #'string=)
+  (emit 'call label))
+
+(defun label (control &rest arguments)
+  (intern (apply #'format nil control arguments) '#:xo-lisp))
+
+;;; --- Blocks of each size ------------------------------------------------
+
+(defun head-routine (size)
+  "The two bytes that hold the first free block of SIZE bytes."
+  (ensure-routine (format nil "%HEAD-~D" size) 0 '()
+                  (list (label "%HEAD-~D" size) '(bytes 0 0))))
+
+(defun alloc-routine (size)
+  "The routine that gives a block of SIZE bytes, in V0:V1."
+  (let ((head (label "%HEAD-~D" size))
+        (new (label "%ALLOC-~D-NEW" size)))
+    (ensure-routine
+     (format nil "%ALLOC-~D" size) 2 (list "%POINT" "%BUMP" (head-routine size))
+     `(,(label "%ALLOC-~D" size)
+       (ld i ,head)
+       (ld v1 [i])
+       (ld vc v0)
+       (or vc v1)
+       (sne vc 0)
+       (jp ,new)
+       ;; Take the first of the list, which holds the address of the next.
+       (call %point)
+       (ld vd v0)
+       (ld ve v1)
+       (ld v1 [i])
+       (ld i ,head)
+       (ld [i] v1)
+       (ld v0 vd)
+       (ld v1 ve)
+       (ret)
+       ,new
+       (ld vd ,(byte-of size :high))
+       (ld ve ,(byte-of size :low))
+       (jp %bump)))))
+
+(defun give-back (size)
+  "The forms that put the block at VD:VE first in the list for SIZE."
+  (let ((head (label "%HEAD-~D" size)))
+    `((ld i ,head)
+      (ld v1 [i])
+      (call %point-de)
+      (ld [i] v1)
+      (ld i ,head)
+      (save vd ve))))
+
+(defun free-block-routine (size)
+  "The routine that gives back the block of SIZE bytes at V0:V1."
+  (ensure-routine
+   (format nil "%FREE-BLOCK-~D" size) 2 (list "%POINT-DE" (head-routine size))
+   `(,(label "%FREE-BLOCK-~D" size)
+     (ld vd v0)
+     (ld ve v1)
+     ,@(give-back size)
+     (ret))))
+
+;;; --- Freeing a value and all it owns ------------------------------------
+
+(defvar *freeing* '() "The types whose freeing is being written.")
+
+(defun free-routine (type)
+  "The routine that frees the value of TYPE at V0:V1 and all that it owns.
+It does nothing for NIL, or for a constant in the ROM."
+  (let* ((type (resolve type))
+         (key (list :free type))
+         (table (program-routines *program*)))
+    (or (gethash key table)
+        (progn
+          (when (member type *freeing* :test #'equal)
+            (refuse 'malformed-form nil
+                    "A value of the type ~A can own another of the same type, ~
+                     and freeing such a type is not built yet."
+                    (type-words type)))
+          (let* ((*freeing* (cons type *freeing*))
+                 (name (format nil "%FREE-~D" (incf (program-labels *program*)))))
+            (multiple-value-bind (depth needs forms) (free-forms type name)
+              (ensure-routine name depth needs forms))
+            (setf (gethash key table) name))))))
+
+(defgeneric free-forms-of (kind type name)
+  (:documentation "The depth, the routines needed and the forms of the
+routine called NAME that frees a value of TYPE, whose first word is KIND."))
+
+(defun free-forms (type name) (free-forms-of (first type) type name))
+
+(defmethod free-forms-of ((kind (eql :list)) type name)
+  (let* ((element (second type))
+         (inner (and (owned-type-p element) (free-routine element)))
+         (loop (label "~A-LOOP" name))
+         (cell (label "~A-CELL" name))
+         (next (label "~A-NEXT" name)))
+    (values
+     (+ 1 (if inner (routine-depth inner) 1))
+     (append (list "%HEAP-P" "%POINT" "%POINT-DE" (head-routine 4))
+             (and inner (list inner)))
+     `(,(label "~A" name)
+       ,loop
+       (call %heap-p)
+       (sne vf 0)
+       (ret)
+       (call %point)
+       ,@(when inner
+           ;; Free what the car owns, keeping the cell meanwhile.
+           `((ld i ,cell)
+             (ld [i] v1)
+             (call %repoint)
+             (ld v1 [i])
+             (call ,(routine-label inner))
+             (ld i ,cell)
+             (ld v1 [i])
+             (call %point)))
+       (ld vd v0)
+       (ld ve v1)
+       (ld vf 2)
+       (add i vf)
+       (ld v1 [i])
+       (ld i ,next)
+       (ld [i] v1)
+       ,@(give-back 4)
+       (ld i ,next)
+       (ld v1 [i])
+       (jp ,loop)
+       ,cell
+       (bytes 0 0)
+       ,next
+       (bytes 0 0)))))
+
+(defun gen-release (node)
+  (let ((var (release-var node)))
+    (load-var var)
+    (call-routine (free-routine (var-type var)))))
+
+(defun clear-var (var)
+  "Make VAR NIL, leaving V0 and V1 as they are."
+  (let ((registers (var-registers var)))
+    (cond (registers (dolist (register registers) (emit 'ld (v register) 0)))
+          (t (emit 'ld (v +vd+) 0)
+             (emit 'ld (v +ve+) 0)
+             (emit 'ld 'i (var-address var))
+             (emit 'save (v +vd+) (v +ve+))))))
+
+;;; --- Cons cells ---------------------------------------------------------
+;;;
+;;; Four bytes: the car, then the cdr, each of 16 bits. A number of 8 bits
+;;; is in the second byte of its slot.
+
+(defun point () (call-routine "%POINT"))
+(defun repoint () (call-entry "%POINT" '%repoint))
+
+(defun offset-i (offset)
+  (unless (zerop offset)
+    (emit 'ld 'vf offset)
+    (emit 'add 'i 'vf)))
+
+(defun load-slot (size)
+  "The slot at I, into V0 or V0:V1."
+  (emit 'ld (v 1) '[i])
+  (when (= size 1) (emit 'ld (v 0) (v 1))))
+
+(defun store-slot (node offset)
+  "Put the simple NODE in the slot at OFFSET from where %POINT last pointed."
+  (let ((registers (cond ((= 2 (node-size node)) (fetch node 2))
+                         (t (if (zerop (node-size node))
+                                (emit 'ld (v +ve+) 0)
+                                (fetch node 1 :copy t))
+                            (emit 'ld (v +vd+) 0)
+                            (list +vd+ +ve+)))))
+    (repoint)
+    (offset-i offset)
+    (emit 'save (v (first registers)) (v (second registers)))))
+
+(defun gen-cons (node)
+  (destructuring-bind (car cdr) (primitive-arguments node)
+    (call-routine (alloc-routine 4))
+    (point)
+    (store-slot car 0)
+    (store-slot cdr 2)
+    (emit 'ld 'i '%point-address)
+    (emit 'ld (v 1) '[i])))
+
+(defun gen-slot-reader (offset)
+  (lambda (node)
+    (gen (first (primitive-arguments node)))
+    (point)
+    (offset-i offset)
+    (load-slot (node-size node))))
+
+(defun gen-slot-writer (offset)
+  (lambda (node)
+    (destructuring-bind (cell value) (primitive-arguments node)
+      (when (owned-type-p (node-type value))
+        ;; What was there is owned by the cell, and goes.
+        (gen cell)
+        (point)
+        (offset-i offset)
+        (emit 'ld (v 1) '[i])
+        (call-routine (free-routine (node-type value))))
+      (gen cell)
+      (point)
+      (store-slot value offset))))
+
+(defun gen-pop (node)
+  (let ((var (reference-var (first (primitive-arguments node))))
+        (kept (+ +scratch-memory+ 4)))
+    (load-var var)
+    (point)
+    (offset-i 2)
+    (emit 'ld (v 1) '[i])
+    (store-var var)
+    (repoint)
+    (emit 'ld (v 1) '[i])
+    (emit 'ld 'i kept)
+    (emit 'ld '[i] (v 1))
+    (emit 'ld 'i '%point-address)
+    (emit 'ld (v 1) '[i])
+    (call-routine "%HEAP-P")
+    (emit 'se 'vf 0)
+    (call-routine (free-block-routine 4))
+    (emit 'ld 'i kept)
+    (load-slot (node-size node))))
+
+(defun list-of (node)
+  "The type of the elements of NODE, which is made a list."
+  (let ((element (make-tvar)))
+    (unify (list :list element) (node-type node) (node-form node))
+    element))
+
+(define-primitive "CONS" (2)
+  :typer (lambda (node)
+           (destructuring-bind (car cdr) (primitive-arguments node)
+             (unify (list-of cdr) (node-type car) (node-form car))
+             (setf (node-type node) (node-type cdr))))
+  :generator #'gen-cons
+  :hold-all-p t
+  :takes '(:take)
+  :gives :fresh
+  :pure-p t)
+
+(define-primitive "CAR" (1)
+  :typer (lambda (node)
+           (setf (node-type node) (list-of (first (primitive-arguments node)))))
+  :generator (gen-slot-reader 0)
+  :gives :borrow
+  :pure-p t)
+
+(define-primitive "CDR" (1)
+  :typer (lambda (node)
+           (list-of (first (primitive-arguments node)))
+           (setf (node-type node) (node-type (first (primitive-arguments node)))))
+  :generator (gen-slot-reader 2)
+  :gives :borrow
+  :pure-p t)
+
+(define-primitive "%SET-CAR" (2)
+  :typer (lambda (node)
+           (destructuring-bind (cell value) (primitive-arguments node)
+             (unify (list-of cell) (node-type value) (node-form value))
+             (setf (node-type node) :void)))
+  :generator (gen-slot-writer 0)
+  :hold-all-p t
+  :takes '(:mutate :take))
+
+(define-primitive "%SET-CDR" (2)
+  :typer (lambda (node)
+           (destructuring-bind (cell value) (primitive-arguments node)
+             (list-of cell)
+             (unify (node-type cell) (node-type value) (node-form value))
+             (setf (node-type node) :void)))
+  :generator (gen-slot-writer 2)
+  :hold-all-p t
+  :takes '(:mutate :take))
+
+(define-primitive "%POP" (1)
+  :typer (lambda (node)
+           (let ((place (first (primitive-arguments node))))
+             (unless (reference-p place)
+               (refuse 'malformed-form (node-form node)
+                       "POP takes a variable that holds a list."))
+             (setf (var-assigned-p (reference-var place)) t)
+             (setf (node-type node) (list-of place))))
+  :generator #'gen-pop
+  :takes '(:pop)
+  :gives :fresh)
+
+(define-setter car (cell) (value) `(%set-car ,cell ,value))
+(define-setter cdr (cell) (value) `(%set-cdr ,cell ,value))
+
+(define-macro list (&rest items)
+  (if items `(cons ,(first items) (list ,@(rest items))) nil))
+(define-macro first (list) `(car ,list))
+(define-macro rest (list) `(cdr ,list))
+(define-macro second (list) `(car (cdr ,list)))
+(define-macro third (list) `(car (cdr (cdr ,list))))
+(define-macro cadr (list) `(car (cdr ,list)))
+(define-macro cddr (list) `(cdr (cdr ,list)))
+(define-macro endp (list) `(not ,list))
+(define-macro consp (list) `(not (not ,list)))
+(define-macro pop (place) `(%pop ,place))
+(define-macro push (item place)
+  (if (symbolp place)
+      `(setq ,place (cons ,item (move ,place)))
+      (refuse 'malformed-form `(push ,item ,place)
+              "PUSH takes a variable to push on to.")))
+
+;;; --- Lists that are written out: constants in the ROM -------------------
+
+(defun convert-quoted (thing form)
+  (unless (and (listp thing) (proper-list-p thing))
+    (refuse 'malformed-form form
+            "Only numbers, and lists of them, can be quoted so far."))
+  (let ((element (make-tvar))
+        (next '(0 0))
+        (first nil))
+    (dolist (item (reverse thing))
+      (let ((label (make-label "Q"))
+            (slot (cond ((integerp item)
+                         (unify element (make-integer-tvar item) form)
+                         (list (byte-of item :high) (byte-of item :low)))
+                        ((listp item)
+                         (let ((inner (convert-quoted item form)))
+                           (unify element (node-type inner) form)
+                           (if (address-p inner)
+                               (list (list :high (address-label inner))
+                                     (list :low (address-label inner)))
+                               (list 0 0))))
+                        (t (refuse 'malformed-form form
+                                   "~S can't be in a quoted list so far." item)))))
+        (push (cons label (append slot next)) (program-data *program*))
+        (setf next (list (list :high label) (list :low label))
+              first label)))
+    (if first
+        (make-address :label first :type (list :list element) :form form)
+        (nil-node form))))

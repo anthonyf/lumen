@@ -27,14 +27,26 @@ needs forms). DEPTH is how many calls deep it goes, itself counted.")
 (defmacro define-routine (name (&key (depth 1) needs) &body forms)
   `(setf (gethash ,name *routines*) (list ,depth ',needs ',forms)))
 
-(defun routine-depth (name) (first (gethash name *routines*)))
+(defun routine (name)
+  (or (gethash name *routines*)
+      (gethash name (program-routines *program*))
+      (error "There is no routine ~A." name)))
+
+(defun routine-depth (name) (first (routine name)))
+
+(defun ensure-routine (name depth needs forms)
+  "Have a routine made for this program alone, such as one for a size of
+block or a type."
+  (unless (gethash name (program-routines *program*))
+    (setf (gethash name (program-routines *program*)) (list depth needs forms)))
+  name)
 
 (defun routine-label (name) (intern name '#:xo-lisp))
 
 (defun use-routine (name)
   (unless (member name *used* :test #'string=)
     (push name *used*)
-    (mapc #'use-routine (second (gethash name *routines*)))))
+    (mapc #'use-routine (second (routine name)))))
 
 (defun call-routine (name)
   "Call the routine NAME, and see that the program has it."
@@ -277,7 +289,10 @@ V0 and V1 are left alone."
        (if (var-alias var) (gen (var-alias var)) (load-var var))))
     (moved
      (let ((var (moved-var node)))
-       (if (var-alias var) (gen (var-alias var)) (load-var var))))
+       (cond ((var-alias var) (gen (var-alias var)))
+             (t (load-var var)
+                ;; What is moved is gone from the variable.
+                (when (owned-type-p (var-type var)) (clear-var var))))))
     (assignment
      (gen (assignment-value node))
      (store-var (assignment-var node)))
