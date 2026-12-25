@@ -347,6 +347,12 @@ you keep them."
                         (failure '((ld i (long . 512))) :platform :xo-chip))
                 (search "(ld i long)"
                         (failure '((ld i (long 1 2))) :platform :xo-chip))))
+    (check "a long list of bytes is taken, and a list that goes round is refused"
+           (and (= 3000 (length (chip8:assemble
+                                 (list (cons 'bytes (make-list 3000 :initial-element 7))))))
+                (let ((round (list 'bytes 1 2 3)))
+                  (setf (cdr (last round)) (cdr round))
+                  (search "neither" (failure (list round))))))
     (check "a label too far for an instruction is said to be so, not to be missing"
            (and (search "TARGET is at #x1000"
                         (failure '(target (jp target)) :start #x1000))
