@@ -12,13 +12,15 @@
       rom)))
 
 (defun run (path &rest options
-            &key (platform :chip-8) speed paused (debugger t) (keypad t)
+            &key (platform :chip-8) speed paused (debugger t) (keypad t) colors
             &allow-other-keys)
   "Run the ROM at PATH. PLATFORM is :CHIP-8, :SUPER-CHIP or :XO-CHIP. SPEED
 is in instructions per sixtieth of a second, and is what suits the platform
 if it isn't given. PAUSED starts the program stopped at its first
 instruction. DEBUGGER and KEYPAD say whether those are shown at first; the
-L and K keys show and hide them. Other options go to LUMEN/GL:RUN."
+L and K keys show and hide them. COLORS are four for the program's screen,
+each as \"#rrggbb\": dark, the first plane, the second, and both. Other
+options go to LUMEN/GL:RUN."
   (let ((session (make-instance 'chip8:session :platform platform :speed speed
                                                :paused paused))
         (options (copy-list options)))
@@ -27,8 +29,11 @@ L and K keys show and hide them. Other options go to LUMEN/GL:RUN."
     (remf options :paused)
     (remf options :debugger)
     (remf options :keypad)
+    (remf options :colors)
     (chip8:load-program session (read-rom path) (pathname-name path))
-    (apply #'lumen/gl:run (make-instance 'chip8/game:emulator :session session
-                                               :debugger debugger
-                                               :keypad keypad)
-           (append options '(:title "CHIP-8" :width 968 :height 584)))))
+    (let ((game (make-instance 'chip8/game:emulator :session session
+                                                    :debugger debugger
+                                                    :keypad keypad)))
+      (chip8/game:set-colors game colors)
+      (apply #'lumen/gl:run game
+             (append options '(:title "CHIP-8" :width 968 :height 584))))))

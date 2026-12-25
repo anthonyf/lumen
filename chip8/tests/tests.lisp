@@ -644,6 +644,20 @@ you keep them."
           (check "K hides the keypad, and then a tap there is no key"
                  (and (not (chip8/game:emulator-keypad-p game))
                       (not (chip8:key-down-p machine 1))))
+          (check "a color is read from #RRGGBB, and from nothing else"
+                 (and (equal '(1f0 0f0 0.2f0) (chip8/game:parse-color "#ff0033"))
+                      (notany #'chip8/game:parse-color
+                              '("ff0033" "#ff003" "#ff003g" "red" nil 7))))
+          (check "a program's four colors are taken for its screen"
+                 (and (chip8/game:set-colors game '("#000000" "#ffffff" "#ff0000" "#00ff00"))
+                      (equal '(1f0 0f0 0f0)
+                             (aref (chip8/game:emulator-colors game) 2))))
+          (check "anything but four colors gives the emulator's own back"
+                 (and (not (chip8/game:set-colors game '("#000000" "#ffffff" "red" "#00ff00")))
+                      (null (chip8/game:emulator-colors game))
+                      (progn (chip8/game:set-colors game '("#000000" "#ffffff" "#ff0000" "#00ff00"))
+                             (not (chip8/game:set-colors game nil)))
+                      (null (chip8/game:emulator-colors game))))
           (check "with neither, the game's screen is all there is"
                  (multiple-value-bind (width height) (chip8/game::view-size game)
                    (and (= 272 width) (= 162 height))))

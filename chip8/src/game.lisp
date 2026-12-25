@@ -15,7 +15,8 @@
 (defpackage #:chip8/game
   (:use #:cl #:lumen)
   (:export #:emulator #:emulator-session
-           #:emulator-debugging-p #:emulator-keypad-p))
+           #:emulator-debugging-p #:emulator-keypad-p
+           #:emulator-colors #:set-colors #:parse-color))
 (in-package #:chip8/game)
 
 (defclass emulator (game)
@@ -28,6 +29,9 @@
    ;; Whether the screen is tall, so that the debugger goes under the game.
    (portrait :initform nil :accessor emulator-portrait-p)
    (font :accessor emulator-font)
+   ;; The program's own four colors for its screen, as *PLANES* has them, or
+   ;; NIL for those.
+   (colors :initform nil :accessor emulator-colors)
    ;; The sounds made so far: the beep under :BEEP, and each of a program's
    ;; own under the 16 bytes of its pattern, as a list.
    (sounds :initform (make-hash-table :test #'equal) :reader emulator-sounds)
@@ -370,13 +374,36 @@ second, and lit in both.")
                x y width height :size size
                :face (if down *lit* *key*) :ink (if down *dark* *text*)))
 
-(defun draw-screen (machine)
+(defun parse-color (text)
+  "The color that TEXT names as #RRGGBB, or NIL if it doesn't."
+  (and (stringp text)
+       (= 7 (length text))
+       (char= #\# (char text 0))
+       (every (lambda (char) (digit-char-p char 16)) (subseq text 1))
+       (loop for start from 1 below 7 by 2
+             collect (/ (parse-integer text :start start :end (+ start 2)
+                                            :radix 16)
+                        255f0))))
+
+(defun set-colors (game colors)
+  "Draw GAME's screen in COLORS: four of them, each as #RRGGBB, for a pixel
+that is dark, lit in the first plane, lit in the second, and lit in both. With
+anything else, draw it in the emulator's own. Says whether COLORS were taken."
+  (let ((parsed (and (listp colors) (mapcar #'parse-color colors))))
+    (setf (emulator-colors game)
+          (and (= 4 (length parsed))
+               (every #'identity parsed)
+               (coerce parsed 'vector)))
+    (and (emulator-colors game) t)))
+
+(defun draw-screen (game machine)
   "The machine's screen, in the 256 by 128 units set aside for it. A pixel
 is 4 units, or 2 on the 128 by 64 screen."
   (let* ((width (chip8:machine-width machine))
          (height (chip8:machine-height machine))
-         (size (/ 256f0 width)))
-    (rect +margin+ +screen-top+ 256 128 *dark*)
+         (size (/ 256f0 width))
+         (colors (or (emulator-colors game) *planes*)))
+    (rect +margin+ +screen-top+ 256 128 (aref colors 0))
     ;; One rectangle for each run of pixels of one color in a row.
     (dotimes (y height)
       (let ((x 0))
@@ -390,7 +417,7 @@ is 4 units, or 2 on the 128 by 64 screen."
                      (rect (+ +margin+ (* size start))
                            (+ +screen-top+ (* size y))
                            (* size (- x start)) size
-                           (aref *planes* color)))))))))
+                           (aref colors color)))))))))
 
 (defun draw-needs (session)
   "Over the screen, say that the program is for another platform, with a
@@ -479,7 +506,7 @@ text there is room for."
              (chip8:platform-title (chip8:session-platform session)))
          264 12 (if (chip8:machine-fault machine) *alarm* *dim*)
          :align :right)
-    (draw-screen machine)
+    (draw-screen game machine)
     (when (chip8:session-needs session) (draw-needs session))
     (draw-controls game)
     (multiple-value-bind (left top lines) (debugger-place game)
