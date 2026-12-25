@@ -1,0 +1,89 @@
+# XO-Lisp: what is to come
+
+What is wanted of the language and has not been started. What the compiler
+does today, and what of the design it leaves out, is at the end of
+[lisp-design.md](lisp-design.md), under "What exists".
+
+## Maps
+
+A map from keys to values, as a hash table is in Common Lisp. The language
+has arrays, lists and structures to build one from, and no library that
+does.
+
+It has to be light. The machine has 64K of memory, and data and the heap
+can lie anywhere in it, but code has to fit below 4K, and every routine a
+map needs is code. The heap has free lists by size and never puts blocks
+back together. What is to be thought through:
+
+- **How it is kept.** The lightest is a table of a fixed size in one array,
+  with the key hashed to a place and the next free place taken when that one
+  is full. Nothing is allocated for an entry, and nothing is freed until the
+  table is. A table that grows means allocating a larger array and putting
+  every entry in again; the old array then goes on the free list of its
+  size, where only another of that size can use it.
+- **What a key can be.** Numbers of 8 and 16 bits to begin with, hashed with
+  a shift and an exclusive-or. Strings wait for strings.
+- **What an array can hold.** Arrays hold only numbers today, so a table of
+  pointers needs arrays of pointers first, or two arrays side by side.
+- **One definition for every type.** The list functions are inline so that
+  one definition serves lists of any type. A map's functions would be the
+  same, or a macro would write the functions for each type of map.
+- **Ownership.** Looking a key up should give the value itself where it is
+  a number. Where it is a pointer, what is given is lent, and the table
+  can't be changed while it is held.
+- **How it is written.** `gethash`, `(setf gethash)` and `remhash` as in
+  Common Lisp, if they can mean the same.
+
+## Association lists
+
+A list of pairs, each a key and its value, with `acons` to add one and
+`assoc` to find one. It is the lightest map there is, and enough for a
+handful of entries: a first step before hashing.
+
+It is to be built, and built so that it sits well with ownership, with
+tests of each of these:
+
+- **Who owns what.** The variable owns the list, the list its pairs, and a
+  pair a value that is a pointer. Freeing the list frees all of it.
+- **Adding.** `(setq table (acons key value (move table)))` moves the old
+  list into the new one, as `cons` does today. A `push`-like form should
+  say it shorter.
+- **Finding.** `assoc` gives the pair, which is part of the list: it is
+  lent, and the list can't be changed or given up while the pair is held.
+  That is the shape the checker already refuses for a cursor into a list,
+  so the tests are to show both that it is refused when the list is changed
+  meanwhile, and that the ordinary uses are taken: look up, read, let go,
+  then change.
+- **Finding a number.** A form that gives the value itself, with one to
+  give when the key isn't there, borrows nothing and needs no care.
+- **Changing a value in place**, with `(setf (cdr (assoc ...)))` or a form
+  of its own, where the list may be changed.
+- **Taking one out**, which frees the pair and what it owns.
+- **A pair needs a type.** A cons of a key and a value is not a list of one
+  type of thing, which is what lists are today. A pair may want to be a
+  structure of two fields, or the language a type for a cons of two types.
+
+## A repository of its own
+
+XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
+Lumen is a game engine: neither has to do with the other's purpose.
+Everything under `chip8/` is to move to a repository of its own.
+
+What the move has to settle:
+
+- **How it reaches Lumen.** The machine, the assembler and the compiler
+  (`chip8`, `chip8/lisp`) use nothing of Lumen. The window, the browser
+  page and the gallery (`chip8/game`, `chip8/desktop`, `chip8/web`) are
+  built on it, so the new repository needs Lumen from outside: as a git
+  submodule, or fetched when it is built.
+- **The history.** Whether the commits that touched `chip8/` go with it.
+- **The checks and the page.** The tests run from Lumen's workflow, and the
+  gallery is published from Lumen's Pages: both move, and the address of
+  the page changes.
+- **What stays.** Lumen's `setup.lisp` and its workflows stop naming
+  `chip8`.
+
+## Later
+
+- **An editor in the browser** that compiles XO-Lisp and plays the ROM in
+  the emulator.
