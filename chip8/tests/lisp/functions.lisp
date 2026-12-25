@@ -374,6 +374,14 @@
       (funcall f n n))
     (defun main () (call-it #'add 3)))
    xo-lisp:type-mismatch)
+  ("a function given where the declared type takes a number"
+   ((declaim (inline call-it ignore-it))
+    (defun ignore-it (x) 1)
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f #'ignore-it))
+    (defun main () (call-it #'ignore-it)))
+   xo-lisp:type-mismatch)
   ("a function type whose arguments are not a list"
    (let ((a 1)) (declare (type (function 8) a)) 3)
    xo-lisp:malformed-form)
