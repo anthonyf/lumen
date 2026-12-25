@@ -1,6 +1,8 @@
 ;;;; ASM, sprites, the screen, the keys, the timers and the rest of the machine.
 (in-package #:xo-lisp/tests)
 
+(tests-of "machine")
+
 (define-run-tests
   ("asm leaves its value in V0"         (the (unsigned-byte 8) (asm (ld v0 42))) 42)
   ("asm reads a variable by its name"   (let ((x 5)) (the (unsigned-byte 8) (asm (ld v0 x) (add v0 x)))) 10)
@@ -24,15 +26,21 @@
    (progn (wait 3) (delay-timer))
    0)
   ("random of a power of two is under it"
-   (let ((most 0))
-     (dotimes (i 100) (let ((r (random 8))) (when (> r most) (setq most r))))
+   (let ((most 0) (least 255))
+     (dotimes (i 100)
+       (let ((r (random 8)))
+         (when (> r most) (setq most r))
+         (when (< r least) (setq least r))))
      ;; And it is not the same number every time.
-     (if (and (< most 8) (> most 0)) 1 0))
+     (if (and (< most 8) (< least most)) 1 0))
    1)
   ("random of any other number is under it too"
-   (let ((most 0))
-     (dotimes (i 100) (let ((r (random 6))) (when (> r most) (setq most r))))
-     (if (and (< most 6) (> most 0)) 1 0))
+   (let ((most 0) (least 255))
+     (dotimes (i 100)
+       (let ((r (random 6)))
+         (when (> r most) (setq most r))
+         (when (< r least) (setq least r))))
+     (if (and (< most 6) (< least most)) 1 0))
    1)
   ("draw says whether it hit something"
    ((defsprite dot "#.......")
