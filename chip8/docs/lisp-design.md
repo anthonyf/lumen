@@ -170,7 +170,7 @@ functions written in the language with `asm`, each an instruction or two, in
 a library that comes with it. A call to one compiles to those instructions
 and no more.
 
-**Proposed.** In `asm`, the name of a variable is written where a register
+**Decided.** In `asm`, the name of a variable is written where a register
 goes, and the compiler puts in the register that holds it, loading the
 variable into one first if it lives in memory:
 
