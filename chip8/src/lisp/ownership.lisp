@@ -32,6 +32,10 @@
         ((eq b :none) a)
         ((and (eq a :fresh) (eq b :fresh)) :fresh)
         ((and (consp a) (consp b)) (cons :borrow (union (rest a) (rest b))))
+        ;; While the classes are still being worked out, a branch that seems
+        ;; to borrow may yet turn out to own, and what is given this has to
+        ;; own in any case. It is looked at again after.
+        (*working* :fresh)
         (t (refuse 'move-missing form
                    "One branch here owns its value and the other only borrows ~
                     one, so there is no saying whether it is to be freed. Make ~
@@ -84,10 +88,13 @@ it is what the round before made it."
   (let ((parameter-p (eq (var-kind var) :parameter)))
     (if (and parameter-p (eq (var-ownership var) :owned))
         :owner
-        (let ((roots (and parameter-p (list var))))
+        (let ((roots (and parameter-p (list var)))
+              (owner-p nil))
+          ;; Every source is looked at, even once one is found to be fresh,
+          ;; so that each variable it depends on is worked out in this round.
           (dolist (source (append (and (var-init var) (list (var-init var)))
                                   (gethash var *sources*))
-                          (cons :borrow roots))
+                          (if owner-p :owner (cons :borrow roots)))
             (let ((kind (kind-of source)))
               (cond ((and (eq kind :fresh) parameter-p)
                      (refuse 'borrow-conflict (node-form source)
@@ -98,7 +105,7 @@ it is what the round before made it."
                               the function is meant to keep it."
                              (var-name var) (var-name var)
                              :about (var-name var)))
-                    ((eq kind :fresh) (return :owner))
+                    ((eq kind :fresh) (setf owner-p t))
                     ((consp kind) (setf roots (union roots (rest kind)))))))))))
 
 (defun fn-kind (fn)
@@ -243,19 +250,23 @@ or from a place where the state was MOVED and SURELY."
 ;;; variable is given decides whether it owns.
 
 (defvar *ending-with* nil
-  "A LET -> the variables of the LETs round it that end where it does,
-since it is their last form.")
+  "A LET -> the LET round it that ends where it does, since it is that
+one's last form.")
 
-(defun note-last (node vars)
-  "NODE is the last thing in the scope of VARS. Note that of each LET that
-is, in its turn, the last thing in NODE."
+(defun note-last (node outer)
+  "NODE is the last thing in the LET that is OUTER. Note that of each LET
+that NODE in its turn ends with."
   (typecase node
-    (series (note-last (first (last (series-forms node))) vars))
-    (conditional (note-last (conditional-then node) vars)
-                 (note-last (conditional-else node) vars))
-    (binding (setf (gethash node *ending-with*)
-                   (union vars (gethash node *ending-with*)))
-             (note-last (binding-body node) vars))))
+    (series (note-last (first (last (series-forms node))) outer))
+    (conditional (note-last (conditional-then node) outer)
+                 (note-last (conditional-else node) outer))
+    (binding (setf (gethash node *ending-with*) outer))))
+
+(defun ending-with (node)
+  "The variables of the LETs round NODE that end where NODE does."
+  (loop for outer = (gethash node *ending-with*) then (gethash outer *ending-with*)
+        while outer
+        append (binding-vars outer)))
 
 (defun give-values (fn)
   "Move, in FN's body, each variable that is the value of the scope it ends
@@ -264,7 +275,7 @@ with: of its LET, or of FN if it is a parameter."
   (walk (lambda (node)
           (when (binding-p node)
             (give-last node (binding-vars node))
-            (note-last (binding-body node) (binding-vars node))))
+            (note-last (binding-body node) node)))
         (fn-body fn)))
 
 (defun check-outlived (owners scope form)
@@ -277,7 +288,7 @@ about to be freed."
                              (rest (var-class borrower)))))
         (when owner
           (refuse 'borrow-outlives form
-                  "~:[What this gives~;~:*~A still holds~] part of what ~A ~
+                  "~:[What this gives is~;~:*~A still holds~] part of what ~A ~
                    owns, which is freed here. ~A has to last as long as ~
                    that is used."
                   ;; A variable the compiler made has no name to show.
@@ -289,7 +300,7 @@ about to be freed."
   "NODE is a binding whose body has been checked. Free what OWNERS own when
 it ends, and refuse a value that borrows from them."
   ;; A borrower whose own scope ends here too is done with.
-  (let ((done (gethash node *ending-with*)))
+  (let ((done (ending-with node)))
     (check-outlived owners
                     (remove-if (lambda (entry) (member (second entry) done)) *scope*)
                     (node-form node)))

@@ -1302,6 +1302,39 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
         total)))
    21 4))
 
+(define-heap-tests
+  ("a list taken out of a variable and put back, or another put in its place"
+   ((defun body (c)
+      (let ((acc nil))
+        (dotimes (i 3)
+          (let ((old (move acc)))
+            (setq acc (if (= i c) (move old) (list i 7)))))
+        (if acc (car acc) 9)))
+    (defun main () (+ (body 0) (body 1) (body 5))))
+   6 16)
+  ("lists moved round three variables, whatever order they are bound in"
+   (let* ((w nil) (x nil) (v nil))
+     (setq w (list 1 2 3))
+     (setq v (move w))
+     (setq x (move v))
+     (setq w (list 4))
+     (setq x (move w))
+     (setq w (move x))
+     (car w))
+   4 16))
+
+(define-refusal-tests
+  ("a let that only looks like a block still wants its move written"
+   (let ((x (list 1 2 3)) (n 0))
+     (let ((r (list 0)))
+       (tagbody
+        top
+          (setq n (+ n 1))
+          (when (< n 3) (go top))
+          (setq r x))
+       (move r)))
+   xo-lisp:move-missing x))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
