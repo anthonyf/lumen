@@ -331,9 +331,62 @@ can't. The heap depends on this: see "The heap". Its elements are laid out one a
 piece of memory, with no pointers between them. The elements can be integers,
 or structures, which are then stored in the array itself and not pointed to.
 
-**Proposed.** Structures with named fields. On their own they live on the
-heap, and a cons holds a pointer to one; in an array they are stored in place.
-How they are defined, and their fields read and set, is open.
+#### Structures
+
+**Decided.** A structure is defined with `defstruct`, as in Common Lisp. Each
+field has a name, the value it starts with, and its type, written the way
+Common Lisp writes them:
+
+```lisp
+(defstruct player
+  (x 0 :type (unsigned-byte 8))
+  (y 0 :type (unsigned-byte 8))
+  (score 0 :type (unsigned-byte 16))
+  (items nil :type list))
+```
+
+`defstruct` is a macro, and makes:
+
+- **a type**, `player`;
+- **a constructor**, `make-player`, which takes each field by name and uses
+  the starting value for any left out. The names are settled where the call
+  is compiled, as for any `&key`:
+
+  ```lisp
+  (make-player :x 10 :score 500)
+  ```
+
+- **a function to read each field**, `player-x`, `player-y` and so on, which
+  `setf` can set through:
+
+  ```lisp
+  (player-x p)
+  (setf (player-x p) 20)
+  (incf (player-score p) 10)
+  ```
+
+**Decided.** The fields are laid out one after another in the order they
+are written, with no gaps: a byte for a number of 8 bits, two for a number
+of 16 bits or a pointer. `player` above is six bytes. The size is known
+when the program is compiled, as the heap needs.
+
+On its own a structure lives on the heap, and a cons holds a pointer to it.
+In an array, structures are stored in place.
+
+**Proposed.**
+
+- Reading and setting a field are inline, and compile to a load or a store
+  at a fixed distance from the start of the structure.
+- A structure owns what its fields point to, and that is freed with it.
+- Setting a field needs the structure to be owned, or borrowed as `mutable`.
+  Borrowing what a field points to borrows the whole structure, as with an
+  element of an array.
+- A field's type can be left off where the starting value tells it.
+
+**Open.** What else of Common Lisp's `defstruct` to have: `copy-player`,
+which has to say what happens to what the fields own, and `:include`, to
+build one structure on another. There is no `player-p`: the type of every
+value is known when the program is compiled, so there is nothing to ask.
 
 **Decided.** A string is an array of bytes. It may have its own type name, so
 that the compiler knows which functions draw text, but it is laid out as a
