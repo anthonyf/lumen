@@ -36,6 +36,18 @@
    ((defun f (a b) (declare (type (signed-byte 16) a b)) (floor a b))
     (defun main () (f 7 -2)))
    xo-lisp:not-built)
+  ("a SETF function name with nothing after SETF"
+   (let ((f (function (setf)))) 0)
+   xo-lisp:malformed-form nil "doesn't name a function")
+  ("a SETF function name of a number"
+   (let ((f (function (setf 3)))) 0)
+   xo-lisp:malformed-form nil "doesn't name a function")
+  ("a SETF function name with too much in it"
+   (let ((f (function (setf car extra)))) 0)
+   xo-lisp:malformed-form nil "doesn't name a function")
+  ("a LAMBDA in FUNCTION with no list of parameters"
+   (let ((f (function (lambda 42)))) 0)
+   xo-lisp:malformed-form nil "doesn't name a function")
   ("a function kept as a value is of that kind"
    (let ((f (lambda (x) x))) (funcall f 1))
    xo-lisp:not-built)
