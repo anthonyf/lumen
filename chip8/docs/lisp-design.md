@@ -1844,9 +1844,15 @@ These were settled in the building, and none has been agreed:
   value, changes, pops or moves among the global variables is noted, with
   what the functions it calls do, and a call is refused if what is lent to
   it, or held by a variable in scope where it is made, is part of one of
-  those. It is worked out for whole functions, so a call is refused even
-  if the function would only change the variable on a path it doesn't
-  take, or after it is done with what it was lent.
+  those. So is giving part of a global variable to a function to change,
+  if that function borrows from the variable by name while it changes what
+  it was given. Putting a number where a number was frees nothing, and is
+  no change in this sense: a score can be kept in the structure whose list
+  is being gone through. It is worked out for whole functions, so a call is
+  refused even if the function would only change the variable on a path it
+  doesn't take, or after it is done with what it was lent; and adding to
+  the front of a global list counts as changing it, though nothing is
+  freed.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.

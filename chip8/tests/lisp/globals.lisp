@@ -42,12 +42,68 @@
         (two (cdr xs) (progn (setq ys (list 7 7)) (car ys))))))
    9 24))
 
+(define-heap-tests
+  ("a global given to be changed, to a function that holds nothing of it by name"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p) (declare (mutable p)) (setf (cdr p) nil) 0)
+    (defun main () (cut *xs*) (car *xs*)))
+   1 12)
+  ("a number put in a global while it is gone through"
+   ;; Nothing is freed by it, so the borrow is none the worse.
+   ((defvar *xs* (list 1 2 3))
+    (defun bump () (setf (car *xs*) (+ 1 (car *xs*))) 0)
+    (defun main () (dolist (e *xs*) (bump)) (car *xs*)))
+   4 12)
+  ("a score kept in the structure whose list is gone through"
+   ((defstruct enemy (hp 3 :type (unsigned-byte 8)))
+    (defstruct game
+      (score 0 :type (unsigned-byte 8))
+      (enemies nil :type (list enemy)))
+    (defvar *game* (make-game :enemies (list (make-enemy))))
+    (defun tally (e)
+      (setf (game-score *game*) (+ (enemy-hp e) (game-score *game*)))
+      0)
+    (defun main ()
+      (dolist (e (game-enemies *game*)) (tally e))
+      (game-score *game*)))
+   3 9))
+
 (define-refusal-tests
+  ("a global given to be changed, to a function that borrows from it by name"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p)
+      (declare (mutable p))
+      (let ((q (cdr *xs*))) (setf (cdr p) nil) (car q)))
+    (defun main () (cut *xs*)))
+   xo-lisp:borrow-conflict *xs* "given to CUT here to be changed")
+  ("the same, where the function that borrows gives it on to be changed"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p) (declare (mutable p)) (setf (cdr p) nil) 0)
+    (defun between (p)
+      (declare (mutable p))
+      (let ((q (cdr *xs*))) (cut p) (car q)))
+    (defun main () (between *xs*)))
+   xo-lisp:borrow-conflict *xs*)
+  ("the same, where the function that borrows is called by the one given it"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p)
+      (declare (mutable p))
+      (let ((q (cdr *xs*))) (setf (cdr p) nil) (car q)))
+    (defun between (p) (declare (mutable p)) (cut p))
+    (defun main () (between *xs*)))
+   xo-lisp:borrow-conflict *xs*)
+  ("a later argument's call that renews a global, defined after its caller"
+   ;; It is said of the call, in the caller.
+   ((defvar *xs* (list 1 2 3))
+    (defun two (a b) (+ (car a) (car b)))
+    (defun main () (two (cdr *xs*) (helper)))
+    (defun helper () (setq *xs* (list 7 7 7)) (list 4)))
+   xo-lisp:borrow-conflict *xs* "HELPER, which is called")
   ("a global lent to a function that gives it a new value"
    ((defvar *xs* (list 1 2 3))
     (defun renew (xs) (setq *xs* (list 7 7 7)) (car (cdr xs)))
     (defun main () (renew *xs*)))
-   xo-lisp:borrow-conflict *xs* "RENEW may give it a new value")
+   xo-lisp:borrow-conflict *xs* "is lent to RENEW here")
   ("part of a global lent to a function that gives the global a new value"
    ((defvar *xs* (list 1 2 3))
     (defun renew (xs) (setq *xs* (list 7 7 7)) (car xs))
@@ -58,12 +114,12 @@
     (defun renew (xs) (setq *xs* (list 7 7 7)) (car (cdr xs)))
     (defun between (ys) (renew ys))
     (defun main () (between *xs*)))
-   xo-lisp:borrow-conflict *xs* "BETWEEN may give it a new value")
+   xo-lisp:borrow-conflict *xs* "is lent to BETWEEN here")
   ("a variable that borrows from a global, across a call that renews the global"
    ((defvar *xs* (list 1 2 3))
     (defun renew () (setq *xs* (list 7 7 7)) 0)
     (defun main () (let ((p (cdr *xs*))) (renew) (car p))))
-   xo-lisp:borrow-conflict *xs*)
+   xo-lisp:borrow-conflict *xs* "still borrows from *XS*")
   ("what a function gave back of a global, across a call that renews the global"
    ((defvar *xs* (list 1 2 3))
     (defun part () (cdr *xs*))
