@@ -350,8 +350,21 @@ A sprite drawn with `1`, `2` and `3` has two planes. Its bytes are laid out
 as the machine reads them: all the rows of the first plane, then all the rows
 of the second.
 
-The kind of a sprite is part of its type, so the function that draws one
-knows how many rows it has, whether it is large, and which planes it needs.
+**Decided.** The kind of a sprite is part of its type: how many rows it has,
+whether it is large, and whether it has one plane or two. `defsprite` works
+the kind out from the drawing, and the compiler carries it with the type
+wherever the sprite goes: a name, a variable, an argument, an array.
+
+`draw` reads the kind from the type of the sprite it is given, and becomes
+the instructions for that kind: the number of rows, a large draw or not, and
+the planes. Nothing about the kind is passed or looked up as the program
+runs.
+
+**Decided.** The sprites that one variable or one array can hold are all of
+one kind, and a program that mixes kinds in one is refused. The number of
+rows is held in the draw instruction itself, so it can't come from a value
+worked out as the program runs. The frames of an animation that differ in
+height are made the same by adding dark rows.
 
 #### Sounds
 
@@ -980,8 +993,8 @@ three bytes, ready for `draw-digit`.
 
 **Open.**
 
-- How a function such as `draw` reads the kind of sprite from its type, to
-  choose its instructions.
+- How the body of `draw` is written so as to read the number of rows and the
+  rest of the kind from the type. That it does is decided: see "Sprites".
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
 - The sixteen flags that outlast the program, `LD R, Vx` and `LD Vx, R`,
