@@ -144,9 +144,10 @@ Lisp, where `(unsigned-byte 16)` is a list like any other:
     (widen 200 type)))
 ```
 
-Today the type that `coerce` and `make-array` take has to be written out,
-quoted, where the call is, because the compiler reads it to know what
-code to write. That is why the compiler converts those two itself, where
+Today the type that `coerce` and `make-array` take has to be written out
+where the call is, because the compiler reads it to know what code to
+write: `coerce` wants it quoted, and `make-array` takes it quoted or not.
+Neither takes it from a variable. That is why the compiler converts those two itself, where
 it would rather have them be functions like any other.
 
 Common Lisp works a type out when the program runs. Here it would still
