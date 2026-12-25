@@ -1690,7 +1690,9 @@ leaves one branch, a call to an inline function has no `CALL`, `draw` of a
 six-row sprite is three instructions, a program of one plane has no `PLANE`.
 These check a property of the output, such as that no `CALL` is in it, and
 not the output byte for byte, which would break at every improvement of the
-compiler.
+compiler. (The record of what every test's program compiles to, in
+`roms.sexp`, is another thing: it is there to show what a change altered,
+and is written again when the output is meant to change.)
 
 **Leaves memory as it was.** After a run, everything allocated should be
 free again. Other tests of this kind: a tail call that goes round a
@@ -1760,9 +1762,16 @@ test is adding a line:
   `(xo-lisp:compile-program forms)` takes a list of definitions and gives
   the bytes of a ROM; `tools/xo-lisp.lisp` does it for a file. The program
   begins in `main`, and ends when `main` returns.
-- Its tests, `tests/lisp-tests.lisp`, which are tables: programs that are
+- Its tests, in `tests/lisp/`, which are tables: programs that are
   run with no window and must leave a value, a heap of a given size or a
   screen, and programs that must be refused with a given condition.
+  Apart from those, every program a test compiles is compared byte for
+  byte with what it compiled to when `tests/lisp/roms.sexp` was written, so
+  that a change meant to leave the compiler's output alone can be seen to.
+  After a change that is meant to alter it, or after a test that compiles
+  a program is added, taken out or given another name, with the system
+  `chip8/lisp/tests` loaded, `(xo-lisp/tests:record-roms)`
+  writes the file again, and its diff shows which programs changed.
 - `examples/snake.lisp`, a game written in it.
 
 ### What the compiler does
