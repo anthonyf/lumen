@@ -195,6 +195,24 @@ kept, and NIL is the value."
       (dolist (callee (raw-calls (fn-body fn)))
         (convert-reachable callee seen)))))
 
+(defun finish-function-values (seen)
+  "Convert the functions that are kept as values, which nothing may call by
+name, and write the functions that call them. Gives back those."
+  ;; Converting one may keep another.
+  (loop for waiting = (remove-if #'fn-converted-p
+                                 (mapcar #'car (program-taken *program*)))
+        while waiting
+        do (dolist (fn waiting)
+             (guarded (convert-reachable fn seen))))
+  (loop for (type fn form) in (reverse (program-dispatchers *program*))
+        do (guarded
+             (write-dispatcher type fn form)
+             (setf (fn-converted-p fn) nil)
+             (convert-function fn)
+             (dolist (callee (raw-calls (fn-body fn)))
+               (convert-reachable callee seen)))
+        when (fn-body fn) collect fn))
+
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
 where that can be."
@@ -336,11 +354,15 @@ goes, and NIL comes back if there is no MAIN yet."
       ;; is found whether or not it is called.
       (dolist (fn written)
         (guarded (convert-function fn)))
-      (let ((seen (list nil)))
-        (dolist (fn (if start (cons start written) written))
-          (guarded (convert-reachable fn seen))))
-      (let ((converted (append (and start (list start))
-                               (remove-if-not #'fn-body functions))))
+      (let* ((seen (list nil))
+             (dispatchers
+               (progn
+                 (dolist (fn (if start (cons start written) written))
+                   (guarded (convert-reachable fn seen)))
+                 (finish-function-values seen)))
+             (converted (append (and start (list start))
+                                (remove-if-not #'fn-body functions)
+                                dispatchers)))
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))

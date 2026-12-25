@@ -748,6 +748,110 @@ function it is put in place in do not."
                                        :type (var-type var))
                       (make-jump :label (third record) :form form)))))))
 
+;;; --- Functions kept as values -------------------------------------------
+;;;
+;;; A function that is kept, in a variable or a field, is a number: which
+;;; of the functions the program keeps it is. A call through one goes to a
+;;; function the compiler writes for each type of function, which looks at
+;;; the number and calls the function it stands for, as its last thing.
+;;; Everything else is then as for any call: where arguments go, what is
+;;; lent, how deep calls nest, and that nothing is entered twice.
+
+(defun function-value (fn form)
+  "The node for FN kept as a value."
+  (when (consp (fn-name fn))
+    (not-built form "Functions that SETF calls, kept as values, are"))
+  (when (or (fn-optional fn) (fn-key fn))
+    (not-built form "Functions with &OPTIONAL or &KEY, kept as values, are"))
+  (dolist (parameter (fn-parameters fn))
+    (when (eq (var-ownership parameter) :owned)
+      (not-built form "Functions that keep what they are given, kept as values, are")))
+  (let ((entry (or (assoc fn (program-taken *program*))
+                   (first (push (cons fn (1+ (length (program-taken *program*))))
+                                (program-taken *program*))))))
+    (when (> (cdr entry) 255)
+      (refuse 'too-many form "A program can keep 255 functions as values."
+              :limit 255 :count (cdr entry)))
+    (constant (cdr entry)
+              (list :function (mapcar #'var-type (fn-parameters fn)) (fn-result fn))
+              form)))
+
+(defun dispatcher (type form)
+  "The function that calls whichever function of TYPE it is given."
+  (or (second (assoc type (program-dispatchers *program*) :test #'equal))
+      ;; Its body waits until every function that is kept is known, so it
+      ;; is not to be converted before.
+      (let* ((fn (make-fn :name (make-symbol "FUNCALL") :label (make-label "D")
+                          :place *place* :result (third type) :converted-p t))
+             (which (make-var :name (make-symbol "FUNCTION") :kind :parameter
+                              :fn fn :type :u8)))
+        (setf (fn-required fn)
+              (cons which
+                    (loop for each in (second type)
+                          for i from 1
+                          collect (make-var :name (make-symbol (format nil "ARGUMENT-~D" i))
+                                            :kind :parameter :fn fn :type each))))
+        (push (list type fn form) (program-dispatchers *program*))
+        fn)))
+
+(defun call-value (function arguments form)
+  "The call of what FUNCTION comes to, a function kept as a value."
+  (let* ((called (convert function))
+         (type (settled-type (node-type called))))
+    (unless (and (consp type) (eq (first type) :function))
+      (refuse 'type-mismatch form
+              "What is called here is ~A, and has to be known to be a function ~
+               and what it takes: say its type, as in ~
+               (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) name))."
+              (type-words (node-type called))
+              :found (type-words (node-type called))))
+    (unless (= (length arguments) (length (second type)))
+      (refuse 'malformed-form form
+              "A function of this type takes ~D argument~:P, and is given ~D."
+              (length (second type)) (length arguments)))
+    (let ((fn (dispatcher type form))
+          (nodes (mapcar #'convert arguments)))
+      (loop for node in nodes
+            for parameter in (rest (fn-parameters fn))
+            do (unify (var-type parameter) (node-type node) (node-form node)))
+      (make-call :fn fn :arguments (cons called nodes) :form form
+                 :type (fn-result fn)))))
+
+(defun write-dispatcher (type fn form)
+  "Give FN, the dispatcher of TYPE, its body: a call of each function of
+that type the program keeps, chosen by its number."
+  (let* ((which (first (fn-parameters fn)))
+         (arguments (rest (fn-parameters fn)))
+         (kept (loop for (each . number) in (reverse (program-taken *program*))
+                     when (equal type
+                                 (settled-type
+                                  (list :function
+                                        (mapcar #'var-type (fn-parameters each))
+                                        (fn-result each))))
+                       collect (cons each number))))
+    (unless kept
+      (let ((*definition* nil))
+        (refuse 'unknown-function form
+                "Nothing of the type ~A is ever kept by the program, so there ~
+                 is nothing this could call."
+                (type-words type))))
+    ;; What any of them may change, a call through a value may change.
+    (loop for argument in arguments
+          for i from 0
+          do (when (some (lambda (entry)
+                           (eq :mutable (var-ownership (nth i (fn-parameters (car entry))))))
+                         kept)
+               (setf (var-ownership argument) :mutable)))
+    (labels ((call (entry)
+               `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments)))
+             (choose (kept)
+               (if (rest kept)
+                   `(if (= ,(var-name which) ,(cdr (first kept)))
+                        ,(call (first kept))
+                        ,(choose (rest kept)))
+                   (call (first kept)))))
+      (setf (fn-source fn) (list (choose kept))))))
+
 (define-special "FUNCALL" (form context)
   (unless (rest form)
     (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
@@ -756,13 +860,9 @@ function it is put in place in do not."
     (when (or (null function) (eq function t)
               (not (or (symbolp function) (consp function))))
       (refuse 'malformed-form form "~S is not a function." function))
-    (unless (function-form-p function)
-      (refuse 'not-built form
-              "A function can be called this way only where the compiler can ~
-               see which it is: written here as #'name or a LAMBDA, or given ~
-               to a function that is declared inline. Functions kept as ~
-               values are not built yet."))
-    (destructuring-bind (target vars tags blocks functions inlining) (capture function)
+    (if (not (function-form-p function))
+        (call-value function arguments form)
+        (destructuring-bind (target vars tags blocks functions inlining) (capture function)
       (if (symbolp target)
           (convert (cons target arguments) context)
           (with-parts (parameters &rest body) ((rest target) form)
@@ -793,16 +893,24 @@ function it is put in place in do not."
                   (if new
                       (make-binding :vars new :body node :form form
                                     :type (node-type node))
-                      node)))))))))
+                      node))))))))))
 
 (define-special "FUNCTION" (form context)
   (with-parts (name) ((rest form) form)
     (unless (or (and name (symbolp name))
                 (and (consp name) (named-p (first name) "SETF" "LAMBDA")))
-      (refuse 'malformed-form form "~S doesn't name a function." name)))
-  (refuse 'not-built form
-          "A function can't be kept as a value yet. It can be given to a ~
-           function that is declared inline, which puts it in place."))
+      (refuse 'malformed-form form "~S doesn't name a function." name))
+    (if (symbolp name)
+        (let ((fn (or (gethash name (program-functions *program*))
+                      (known (program-functions *program*) name))))
+          (unless fn
+            (refuse 'unknown-function form "There is no function ~A." name
+                    :about name))
+          (function-value fn form))
+        (refuse 'not-built form
+                "Only a function with a name can be kept as a value yet. A ~
+                 LAMBDA can be given to a function that is declared inline, ~
+                 which puts it in place."))))
 
 (define-special "LAMBDA" (form context)
   (with-parts (parameters &rest body) ((rest form) form)
