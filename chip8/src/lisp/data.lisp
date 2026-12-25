@@ -11,7 +11,7 @@
   (max 2 bytes))
 
 (define-definer "DEFSTRUCT" (form library-p)
-  (destructuring-bind (name &rest fields) (rest form)
+  (with-parts (name &rest fields) ((rest form) form)
     (unless (and name (symbolp name))
       (refuse 'malformed-form form "DEFSTRUCT takes a name, then fields."))
     (when (stringp (first fields)) (pop fields))
@@ -78,7 +78,7 @@
         (refuse 'unknown-name form "~A has no field ~A." struct-name field-name))))
 
 (define-special "%MAKE-STRUCT" (form context)
-  (destructuring-bind (name &rest values) (rest form)
+  (with-parts (name &rest values) ((rest form) form)
     (let* ((info (gethash name (program-structs *program*)))
            (nodes (mapcar #'convert values)))
       (loop for node in nodes
@@ -88,7 +88,7 @@
                       :type (list :struct name)))))
 
 (define-special "%FIELD" (form context)
-  (destructuring-bind (name field-name value) (rest form)
+  (with-parts (name field-name value) ((rest form) form)
     (let ((field (find-field name field-name form)))
       (let ((node (convert value)))
         (unify (list :struct name) (node-type node) (node-form node))
@@ -96,7 +96,7 @@
                         :type (second field))))))
 
 (define-special "%SET-FIELD" (form context)
-  (destructuring-bind (name field-name structure value) (rest form)
+  (with-parts (name field-name structure value) ((rest form) form)
     (let ((field (find-field name field-name form)))
       (let ((structure (convert structure))
             (value (convert value)))
@@ -209,7 +209,7 @@ where %POINT last pointed."
   (* (third type) (type-size (second type))))
 
 (define-special "MAKE-ARRAY" (form context)
-  (destructuring-bind (size &key (initial-element 0) element-type) (rest form)
+  (with-parts (size &key (initial-element 0) element-type) ((rest form) form)
     (let ((size (if (and (consp size) (named-p (first size) "QUOTE"))
                     (second size)
                     size)))
@@ -316,7 +316,7 @@ where %POINT last pointed."
 (define-setter aref (array index) (value) `(%set-aref ,array ,index ,value))
 
 (define-special "ARRAY-LENGTH" (form context)
-  (destructuring-bind (array) (rest form)
+  (with-parts (array) ((rest form) form)
     (let ((count (third (array-of (convert array)))))
       (constant count (make-integer-tvar count) form))))
 
@@ -367,7 +367,7 @@ planes."
               count planes))))
 
 (define-definer ("DEFSPRITE" :kind "VALUE") (form library-p)
-  (destructuring-bind (name &rest rows) (rest form)
+  (with-parts (name &rest rows) ((rest form) form)
     (unless (and name (symbolp name) rows)
       (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
     (let ((*definition* name))

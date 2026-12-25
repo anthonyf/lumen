@@ -30,3 +30,21 @@
     (again)
     (defun main () 1))
    xo-lisp:malformed-form))
+
+(define-refusal-tests
+  ("what the design has and the compiler doesn't yet is its own kind of refusal"
+   ((defun f (a b) (declare (type (signed-byte 16) a b)) (floor a b))
+    (defun main () (f 7 -2)))
+   xo-lisp:not-built)
+  ("a function kept as a value is of that kind"
+   (let ((f (lambda (x) x))) (funcall f 1))
+   xo-lisp:not-built)
+  ("a let with a binding of three parts"
+   (let ((x 1 2)) x)
+   xo-lisp:malformed-form)
+  ("a parameter with a default and more"
+   ((defun f (&optional (a 1 2 3)) a) (defun main () (f)))
+   xo-lisp:malformed-form)
+  ("a sprite type with too many parts"
+   ((defun f (s) (declare (type (sprite 8 1 1) s)) 0) (defun main () 0))
+   xo-lisp:malformed-form))

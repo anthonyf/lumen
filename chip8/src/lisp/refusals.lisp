@@ -1,0 +1,123 @@
+;;;; What a program is refused with: the conditions, each a kind of
+;;;; XO-LISP-ERROR, and REFUSE, which every refusal goes through.
+(in-package #:xo-lisp)
+
+;;; --- What a program is refused with -------------------------------------
+
+(defvar *definition* nil
+  "The name of the definition being compiled, for a refusal to carry.")
+
+(defvar *place* nil
+  "Where the definition being compiled was written, if that is known.")
+
+(defvar *within* nil
+  "The innermost form, of those that are lists, that is being looked at. A
+refusal about a name alone carries it, so that the editor has a place to
+go to: only a list can be found again in the file.")
+
+(define-condition xo-lisp-error (error)
+  ((form :initarg :form :initform nil :reader refusal-form)
+   (definition :initarg :definition :initform nil :reader refusal-definition)
+   (place :initarg :place :initform nil :reader refusal-place)
+   (about :initarg :about :initform nil :reader refusal-about)
+   (within :initarg :within :initform nil :reader refusal-within)
+   (message :initarg :message :initform "" :reader refusal-message))
+  (:report (lambda (condition stream)
+             (let ((*print-circle* t) (*print-pretty* nil))
+               (format stream "~@[In ~A~]~@[, in ~A~]~:[~;: ~]~A~@[~%  ~S~]"
+                       (refusal-definition condition)
+                       (and (refusal-definition condition)
+                            (first (refusal-place condition)))
+                       (refusal-definition condition)
+                       (refusal-message condition)
+                       (refusal-form condition))))))
+
+(defvar *refusal-keys* '(:about)
+  "The keywords that REFUSE takes for the slots of what it signals.")
+
+(defmacro define-refusals (&body classes)
+  "Each of CLASSES is (name documentation slot ...), a kind of XO-LISP-ERROR,
+or ((name parent) documentation slot ...), a kind of PARENT. A slot is
+(name reader), and REFUSE takes a keyword of its name."
+  `(progn
+     ,@(loop for (name-and-parent documentation . slots) in classes
+             for (name parent) = (if (consp name-and-parent)
+                                     name-and-parent
+                                     (list name-and-parent 'xo-lisp-error))
+             for keys = (loop for (slot) in slots
+                              collect (intern (symbol-name slot) :keyword))
+             collect `(define-condition ,name (,parent)
+                        ,(loop for (slot reader) in slots
+                               for key in keys
+                               collect `(,slot :initarg ,key :initform nil
+                                               :reader ,reader))
+                        (:documentation ,documentation))
+             collect `(setf *refusal-keys* (union *refusal-keys* ',keys)))))
+
+(define-refusals
+  (malformed-form "A form is not written as the language has it.")
+  ((not-built malformed-form)
+   "A form is of the design, and the compiler doesn't take it yet.")
+  (unknown-name "A variable or function is not defined.")
+  ((unknown-function unknown-name)
+   "A function is not defined. In a file that is still being written it may
+be, further on.")
+  (type-mismatch "A value is not of the type wanted."
+   (wanted mismatch-wanted) (found mismatch-found))
+  (used-after-move "A variable is used after it was moved."
+   (moved-at moved-at))
+  (borrow-conflict "Something is changed, moved or freed while it is borrowed."
+   (borrower conflict-borrower))
+  (move-missing "An owned parameter is given a value without MOVE.")
+  (borrow-outlives "A borrow would outlast what it borrows.")
+  (recursion "A function could be entered while it waits."
+   (calls recursion-loop))
+  (calls-too-deep "The longest chain of calls is more than the machine holds."
+   (chain calls-chain))
+  (not-constant "A number that goes into an instruction is not known when compiled.")
+  (too-many "A limit of the design is passed."
+   (limit too-many-limit) (count too-many-count))
+  (too-big "The program, or a part kept together, doesn't fit.")
+  (missing-character "A string has a character its font lacks.")
+  (bad-assembly "The assembler refused what an ASM form came to."
+   (cause bad-assembly-cause)))
+
+(defun refuse (class form control &rest arguments)
+  "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
+and after them can come keywords for the slots of CLASS."
+  (let* ((cut (position-if (lambda (argument) (member argument *refusal-keys*))
+                           arguments))
+         (for-message (if cut (subseq arguments 0 cut) arguments))
+         (initargs (and cut (subseq arguments cut))))
+    (apply #'error class
+           :form form :definition *definition* :place *place*
+           :within *within*
+           :message (apply #'format nil control for-message)
+           initargs)))
+
+(defun not-built (form what)
+  "Refuse FORM, which is of the design and not yet of the compiler. WHAT
+names it and ends in is or are."
+  (refuse 'not-built form "~A not built yet." what))
+
+;;; --- Taking a form apart ------------------------------------------------
+
+(defun refuse-parts (whole)
+  (refuse 'malformed-form whole
+          "~:[This~;~:*~A~] is not written with the parts it takes."
+          (and (consp whole) (symbolp (first whole)) (first whole))))
+
+(defmacro with-parts (lambda-list (parts whole) &body body)
+  "Bind LAMBDA-LIST to PARTS as DESTRUCTURING-BIND does, for BODY. PARTS are
+of WHOLE, a form of the program: if they are not what LAMBDA-LIST wants,
+that is a mistake in the program, and WHOLE is refused. Only the taking
+apart is watched: what goes wrong in BODY is BODY's own."
+  (let ((declarations (loop while (and (consp (first body))
+                                       (eq (first (first body)) 'declare))
+                            collect (pop body))))
+    `(funcall
+      (handler-case (destructuring-bind ,lambda-list ,parts
+                      ,@declarations
+                      (lambda () ,@body))
+        (xo-lisp-error (condition) (error condition))
+        (error () (refuse-parts ,whole))))))
