@@ -24,6 +24,11 @@ there is no sound, or none yet, as on a page that nobody has tapped.")
 started. Nothing happens if it isn't playing.")
   (:method (backend sound) (declare (ignore backend sound)) nil))
 
+(defgeneric tune-sound (backend sound pitch)
+  (:documentation "Change the pitch of SOUND where it is playing, without
+starting it again: it carries on from where it was.")
+  (:method (backend sound pitch) (declare (ignore backend sound pitch)) nil))
+
 (defgeneric free-sound (backend sound)
   (:documentation "Stop SOUND and give back what it takes. It can't be played
 again. For a game that makes sounds as it goes: one that makes a few at the

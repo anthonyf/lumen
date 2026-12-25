@@ -291,6 +291,11 @@ for a timer of 1."
                       (chip8:machine-pitch machine))))
           ((> frames 1) '(:beep . 64)))))
 
+(defun pitch-rate (pitch)
+  "How many times faster than at 64 a sound is played at PITCH: 48 steps are
+an octave."
+  (expt 2f0 (/ (- pitch 64) 48f0)))
+
 (defun sound-named (game backend name)
   "The sound that GAME keeps under NAME, made if it wasn't. NIL for silence."
   (multiple-value-bind (sound made) (gethash name (emulator-sounds game))
@@ -306,7 +311,14 @@ for a timer of 1."
   "Make the machine's sound for as long as its sound timer says. Stop when
 the program does: when it is paused, starts again, stops at a fault, or
 clears the timer. Start again when the program changes the sound."
-  (let ((heard (heard-now (emulator-machine game) running)))
+  (let ((heard (heard-now (emulator-machine game) running))
+        (was (emulator-heard game)))
+    (when (and heard was (emulator-beeping game)
+               (equal (car heard) (car was))
+               (/= (cdr heard) (cdr was)))
+      ;; Only the pitch is new: the pattern carries on from where it was.
+      (tune-sound backend (emulator-beeping game) (pitch-rate (cdr heard)))
+      (setf (emulator-heard game) heard))
     (unless (equal heard (emulator-heard game))
       (when (emulator-beeping game)
         (stop-sound backend (emulator-beeping game)))
@@ -319,8 +331,7 @@ clears the timer. Start again when the program changes the sound."
           ;; may still be sounding then. Silence needs no starting.
           (when (or (null sound)
                     (play-sound backend sound :volume 0.25f0 :loop t
-                                ;; 48 steps of pitch are an octave.
-                                :pitch (expt 2f0 (/ (- (cdr heard) 64) 48f0))))
+                                :pitch (pitch-rate (cdr heard))))
             (setf (emulator-heard game) heard
                   (emulator-beeping game) sound)))))))
 

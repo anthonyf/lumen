@@ -90,6 +90,7 @@ you keep them."
    (beeps :initform 0 :accessor beeps)
    (stops :initform 0 :accessor stops)
    (freed :initform 0 :accessor freed)
+   (tuned :initform '() :accessor tuned) ; the pitches set while playing
    (deaf :initform nil :accessor deaf)  ; as a page is before it is tapped
    (played :initform nil :accessor played))) ; the last: (sound pitch loop)
 (defmethod lumen:make-sound ((b fake-backend) samples) samples)
@@ -98,6 +99,8 @@ you keep them."
   (unless (deaf b)
     (setf (played b) (list sound pitch loop))
     (incf (beeps b))))
+(defmethod lumen:tune-sound ((b fake-backend) sound pitch)
+  (push pitch (tuned b)))
 (defmethod lumen:free-sound ((b fake-backend) sound)
   (incf (freed b)))
 (defmethod lumen:stop-sound ((b fake-backend) sound)
@@ -708,6 +711,26 @@ you keep them."
                         (every #'plusp (subseq sound 0 5))
                         (every #'minusp (subseq sound 6 700))
                         (plusp (aref sound 706))))))
+        ;; I = 20E; AUDIO; V0 = 3C; ST = V0; V1 = 40; PITCH V1; then a
+        ;; pitch of 70 and back to the loop that waits.
+        (chip8:load-program session
+                            (concatenate 'vector
+                                         #(#xA2 #x12 #xF0 #x02 #x60 #x3C #xF0 #x18
+                                           #x61 #x40 #xF1 #x3A #x61 #x70 #xF1 #x3A
+                                           #x12 #x10 #x80 #x00)
+                                         (make-array 16 :initial-element 0))
+                            "PITCH")
+        (setf (chip8:session-paused-p session) nil
+              (chip8:session-speed session) 6) ; as far as the first PITCH
+        (lumen:frame game backend lumen:+step+)
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (setf (tuned backend) '())
+          (lumen:frame game backend lumen:+step+)
+          (check "a new pitch alone changes the sound where it plays, without starting it again"
+                 (and (= beeps (beeps backend))
+                      (= stops (stops backend))
+                      (equal '(2f0) (tuned backend)))))
         ;; The same, with I at the pattern of nothing.
         (chip8:load-program session
                             (concatenate 'vector

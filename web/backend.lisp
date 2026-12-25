@@ -398,6 +398,12 @@
     (setf (web-sound-playing sound) '()))
   nil)
 
+(defmethod tune-sound ((backend web-backend) sound pitch)
+  (when sound
+    (dolist (playing (web-sound-playing sound))
+      (js:set (js:get (car playing) "playbackRate") "value" pitch)))
+  nil)
+
 (defmethod free-sound ((backend web-backend) sound)
   (when sound
     (stop-sound backend sound)
