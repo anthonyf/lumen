@@ -122,8 +122,13 @@ read: that is not the same as a program having changed."
       (with-open-file (stream (roms-path))
         ;; It is read as what it is, a list of strings, and nothing in it runs.
         (let ((recorded (with-standard-io-syntax
-                          (let ((*read-eval* nil)) (read stream)))))
+                          (let ((*read-eval* nil))
+                            (prog1 (read stream)
+                              (unless (eq stream (read stream nil stream))
+                                (error "there is more in it than one list")))))))
           (unless (and (listp recorded)
+                       ;; a list that comes to an end
+                       (ignore-errors (list-length recorded))
                        (every (lambda (entry)
                                 (typep entry '(cons string (cons string null))))
                               recorded))
@@ -201,12 +206,16 @@ another run going on in this Lisp doesn't change them."
     (when (plusp *failures*)
       (error "~D test~:P failed, so nothing was recorded. Run the tests to see ~
               which." *failures*))
-    (with-open-file (stream (roms-path) :direction :output :if-exists :supersede)
-      (with-standard-io-syntax
-        (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
-                        ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
-        (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
-        (format stream ")~%")))
+    ;; It is written beside the record and put in its place whole, so that
+    ;; a run that is stopped, or read meanwhile, never leaves half of one.
+    (let ((beside (make-pathname :type "new" :defaults (roms-path))))
+      (with-open-file (stream beside :direction :output :if-exists :supersede)
+        (with-standard-io-syntax
+          (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
+                          ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
+          (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
+          (format stream ")~%")))
+      (rename-file beside (roms-path)))
     (format t "~D programs recorded.~%" (length *roms*))))
 
 ;;; --- Running a program --------------------------------------------------
