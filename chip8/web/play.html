@@ -145,12 +145,15 @@
         document.getElementById('about').textContent = `${about}\n${keyboard}`;
       }
     }
-    // A key pressed in the panel is for the panel: to scroll it, or to follow
-    // a link. The emulator, which listens on the window, is not to take it.
-    // With the panel shut, its button may still have the focus: then only
-    // the keys that open it are its own, and the rest are the game's.
-    document.querySelector('details').addEventListener('keydown', (event) => {
-      if (event.currentTarget.open || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    // A key pressed in the open panel is for the panel: to scroll it, or to
+    // follow a link. The emulator, which listens on the window, is not to
+    // take it. Elsewhere in the row, a button or the shut panel's may have
+    // the focus: then only the keys that press it are its own, and the rest
+    // are the game's.
+    document.getElementById('bar').addEventListener('keydown', (event) => {
+      const panel = document.querySelector('details');
+      const inPanel = panel.open && panel.contains(event.target);
+      if (inPanel || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
     });
     // A file of your own gets none of the listed program's speed or quirks,
     // and the platform that the address says. That comes after the load, as
@@ -168,11 +171,23 @@
       if (file) loadFile(Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0)), file.name);
       else say('That file is gone: choose it again from the gallery.');
     }
+    // A file chosen here goes the same way as one from the gallery: into the
+    // tab's storage, and to this page again. So it is still the program
+    // after the machine or the speed is changed, and it is shown as a file
+    // of your own is, not as the game that was running.
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
-      // Only once it was read, as until then the old program is still on.
-      if (file) loadFile(new Uint8Array(await file.arrayBuffer()), file.name);
-      document.querySelector('details').open = false;
+      if (!file) return;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (bytes.length > 65536) throw new Error('it is too big to be a CHIP-8 ROM');
+        let data = '';
+        for (const byte of bytes) data += String.fromCharCode(byte);
+        sessionStorage.setItem('chip8.file', JSON.stringify({ name: file.name, data: btoa(data) }));
+        location.href = '?' + new URLSearchParams({ platform: now.platform, speed: now.speed, file: '1' });
+      } catch (error) {
+        say(`${file.name} could not be opened: ${error.message}`);
+      }
     };
 
     // What is shown besides the game's screen. A game starts with only the
@@ -197,16 +212,21 @@
       show(name, kept === null ? usual : kept === '1', false);
       document.getElementById(name).onclick = (event) => {
         show(name, !globalThis.chip8Shown(name), true);
-        event.currentTarget.blur();   // or Space would press it again
+        // A click leaves the keys to the game, or Space would press the
+        // button again. Pressed with a key, the button keeps the focus,
+        // for Tab to go on from.
+        if (event.detail) event.currentTarget.blur();
       };
     }
-    // The L and K keys show and hide them too, in the emulator itself.
-    addEventListener('keyup', () => {
+    // The L and K keys show and hide them too, in the emulator itself, at
+    // its next update. So look a moment after any key.
+    function follow() {
       for (const name of Object.keys(shown)) {
         const on = Boolean(globalThis.chip8Shown(name));
         if (String(on) !== document.getElementById(name).getAttribute('aria-pressed')) show(name, on, true);
       }
-    });
+    }
+    for (const type of ['keydown', 'keyup']) addEventListener(type, () => setTimeout(follow, 150));
   } catch (error) {
     info.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
     throw error;

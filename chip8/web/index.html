@@ -82,18 +82,7 @@
     // The scrolling test has nothing for the original CHIP-8.
     card('roms', rom, rom, '', text, rom === '8-scrolling' ? { rom, platform: 'xo-chip' } : { rom });
 
-  // The emulator page gives each of these the speed and quirks it was
-  // written for.
   const info = document.getElementById('info');
-  try {
-    const response = await fetch('roms/xo-chip/programs.json');
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    for (const program of await response.json())
-      card('programs', program.id, program.title, program.authors.join(' and '), program.desc,
-           { rom: `xo-chip/${program.id}`, platform: 'xo-chip' });
-  } catch (error) {
-    info.textContent = `The programs could not be listed: ${error.message}`;
-  }
 
   // A file can't be in an address, so it waits where the emulator page
   // looks for it. That holds for this tab only.
@@ -111,5 +100,18 @@
       info.textContent = `${file.name} could not be opened: ${error.message}`;
     }
   };
+
+  // Listing the programs waits for a download, so it comes last: opening a
+  // file doesn't need it. The emulator page gives each of these the speed
+  // and quirks it was written for.
+  try {
+    const response = await fetch('roms/xo-chip/programs.json');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    for (const program of await response.json())
+      card('programs', program.id, program.title, program.authors.join(' and '), program.desc,
+           { rom: `xo-chip/${program.id}`, platform: 'xo-chip' });
+  } catch (error) {
+    info.textContent = `The programs could not be listed: ${error.message}`;
+  }
 </script>
 </html>
