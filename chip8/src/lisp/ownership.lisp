@@ -36,6 +36,16 @@
 (defvar *lendings* '()
   "(called held form definition place) for each call made while something
 of a global variable is borrowed: HELD is those variables.")
+(defvar *parameter-holds* nil
+  "parameter -> the global variables that are borrowed from in its function
+while what the parameter was lent is changed. What it was lent may be part
+of one of them.")
+(defvar *parameter-passes* '()
+  "(parameter . other): what PARAMETER was lent is given on to a function to
+change, as its parameter OTHER.")
+(defvar *mutable-lendings* '()
+  "(parameter globals form definition place): part of GLOBALS is given to a
+function to change, as its PARAMETER.")
 (defvar *pending* '()
   "What the arguments already worked out borrow from, of the calls that the
 node being looked at is a later argument of.")
@@ -64,11 +74,38 @@ ARGUMENTS is made."
                     append (let ((class (var-class (second entry))))
                              (and (consp class) (copy-list (rest class)))))))))
 
+(defun globals-among (roots)
+  (remove-if-not (lambda (root) (and (var-p root) (eq (var-kind root) :global)))
+                 roots))
+
+(defun note-parameter-change (root)
+  "What ROOT, a parameter of this function, was lent is changed here."
+  (when (and *parameter-holds* (eq (var-kind root) :parameter))
+    (dolist (global (held-globals '()))
+      (pushnew global (gethash root *parameter-holds*)))))
+
 (defun note-lending (called arguments form)
   (when *changes*
     (let ((held (held-globals arguments)))
       (when held
-        (push (list called held form *definition* *place*) *lendings*)))))
+        (push (list called held
+                    (globals-among (loop for argument in arguments
+                                         append (roots-of argument)))
+                    form *definition* *place*)
+              *lendings*)))
+    ;; What is given to be changed: a parameter of this function passed on,
+    ;; or part of a global variable.
+    (loop for argument in arguments
+          for parameter in (fn-parameters called)
+          do (when (eq :mutate (parameter-mode parameter))
+               (let ((roots (remove :dead (roots-of argument))))
+                 (dolist (root roots)
+                   (when (eq (var-kind root) :parameter)
+                     (push (cons root parameter) *parameter-passes*)))
+                 (when (globals-among roots)
+                   (push (list parameter (globals-among roots) form
+                               *definition* *place*)
+                         *mutable-lendings*)))))))
 
 (defun check-lendings (fns)
   "Refuse each call that was made while a global variable was borrowed from,
@@ -85,23 +122,65 @@ to a function that may change that variable. FNS are all the functions."
                           (unless (member var (gethash fn all))
                             (push var (gethash fn all))
                             (setf grown t))))))))
-    (loop for (called held form definition place) in (reverse *lendings*)
+    (loop for (called held lent form definition place) in (reverse *lendings*)
           do (let ((shared (intersection held (gethash called all))))
                (when shared
                  (call-guarded
                   (lambda ()
-                    (let ((*definition* definition) (*place* place))
-                      (refuse 'borrow-conflict form
-                              "~A is borrowed from where ~A is called, and ~
-                               ~A may give it a new value or change it, ~
-                               itself or in something it calls. What was ~
-                               borrowed would then point at what has been ~
-                               freed. Take what is needed of ~A first, or ~
-                               call ~A after the borrow is over."
-                              (var-name (first shared)) (fn-name called)
-                              (fn-name called) (var-name (first shared))
-                              (fn-name called)
-                              :about (var-name (first shared)))))))))))
+                    (let ((*definition* definition) (*place* place)
+                          (name (var-name (first shared))))
+                      (if (member (first shared) lent)
+                          (refuse 'borrow-conflict form
+                                  "~A, or part of it, is lent to ~A here, and ~
+                                   ~A may give ~A a new value or change it, ~
+                                   itself or in something it calls. What it ~
+                                   was lent would then point at what has been ~
+                                   freed. Give ~A what it needs of ~A as ~
+                                   numbers, or have it use ~A by name and ~
+                                   take no argument for it."
+                                  name (fn-name called) (fn-name called) name
+                                  (fn-name called) name name
+                                  :about name)
+                          (refuse 'borrow-conflict form
+                                  "Something here still borrows from ~A, and ~
+                                   ~A, which is called, may give ~A a new ~
+                                   value or change it, itself or in something ~
+                                   it calls. What was borrowed would then ~
+                                   point at what has been freed. Take what is ~
+                                   needed of ~A first, or call ~A after the ~
+                                   borrow is over."
+                                  name (fn-name called) name name (fn-name called)
+                                  :about name))))))))
+    ;; What a parameter is given on to be changed as, it may be changed as.
+    (let ((holds (make-hash-table :test #'eq)))
+      (maphash (lambda (parameter globals)
+                 (setf (gethash parameter holds) (copy-list globals)))
+               *parameter-holds*)
+      (loop while (let ((grown nil))
+                    (loop for (parameter . other) in *parameter-passes*
+                          do (dolist (global (gethash other holds))
+                               (unless (member global (gethash parameter holds))
+                                 (push global (gethash parameter holds))
+                                 (setf grown t))))
+                    grown))
+      (loop for (parameter globals form definition place)
+              in (reverse *mutable-lendings*)
+            do (let ((shared (intersection globals (gethash parameter holds))))
+                 (when shared
+                   (call-guarded
+                    (lambda ()
+                      (let ((*definition* definition) (*place* place)
+                            (name (var-name (first shared)))
+                            (called (fn-name (var-fn parameter))))
+                        (refuse 'borrow-conflict form
+                                "~A, or part of it, is given to ~A here to be ~
+                                 changed, and ~A, or something it calls, ~
+                                 changes what it was given while it borrows ~
+                                 from ~A by name. What it borrowed would then ~
+                                 point at what has been freed. Have it use ~
+                                 only what it is given, or only the name."
+                                name called called name
+                                :about name))))))))))
 
 (defun combine-kinds (a b form)
   (cond ((eq a :none) b)
@@ -344,8 +423,9 @@ or from a place where the state was MOVED and SURELY."
                        this still borrows from it. Do it after that block."
                       (var-name var) what :about (var-name var)))))))))
 
-(defun check-mutable (node)
-  "Refuse if what NODE points to can't be changed here."
+(defun check-mutable (node &optional harmless)
+  "Refuse if what NODE points to can't be changed here. If HARMLESS, the
+change frees nothing: a number is put in the place of a number."
   (let ((through (and (reference-p node) (reference-var node))))
     (dolist (root (roots-of node))
       (unless (eq root :dead)
@@ -358,7 +438,9 @@ or from a place where the state was MOVED and SURELY."
                   (var-name root) (var-name root) (fn-name *fn*)
                   :about (var-name root)))
         (check-unborrowed root (node-form node) "changed" through)
-        (note-change root (node-form node) "changed")))))
+        (unless harmless
+          (note-change root (node-form node) "changed")
+          (note-parameter-change root))))))
 
 ;;; --- Temporaries --------------------------------------------------------
 
@@ -540,10 +622,18 @@ a variable to own it, which COLLECT is given."
         (reference-to var (node-form node)))
       node))
 
-(defun visit-arguments (arguments modes)
+(defun visit-arguments (arguments modes &optional primitive-p)
   "Check ARGUMENTS, each as MODES says: :TAKE, :BORROW or :MUTATE. Gives the
-new arguments, and the variables made to own what was fresh."
+new arguments, and the variables made to own what was fresh. PRIMITIVE-P
+says that they are those of something built in, which changes what it is
+given only by putting the other arguments in it."
   (let* ((temporaries '())
+         ;; Putting a number where a number was frees nothing.
+         (harmless (and primitive-p
+                        (loop for argument in arguments
+                              for mode in modes
+                              always (or (eq mode :mutate)
+                                         (not (owned-type-p (node-type argument)))))))
          (held '())
          (new (loop for argument in arguments
                     for mode in modes
@@ -555,7 +645,7 @@ new arguments, and the variables made to own what was fresh."
                                           (visit argument :take)
                                           (lend (visit argument :borrow)
                                                 (lambda (var) (push var temporaries)))))))
-                              (when (eq mode :mutate) (check-mutable node))
+                              (when (eq mode :mutate) (check-mutable node harmless))
                               (setf held (union (remove :dead (roots-of node)) held))
                               node))))
     ;; Nothing is given up or changed while another argument borrows it.
@@ -716,7 +806,8 @@ new arguments, and the variables made to own what was fresh."
                 (primitive-arguments node)
                 (loop for nil in (primitive-arguments node)
                       for at from 0
-                      collect (or (nth at takes) (first (last takes)) :borrow)))
+                      collect (or (nth at takes) (first (last takes)) :borrow))
+                t)
              (setf (primitive-arguments node) arguments)
              (wrap-temporaries node temporaries)))))))
 
@@ -816,6 +907,8 @@ gives back."
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
            (*moved* '()) (*surely* '())
+           ;; What a caller has pending is no business of this function.
+           (*pending* '())
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
                                   (fn-parameters fn)))
            ;; A parameter that was lent may come to hold part of what a
