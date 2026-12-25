@@ -602,13 +602,12 @@ the function in place."
 variable that holds the block's value."
   (let* ((body (binding-body node))
          (forms (and (series-p body) (series-forms body))))
-    (and (= 2 (length forms))
+    ;; Only what CONVERT-BLOCK made, and not a LET that looks like it.
+    (and (binding-block-p node)
+         (= 2 (length forms))
          (tags-p (first forms))
          (moved-p (second forms))
          (equal (binding-vars node) (list (moved-var (second forms))))
-         ;; A variable of the compiler's own, and not a LET that only looks
-         ;; like a block.
-         (null (symbol-package (var-name (moved-var (second forms)))))
          (moved-var (second forms)))))
 
 (defun give-last (node ending)
@@ -668,7 +667,7 @@ function it is put in place in do not."
              (let ((value-p (not (eq context :effect))))
                (when value-p (unify (var-type var) (node-type body) form))
                (make-binding
-                :vars (list var) :form form :type (var-type var)
+                :vars (list var) :form form :type (var-type var) :block-p t
                 :body (make-series
                        :form form :type (var-type var)
                        :forms (list (make-tags
