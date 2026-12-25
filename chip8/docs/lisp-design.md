@@ -1141,6 +1141,10 @@ is passed such a closure is not a tail call, even if nothing is freed after
 it. The same holds for anything else lent to the call that lives in the
 function's own registers or memory.
 
+It is only the function's own memory that a tail call gives up. A closure
+that the function was itself lent, by a caller that is still waiting, lives
+in that caller's memory, and can be passed on in a tail call.
+
 This is settled after inline functions are put in place, on the calls that
 are left. A closure that an inline function calls and does no more with is
 used up within the function that made it, and doesn't come into it. One
@@ -1231,6 +1235,11 @@ return is a `RET`. Nothing else keeps a return address.
 **Decided.** The compiler counts how deep the calls can nest. No loop has a
 `CALL` in it, since that would be recursion, so the calls can't nest without
 end, and the longest chain of them is known when the program is compiled.
+A tail call adds nothing to the chain and doesn't end it either: if `a`
+calls `b`, `b` makes a tail call to `c`, and `c` calls `d`, two addresses
+are waiting while `d` runs. So the chain is followed through tail calls,
+which are not counted.
+
 It counts every `CALL` in the program, not only those a call in the source
 becomes:
 
@@ -1239,8 +1248,10 @@ becomes:
 - **in the code that frees**, which the compiler writes: see "The heap";
 - **in `asm` forms**, which the compiler reads. A `CALL` there to a function
   or a routine is counted as a call to it, and comes into the check for
-  recursion as well. An `asm` form that calls something the compiler can't
-  name, or changes where a `RET` will go, is refused.
+  recursion as well. A `JP` there goes to a label in the same `asm` form
+  or to a function, and one to a function is a tail call, counted and
+  checked as one. An `asm` form that calls or jumps to anything the
+  compiler can't name, or changes where a `RET` will go, is refused.
 
 A program whose longest chain is more than the machine holds is refused,
 and the compiler shows the chain.
