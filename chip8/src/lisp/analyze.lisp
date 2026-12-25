@@ -93,19 +93,14 @@ so a number is always true."
 
 (defun node-children (node)
   "The nodes inside NODE that can run."
-  (etypecase node
-    ((or literal address reference jump moved release) '())
-    (assignment (list (assignment-value node)))
+  (typecase node
     (conditional (live-branches node))
+    ;; A variable that only stands for another is never worked out.
     (binding (append (loop for var in (binding-vars node)
                            unless (var-alias var)
                              collect (var-init var))
                      (list (binding-body node))))
-    (series (series-forms node))
-    (tags (remove-if-not #'node-p (tags-items node)))
-    (call (call-arguments node))
-    (primitive (primitive-arguments node))
-    (assembly '())))
+    (t (all-children node))))
 
 (defun walk (function node)
   "Call FUNCTION on NODE and on every node inside it that can run."
@@ -154,8 +149,6 @@ every call FN makes."
                 (dolist (argument (primitive-arguments node))
                   (mark argument nil))))))
     (mark (fn-body fn) (not (fn-start-p fn)))))
-
-(defun fn-start-p (fn) (equal (fn-name fn) "the start of the program"))
 
 ;;; --- No recursion -------------------------------------------------------
 
@@ -246,28 +239,9 @@ use."
                              :type (node-type node))
                node)))
     (etypecase node
-      ((or literal address reference jump moved release assembly) node)
-      (assignment
-       (setf (assignment-value node) (again (assignment-value node)))
-       node)
-      (conditional
-       (setf (conditional-test node) (again (conditional-test node))
-             (conditional-then node) (again (conditional-then node))
-             (conditional-else node) (again (conditional-else node)))
-       node)
-      (binding
-       (dolist (var (binding-vars node))
-         (setf (var-init var) (again (var-init var))))
-       (setf (binding-body node) (again (binding-body node)))
-       node)
-      (series
-       (setf (series-forms node) (mapcar #'again (series-forms node)))
-       node)
-      (tags
-       (setf (tags-items node)
-             (mapcar (lambda (item) (if (node-p item) (again item) item))
-                     (tags-items node)))
-       node)
+      ((or literal address reference jump moved release assembly
+           assignment conditional binding series tags)
+       (map-children #'again node))
       (call
        (let ((arguments (mapcar #'again (call-arguments node))))
          (multiple-value-bind (arguments temporaries)
