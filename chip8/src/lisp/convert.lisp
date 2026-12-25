@@ -596,7 +596,7 @@ the function in place."
       (declare-variables declarations (mapcar #'cdr *vars*) form))
     (let* ((var (make-var :name (make-symbol "RESULT") :kind :local :fn *fn*))
            (label (make-label "END"))
-           (record (list name var label nil))
+           (record (list name var label nil *vars*))
            (body (let ((*blocks* (cons record *blocks*)))
                    (convert-body forms context form))))
       (cond ((not (fourth record)) body)
@@ -631,6 +631,13 @@ the function in place."
       (setf (fourth record) t)
       (let ((value (convert value))
             (var (second record)))
+        ;; A variable bound inside the block ends with this, so what it owns
+        ;; is given, and not lent.
+        (when (and (reference-p value)
+                   (member (var-kind (reference-var value)) '(:local :parameter))
+                   (not (rassoc (reference-var value) (fifth record))))
+          (setf value (make-moved :var (reference-var value) :form (node-form value)
+                                  :type (node-type value) :implicit-p t)))
         (unify (var-type var) (node-type value) form)
         (make-series
          :form form

@@ -707,6 +707,13 @@ transfer of ownership can be seen at the call.
 A function that keeps an argument declares it `owned`. Calling it without
 `move` is an error.
 
+One move is not written. Where the value of a `let`, or of a function, is a
+variable that ends there, what it owns is given on, as in Rust: `(let ((xs
+(list 1 2))) xs)` gives the list to whoever takes the value. The variable is
+gone when its scope ends, so nothing else could be meant. This holds for the
+last form, for both sides of an `if` that is the last form, and for `(return
+x)` of a variable bound inside the block being left.
+
 ```lisp
 (defun sum (ys)                  ; only reads ys: callers borrow
   (reduce #'+ ys))
@@ -1816,8 +1823,6 @@ These were settled in the building, and none has been agreed:
 - **`(move x)` leaves `x` holding NIL**, so that freeing `x` afterwards is
   harmless. The compiler leaves the freeing out where it can see that the
   variable was moved.
-- **A block gives back what it owns only by `move`**: `(let ((xs (list 1 2)))
-  (move xs))`, where `xs` alone is refused with `borrow-outlives`.
 - **A function may give back part of what it was lent**, as `(cdr xs)`. The
   value then borrows from the arguments of the call.
 - **A borrow lasts as long as the variable that holds it is in scope**, not
