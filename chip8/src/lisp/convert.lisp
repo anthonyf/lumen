@@ -1012,7 +1012,7 @@ function it is put in place in do not."
   (let ((body (first (fn-source fn))))
     (and (consp body) (eq (first body) (fn-name fn)))))
 
-(defun call-value (function arguments form)
+(defun call-value (function arguments form context)
   "The call of what FUNCTION comes to, a function kept as a value."
   (let* ((called (convert function))
          (type (settled-type (node-type called))))
@@ -1023,6 +1023,11 @@ function it is put in place in do not."
                (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) name))."
               (type-words (node-type called))
               :found (type-words (node-type called))))
+    (when (and (eq (third type) :void) (not (eq context :effect)))
+      (refuse 'type-mismatch form
+              "A function of this type gives no value, and its value is used ~
+               here. If nothing is to come of it, write a value after it."
+              :found "no value"))
     (unless (= (length arguments) (length (second type)))
       (refuse 'malformed-form form
               "A function of this type takes ~D argument~:P, and is given ~D."
@@ -1150,12 +1155,27 @@ refused unless that is a function."
     (when (or (null function) (eq function t)
               (not (or (symbolp function) (consp function))))
       (refuse 'malformed-form form "~S is not a function." function))
+    ;; A function that came here as an argument of a call that declares
+    ;; what it takes is held to that.
+    (when (and (consp function) (eq (first function) *held*)
+               (function-form-p function))
+      (given-as-function (third function) (second function) form))
     (if (not (function-form-p function))
-        (call-value function arguments form)
+        (call-value function arguments form context)
         (destructuring-bind (target vars tags blocks functions inlining types)
             (capture function)
-      (let ((declared (and (symbolp function)
-                           (cdr (assoc function *function-types*)))))
+      (let ((declared (cond ((symbolp function)
+                             (cdr (assoc function *function-types*)))
+                            ((eq (first function) *held*)
+                             (let ((written (third function)))
+                               ;; Its own type, if it is a parameter that
+                               ;; has one, has to be the same.
+                               (when (and (symbolp written)
+                                          (assoc written *function-types*))
+                                 (unify (second function)
+                                        (cdr (assoc written *function-types*))
+                                        form))
+                               (second function))))))
       (check-value-wanted function declared context form)
       (cond ((symbolp target) (check-given-is-function target form))
             ((function-name-p target)
