@@ -1,0 +1,131 @@
+;;;; Owning, lending and moving: what is refused, and what is given on.
+(in-package #:xo-lisp/tests)
+
+(define-refusal-tests
+  ("a list used after it was moved"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main () (let ((xs (list 1 2))) (keep (move xs)) (car xs))))
+   xo-lisp:used-after-move xs)
+  ("an owned parameter given a variable without move"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main () (let ((xs (list 1 2))) (keep xs))))
+   xo-lisp:move-missing xs)
+  ("a list changed while part of it is borrowed"
+   (let ((xs (list 1 2 3)))
+     (let ((tail (cdr xs)))
+       (setf (cdr xs) nil)
+       (car tail)))
+   xo-lisp:borrow-conflict xs)
+  ("a list moved while part of it is borrowed"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2 3)))
+        (let ((tail (cdr xs)))
+          (keep (move xs))
+          (car tail)))))
+   xo-lisp:borrow-conflict xs)
+  ("a borrowed list that is changed"
+   ((defun zero (xs) (setf (car xs) 0))
+    (defun main () (let ((xs (list 1))) (zero xs) (car xs))))
+   xo-lisp:borrow-conflict xs)
+  ("part of a list that is about to be freed"
+   ((defun tail () (let ((xs (list 1 2))) (cdr xs)))
+    (defun main () (car (tail))))
+   xo-lisp:borrow-outlives xs)
+  ("part of a list that nothing owns"
+   (car (cdr (cdr (list 1 2 3))))
+   xo-lisp:borrow-outlives)
+  ("a borrowed part kept in a global"
+   ((defvar *saved* nil)
+    (defun main () (let ((xs (list 1 2))) (setq *saved* (cdr xs)) 0)))
+   xo-lisp:borrow-outlives)
+  ("a parameter that is only borrowed can't be moved"
+   ((defvar *saved* nil)
+    (defun keep (xs) (setq *saved* (move xs)))
+    (defun main () (keep (list 1)) 0))
+   xo-lisp:borrow-conflict xs)
+  ("a list moved inside a loop"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)))
+        (dotimes (i 3) (keep (move xs)))
+        0)))
+   xo-lisp:used-after-move xs)
+  ("a list moved on one side of an if, and used after"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (n 1))
+        (when (= n 1) (keep (move xs)))
+        (car xs))))
+   xo-lisp:used-after-move xs)
+  ("a list given up and borrowed in one call"
+   ((defun both (a b) (declare (owned b)) (+ (car a) (car b)))
+    (defun main () (let ((xs (list 1))) (both xs (move xs)))))
+   xo-lisp:borrow-conflict xs)
+  ("a number where a list is wanted"
+   (car 5)
+   xo-lisp:type-mismatch)
+  ("a list of numbers given a list"
+   (let ((xs (list 1 2))) (push (list 1) xs) 0)
+   xo-lisp:type-mismatch))
+
+(define-heap-tests
+  ("a let gives back the list it owns"
+   ((defun make () (let ((xs (list 1 2))) xs))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (let ((xs (make))) (incf total (car xs))))
+        total)))
+   3 8)
+  ("on both sides of an if"
+   ((defun make (n)
+      (let ((xs (list 1 2)) (ys (list 5)))
+        (if (= n 0) xs ys)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 4) (let ((zs (make (logand i 1)))) (incf total (car zs))))
+        total)))
+   12 12)
+  ("through a let further in"
+   ((defun make ()
+      (let ((xs (list 4 2)))
+        (let ((n (car xs))) (setf (car xs) (+ n 1)) xs)))
+    (defun main () (let ((xs (make))) (car xs))))
+   5 8)
+  ("an owned parameter given straight back"
+   ((defun same (xs) (declare (owned xs)) xs)
+    (defun main () (let ((ys (same (list 7 8)))) (car ys))))
+   7 8)
+  ("return gives what was bound inside the block"
+   ((defun make (n)
+      (let ((xs (list 1 2)))
+        (when (= n 0) (return-from make xs))
+        (setf (car xs) 9)
+        xs))
+    (defun main ()
+      (let ((a (make 0)) (b (make 1))) (+ (car a) (car b)))))
+   10 16)
+  ("a let whose list is given on is not freed where it ends"
+   (let ((ys (let ((xs (list 3 4))) xs))) (second ys))
+   4 8))
+
+(define-refusal-tests
+  ("part of a list is not given back for the whole"
+   ((defun make () (let ((xs (list 1 2))) (cdr xs)))
+    (defun main () (car (make))))
+   xo-lisp:borrow-outlives xs)
+  ("what prog1 keeps of a variable is only lent"
+   ((defvar *saved* nil)
+    (defun make ()
+      (let ((xs (list 1 2)))
+        (setq *saved* (let ((ys (list 3))) ys))
+        (prog1 xs (car xs))))
+    (defun main () (car (make))))
+   xo-lisp:borrow-outlives))
+
+(define-heap-tests
+  ("return lends what is bound outside the block, which stays"
+   (let ((xs (list 1 2)))
+     (block b (return-from b xs))
+     (car xs))
+   1 8))

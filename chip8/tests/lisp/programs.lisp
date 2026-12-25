@@ -1,0 +1,125 @@
+;;;; Whole programs: Snake, every mistake in one go, and a program as a file
+;;;; in the editor.
+(in-package #:xo-lisp/tests)
+
+;;; --- A whole program ----------------------------------------------------
+
+(defun example-with (name &rest more)
+  "The forms of the example called NAME, and those written in MORE after."
+  (append (xo-lisp:read-program
+           (asdf:system-relative-pathname "chip8" (format nil "examples/~A.lisp" name)))
+          (let ((*package* (find-package '#:xo-lisp-user)))
+            (mapcar #'read-from-string more))))
+
+(define-test "Snake compiles"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (example-with "snake"))))))
+
+(define-test "Snake is played for sixty turns, and all of it is still on the screen"
+  (multiple-value-bind (value machine compiled)
+      (run-program
+       (example-with
+        "snake"
+        "(defun count-segments ()
+           (let ((n 0)) (dolist (each *snake*) (incf n)) n))"
+        ;; With no key down it goes to the right for ever, round the screen,
+        ;; and eats whatever food is in its row.
+        "(defun test-main ()
+           (start)
+           (dotimes (i 60) (turn))
+           (if *alive* (- (count-segments) *score*) 99))")
+       :main "TEST-MAIN")
+    (let* ((lit (lit (chip8:screen-rows machine)))
+           (segments (+ value (aref (chip8:machine-memory machine)
+                                    (variable-address compiled "*SCORE*")))))
+      ;; Each segment is a square of 16 pixels, and so is the food.
+      (values (and (eql value 3) (= lit (* 16 (+ segments 1))))
+              (format nil "~S segments more than the score, ~D segments and ~D pixels lit."
+                      value segments lit)))))
+
+;;; --- Every mistake in one go, and the editor ----------------------------
+
+(defun read-bytes (path)
+  (with-open-file (stream path :element-type '(unsigned-byte 8))
+    (let ((bytes (make-array (file-length stream) :element-type '(unsigned-byte 8))))
+      (read-sequence bytes stream)
+      bytes)))
+
+(defun text-file (directory name &rest lines)
+  (let ((path (merge-pathnames name directory)))
+    (with-open-file (stream path :direction :output :if-exists :supersede)
+      (format stream "~{~A~%~}" lines))
+    path))
+
+(defun compile-quietly (path)
+  "Compile the file at PATH. Gives back what the compiler said, and whether
+it failed."
+  (let* ((failed nil)
+         (said (with-output-to-string (*error-output*)
+                 (let ((*standard-output* *error-output*))
+                   (setf failed (nth-value 2 (compile-file path)))))))
+    (values said failed)))
+
+(define-checks "every mistake in one go, and the editor"
+   (check "the mistakes of two definitions are both found"
+     (let ((refusals (xo-lisp:check-program
+                      '((defun good () 1)
+                        (defun one () (+ x 1))
+                        (defun two () (let ((xs (list 1))) (cdr xs)))
+                        (defun main () (good))))))
+       (and (= 2 (length refusals))
+            (typep (first refusals) 'xo-lisp:unknown-name)
+            (eq 'one (xo-lisp:refusal-definition (first refusals)))
+            (typep (second refusals) 'xo-lisp:borrow-outlives)
+            (eq 'two (xo-lisp:refusal-definition (second refusals))))))
+   (check "a program with no mistakes is compiled by the same"
+     (multiple-value-bind (refusals compiled)
+         (xo-lisp:check-program '((defun main () 1)))
+       (and (null refusals) (plusp (length (xo-lisp:compiled-bytes compiled))))))
+   (uiop:with-temporary-file (:pathname marker :type "lisp")
+     (let ((directory (uiop:pathname-directory-pathname marker)))
+       (let ((bad (text-file directory "xo-lisp-test-bad.lisp"
+                             "(in-package #:xo-lisp-user)"
+                             "(defprogram bad)"
+                             "(defun good () 1)"
+                             ";; KEEP is not defined yet, which is no mistake yet."
+                             "(defun bad (xs) (declare (owned xs)) (keep (move xs)) (car xs))"
+                             "(defun wrong () (+ nothing 1))"
+                             "(defun keep (xs) (declare (owned xs)) (car xs))"
+                             "(defun loops (n) (if (= n 0) 0 (+ 1 (loops (- n 1)))))"
+                             "(defun main () (good))"
+                             "(build-rom \"xo-lisp-test-bad.ch8\")")))
+         (multiple-value-bind (said failed) (compile-quietly bad)
+           (check "a file with mistakes fails to compile" failed)
+           (check "a mistake is reported at its definition"
+             (search "There is no variable NOTHING" said))
+           (check "a definition that waited for another is looked at again"
+             (search "XS was moved" said))
+           (check "recursion is found among the definitions so far"
+             (search "LOOPS would be entered again" said))
+           (check "and the definitions after a mistake are still taken"
+             (= 6 (length xo-lisp::*editing*)))
+           (check "no ROM is made of a program with mistakes"
+             (search "no ROM was made" said))))
+       (let* ((good (text-file directory "xo-lisp-test-good.lisp"
+                               "(in-package #:xo-lisp-user)"
+                               "(defprogram good)"
+                               "(defvar *total* 0)"
+                               "(defun add (n) (setq *total* (+ *total* n)))"
+                               "(defun main () (add 40) (add 2) *total*)"
+                               "(build-rom \"xo-lisp-test-good.ch8\")"))
+              (rom (merge-pathnames "xo-lisp-test-good.ch8" directory)))
+         (multiple-value-bind (said failed) (compile-quietly good)
+           (declare (ignore said))
+           (check "a file with no mistakes compiles" (not failed)))
+         (check "loading it writes the ROM"
+           (progn (when (probe-file rom) (delete-file rom))
+                  (let ((*standard-output* (make-broadcast-stream)))
+                    (load (compile-file-pathname good)))
+                  (probe-file rom)))
+         (check "and the ROM runs"
+           (let ((machine (chip8:make-machine :platform :xo-chip)))
+             (chip8:load-rom machine (read-bytes rom))
+             (loop repeat 10000 until (chip8:machine-fault machine)
+                   do (chip8:step-machine machine))
+             (= 42 (aref (chip8:machine-v machine) 0))))
+         (xo-lisp::start-program)))))

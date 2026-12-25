@@ -1,0 +1,159 @@
+;;;; ASM, sprites, the screen, the keys, the timers and the rest of the machine.
+(in-package #:xo-lisp/tests)
+
+(define-run-tests
+  ("asm leaves its value in V0"         (the (unsigned-byte 8) (asm (ld v0 42))) 42)
+  ("asm reads a variable by its name"   (let ((x 5)) (the (unsigned-byte 8) (asm (ld v0 x) (add v0 x)))) 10)
+  ("asm changes a variable"             (let ((x 5)) (asm (add x 3)) x) 8)
+  ("asm takes a form that comes to a number" (the (unsigned-byte 8) (asm (ld v0 (+ 40 2)))) 42)
+  ("asm has labels of its own"
+   (let ((n 5))
+     (the (unsigned-byte 8)
+          (asm (ld v0 0) again (add v0 2) (add n 255) (se n 0) (jp again))))
+   10)
+  ("a key that is down"                 (if (key-down-p 5) 1 0) 1 :keys '(5))
+  ("a key that is up"                   (if (key-down-p 6) 1 0) 0 :keys '(5))
+  ("the key is worked out as the program runs"
+   (let ((n 0)) (dotimes (key 16) (when (key-down-p key) (incf n key))) n)
+   12 :keys '(5 7))
+  ("the delay timer counts down"
+   (progn (setf (delay-timer) 10)
+          (loop (when (< (delay-timer) 5) (return (delay-timer)))))
+   4)
+  ("wait waits"
+   (progn (wait 3) (delay-timer))
+   0)
+  ("random of a power of two is under it"
+   (let ((most 0))
+     (dotimes (i 100) (let ((r (random 8))) (when (> r most) (setq most r))))
+     ;; And it is not the same number every time.
+     (if (and (< most 8) (> most 0)) 1 0))
+   1)
+  ("random of any other number is under it too"
+   (let ((most 0))
+     (dotimes (i 100) (let ((r (random 6))) (when (> r most) (setq most r))))
+     (if (and (< most 6) (> most 0)) 1 0))
+   1)
+  ("draw says whether it hit something"
+   ((defsprite dot "#.......")
+    (defun main () (+ (if (draw dot 0 0) 1 0) (if (draw dot 0 0) 2 0))))
+   2)
+  ("the rows of a sprite are known when the program is compiled"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (defun main () (+ (sprite-rows ball) (sprite-planes ball))))
+   4)
+  ("a function takes its sprite's kind from what it is called with"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (defun rows (sprite) (sprite-rows sprite))
+    (defun main () (rows ball)))
+   3)
+  ("exit ends the program at once"
+   (progn (exit) 5)
+   0))
+
+(define-screen-tests
+  ("a sprite is drawn"
+   ((defsprite ball
+      "..####.."
+      ".######."
+      "########"
+      ".######."
+      "..####..")
+    (defun main () (clear-screen) (draw ball 0 0) 0))
+   "..####.."
+   ".######."
+   "########"
+   ".######."
+   "..####..")
+  ("a sprite is drawn where it is told"
+   ((defsprite dot "##......" "##......")
+    (defun main () (let ((x 2)) (draw dot (+ x 1) 1) 0)))
+   "........"
+   "...##..."
+   "...##...")
+  ("a sprite of two planes"
+   ((defsprite flag
+      "113322.."
+      "113322..")
+    (defun main () (draw flag 0 0) 0))
+   "##@@oo.."
+   "##@@oo..")
+  ("a sprite passed to a function"
+   ((defsprite dot "#.......")
+    (defun twice (sprite x) (draw sprite x 0) (draw sprite (+ x 2) 0))
+    (defun main () (twice dot 1) 0))
+   ".#.#....")
+  ("a pixel"
+   (progn (draw-pixel 3 2) 0)
+   "........"
+   "........"
+   "...#....")
+  ("a digit from the machine's font"
+   (progn (draw-digit 1 0 0) 0)
+   "..#....."
+   ".##....."
+   "..#....."
+   "..#....."
+   ".###....")
+  ("clearing the screen"
+   ((defsprite dot "#.......")
+    (defun main () (draw dot 5 5) (clear-screen) (draw dot 0 0) 0))
+   "#.......")
+  ("draw-on draws a sprite of one colour in the second plane"
+   ((defsprite dot "##......")
+    (defun main () (draw-on 2 dot 0 0) (draw dot 0 1) 0))
+   "oo......"
+   "##......")
+  ("a sprite moved by a loop"
+   ((defsprite dot "#.......")
+    (defun main () (dotimes (i 4) (draw dot (* i 2) i)) 0))
+   "#......."
+   "..#....."
+   "....#..."
+   "......#."))
+
+(define-refusal-tests
+  ("a sprite of the wrong shape"
+   ((defsprite bad "####")
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a sprite drawn with a character it can't have"
+   ((defsprite bad "..xx....")
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("random of a number not known"
+   (let ((n 5)) (setq n 6) (random n))
+   xo-lisp:not-constant)
+  ("a field that the structure doesn't have"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun main () (let ((p (make-point :z 1))) (point-x p))))
+   xo-lisp:malformed-form)
+  ("a field with no type"
+   ((defstruct point (x 0))
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a field given a value of the wrong type"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun main () (let ((p (make-point :x 1000))) (point-x p))))
+   xo-lisp:type-mismatch)
+  ("a structure changed through a borrow that only reads"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun reset (p) (setf (point-x p) 0))
+    (defun main () (let ((p (make-point))) (reset p) (point-x p))))
+   xo-lisp:borrow-conflict p)
+  ("an array whose size is worked out as the program runs"
+   (let ((n 5)) (setq n 6) (let ((a (make-array n))) (aref a 0)))
+   xo-lisp:not-constant)
+  ("an array of more elements than there can be"
+   (let ((a (make-array 40000))) (aref a 0))
+   xo-lisp:too-many)
+  ("an instruction the assembler doesn't have"
+   (progn (asm (frob v0)) 0)
+   xo-lisp:bad-assembly))
+
+(define-screen-tests
+  ("scrolling down"
+   (progn (draw-pixel 0 0) (scroll-down 2) 0)
+   "........"
+   "........"
+   "#......."))

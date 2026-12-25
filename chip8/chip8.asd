@@ -42,8 +42,17 @@ through the assembler. The design is in docs/lisp-design.md."
   :description "Compiles XO-Lisp programs, runs them on the machine without
 a window, and checks what they leave."
   :depends-on ("chip8/lisp")
-  :pathname "tests/"
-  :components ((:file "lisp-tests"))
+  :pathname "tests/lisp/"
+  :serial t
+  :components ((:file "harness")
+               (:file "language")
+               (:file "lists")
+               (:file "ownership")
+               (:file "data")
+               (:file "machine")
+               (:file "malformed")
+               (:file "programs")
+               (:static-file "roms.sexp"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))
 
 (asdf:defsystem "chip8/game"
