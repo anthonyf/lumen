@@ -1898,6 +1898,20 @@ These were settled in the building, and none has been agreed:
     then a call through a value of that type may change it.
   - A variable that holds no function is NIL. Calling it is not checked: it
     calls the function of its type that was kept last.
+- **What an inline function declares of a function it is given holds for
+  each call of it.** The function is put in place of the `funcall`, so
+  there is nothing to check but the call: its arguments are held to the
+  types declared, and what it gives to the type declared, whether the
+  function is a `lambda`, has a name, or is passed on by another inline
+  function. What follows from it:
+  - A macro, or a form of the language, given as the function takes its
+    arguments as they are written, since one may be a place, as for
+    `#'push`. Only what it gives is held to the declaration.
+  - The value of a function declared to give none can't be used. It is
+    refused wherever a value is wanted, which includes the last form of a
+    function, the value of a `return`, and the first form of a `prog1`,
+    even where that value is then dropped: a value is written after it.
+  - A `lambda` takes only parameters that are always given.
 - **The list functions are inline**, since that is how one definition
   serves lists of every type.
 - **`array-length`** gives the size of an array, which is in its type.

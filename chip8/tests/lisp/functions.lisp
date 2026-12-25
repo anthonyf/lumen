@@ -642,25 +642,6 @@
       (funcall f n))
     (defun main () (call-it (lambda (x) 1000) 3)))
    xo-lisp:type-mismatch nil "no value")
-  ("the reader of one structure given where another is declared"
-   ((defstruct pt (x 0 :type (unsigned-byte 8)))
-    (defstruct op (n 0 :type (unsigned-byte 8)))
-    (declaim (inline call-it))
-    (defun call-it (f p)
-      (declare (type (function (op) (unsigned-byte 8)) f))
-      (funcall f p))
-    (defun main () (let ((p (make-pt :x 7))) (call-it #'pt-x p))))
-   xo-lisp:type-mismatch)
-  ("a form of the language given arguments that aren't of the types declared"
-   ((declaim (inline call-it))
-    (defun call-it (f a b)
-      (declare (type (function ((unsigned-byte 8) (unsigned-byte 8)) (unsigned-byte 8)) f))
-      (funcall f a b))
-    (defun main ()
-      (let ((a 300) (b 400))
-        (declare (type (unsigned-byte 16) a b))
-        (if (= 400 (call-it #'and a b)) 1 0))))
-   xo-lisp:type-mismatch)
   ("a function given by name that is not written as one"
    ((declaim (inline c))
     (defun c (&key f n) (funcall f n))
@@ -728,3 +709,46 @@
    ((defun main ()
       (+ (funcall (lambda () 1)) (funcall #'(lambda (x) x) 2) ((lambda (y) y) 3))))
    6))
+
+;;; A macro, or a form of the language, given as a function takes its
+;;; arguments as they are written. Only what it gives is held.
+
+(define-refusal-tests
+  ("a form of the language that gives what isn't of the type declared"
+   ((declaim (inline call-it))
+    (defun call-it (f a b)
+      (declare (type (function ((unsigned-byte 16) (unsigned-byte 16)) (unsigned-byte 8)) f))
+      (funcall f a b))
+    (defun main ()
+      (let ((a 300) (b 400))
+        (declare (type (unsigned-byte 16) a b))
+        (if (= 400 (call-it #'and a b)) 1 0))))
+   xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a macro given as a function, whose argument means something only in it"
+   ((defmacro with-it (v body) (list 'let (list (list 'it v)) body))
+    (declaim (inline c))
+    (defun c (f)
+      (declare (type (function ((unsigned-byte 8) (unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 4 (+ it 1)))
+    (defun main () (c #'with-it)))
+   5)
+  ("a LAMBDA with a parameter whose name is empty"
+   ((defun main () (funcall (lambda (||) 1) 2)))
+   1)
+  ("a LAMBDA with a parameter whose name begins with an ampersand"
+   ((defun main () (funcall (lambda (&x) &x) 2)))
+   2)
+  ("a function declared to give a value, passed on where none is declared"
+   ((defvar *n* 0)
+    (declaim (inline inner outer))
+    (defun inner (g n)
+      (declare (type (function ((unsigned-byte 8))) g))
+      (funcall g n)
+      *n*)
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (inner f n))
+    (defun main () (outer (lambda (x) (setq *n* x)) 9)))
+   9))

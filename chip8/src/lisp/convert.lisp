@@ -146,7 +146,9 @@ string before the forms is taken for documentation and dropped."
   "Whether FORM is the same whenever it is worked out: a name or a number,
 or the MOVE of a name."
   (or (atom form)
-      (and (named-p (first form) "MOVE") (consp (rest form)) (atom (second form))
+      (and (eq (first form) *held*) (at-rest-p (third form)))
+      (and (symbolp (first form))
+           (named-p (first form) "MOVE") (consp (rest form)) (atom (second form))
            (null (cddr form)))))
 
 (defun in-written-order (given build)
@@ -357,7 +359,10 @@ once. It takes none that can be left out or are given by name."
                             (not (keywordp parameter))))
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
-                 ((char= #\& (char (symbol-name parameter) 0))
+                 ((member (symbol-name parameter)
+                          '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
+                            "&ALLOW-OTHER-KEYS" "&WHOLE" "&ENVIRONMENT")
+                          :test #'string=)
                   (refuse 'not-built form
                           "A LAMBDA takes only parameters that are always given: ~
                            ~A is not built for it yet."
@@ -604,7 +609,14 @@ the function in place."
                       (own (cdr (assoc (var-name parameter) types))))
                  (dolist (other others)
                    (if own
-                       (unify own other form)
+                       ;; One declared here to give nothing may be one
+                       ;; that was declared to give something.
+                       (let ((own (resolve own)) (other (resolve other)))
+                         (if (and (consp own) (eq (first own) :function)
+                                  (eq (third own) :void)
+                                  (consp other) (eq (first other) :function))
+                             (unify own (list :function (second other) :void) form)
+                             (unify own other form)))
                        (progn (setf own other)
                               (push (cons (var-name parameter) own) types)))))))
     (declare-variables (loop for declaration in (fn-declarations fn)
@@ -1048,17 +1060,6 @@ each worked out, and not a macro or a form of the language."
           ((known (program-macros program) name) nil)
           (t t))))
 
-(defun check-macro-arguments (arguments types form)
-  "Hold ARGUMENTS, given to a macro or a form of the language, to TYPES.
-They have to stay as they are written, since one may be a place: each is
-converted here only to see what type it is, and that is thrown away."
-  (loop for argument in arguments
-        for type in types
-        do (cond ((keywordp argument))
-                 ((function-form-p argument)
-                  (given-as-function argument type form))
-                 (t (unify type (node-type (convert argument)) argument)))))
-
 (defun check-value-wanted (name declared context form)
   "Refuse FORM if the value is wanted of NAME, which is DECLARED to give
 none."
@@ -1116,17 +1117,20 @@ refused unless that is a function."
                 (let* ((wanted (not (eq (third declared) :void)))
                        (node (convert
                               (cons target
-                                    ;; A macro takes its arguments as they
-                                    ;; are written; a function's are held.
+                                    ;; A function's arguments are held to
+                                    ;; the types declared. A macro, or a
+                                    ;; form of the language, takes its
+                                    ;; arguments as they are written: one
+                                    ;; may be a place, or mean something
+                                    ;; only inside it. Only what it gives
+                                    ;; is held.
                                     (if (called-as-function-p target)
                                         (loop for argument in arguments
                                               for type in (second declared)
                                               collect (if (keywordp argument)
                                                           argument
                                                           (list *held* type argument)))
-                                        (progn (check-macro-arguments
-                                                arguments (second declared) form)
-                                               arguments)))
+                                        arguments))
                               (if wanted :value :effect))))
                   (when wanted
                     (unify (third declared) (node-type node) form))
