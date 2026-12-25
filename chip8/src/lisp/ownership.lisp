@@ -209,52 +209,6 @@ or from a place where the state was MOVED and SURELY."
 ;;; could be meant. That is put in before anything is checked, since what a
 ;;; variable is given decides whether it owns.
 
-(defun block-value (node)
-  "If NODE is what a BLOCK that is left by RETURN-FROM is made into, the
-assignment of the block's value."
-  (let* ((body (binding-body node))
-         (forms (and (series-p body) (series-forms body)))
-         (first (first forms))
-         (last (first (last forms)))
-         (value (and (tags-p first) (first (tags-items first)))))
-    (and (moved-p last)
-         (member (moved-var last) (binding-vars node))
-         (assignment-p value)
-         (eq (assignment-var value) (moved-var last))
-         value)))
-
-(defun give-last (node ending)
-  "NODE is the value of a scope that the variables ENDING end with. Where
-that value is one of them, it is moved."
-  (typecase node
-    (reference
-     (if (member (reference-var node) ending)
-         (make-moved :var (reference-var node) :form (node-form node)
-                     :type (node-type node) :implicit-p t)
-         node))
-    (series
-     (let ((last (last (series-forms node))))
-       (setf (first last) (give-last (first last) ending)))
-     node)
-    (conditional
-     (setf (conditional-then node) (give-last (conditional-then node) ending)
-           (conditional-else node) (give-last (conditional-else node) ending))
-     node)
-    (binding
-     (let ((value (block-value node)))
-       (if value
-           ;; The value of a block is its last form, and whatever is
-           ;; returned from it: each of them leaves the scope.
-           (walk (lambda (each)
-                   (when (and (assignment-p each)
-                              (eq (assignment-var each) (assignment-var value)))
-                     (setf (assignment-value each)
-                           (give-last (assignment-value each) ending))))
-                 node)
-           (setf (binding-body node) (give-last (binding-body node) ending))))
-     node)
-    (t node)))
-
 (defun give-values (fn)
   "Move, in FN's body, each variable that is the value of the scope it ends
 with: of its LET, or of FN if it is a parameter."
