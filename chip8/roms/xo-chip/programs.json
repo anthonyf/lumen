@@ -6,7 +6,13 @@
    "JohnEarnest"
   ],
   "speed": 500,
-  "desc": "It is a dark and stormy night. A murder has been committed..."
+  "desc": "It is a dark and stormy night. A murder has been committed...",
+  "colors": [
+   "#ffffff",
+   "#000000",
+   "#ff0000",
+   "#ff0000"
+  ]
  },
  {
   "id": "businessiscontagious",
@@ -15,7 +21,13 @@
    "JohnEarnest"
   ],
   "speed": 1000,
-  "desc": "capitalism.txt"
+  "desc": "capitalism.txt",
+  "colors": [
+   "#c7f0d8",
+   "#43523d",
+   "#43523d",
+   "#43523d"
+  ]
  },
  {
   "id": "chickenScratch",
@@ -25,7 +37,13 @@
   ],
   "speed": 500,
   "desc": "What if Pac-Man, but Chicken?",
-  "howto": "Key 6 starts it. Keys 5 7 8 9 move the chicken around the maze. Pac-Man, but chicken."
+  "howto": "Key 6 starts it. Keys 5 7 8 9 move the chicken around the maze. Pac-Man, but chicken.",
+  "colors": [
+   "#d5a08c",
+   "#7c4300",
+   "#fd8100",
+   "#fd8100"
+  ]
  },
  {
   "id": "civiliz8n",
@@ -34,7 +52,13 @@
    "tann"
   ],
   "speed": 100,
-  "desc": "Grow a tiny civilization in 10 turns"
+  "desc": "Grow a tiny civilization in 10 turns",
+  "colors": [
+   "#141421",
+   "#754d27",
+   "#738c3a",
+   "#e2cb8a"
+  ]
  },
  {
   "id": "expedition",
@@ -44,7 +68,13 @@
   ],
   "speed": 1000,
   "desc": "A short narrative about going outside.",
-  "howto": "Key 6, which is what it means by space, starts it. Then it is a short story that reads itself: hold key 6 to keep the current line up, and let go to move on."
+  "howto": "Key 6, which is what it means by space, starts it. Then it is a short story that reads itself: hold key 6 to keep the current line up, and let go to move on.",
+  "colors": [
+   "#c7f0d8",
+   "#43523d",
+   "#43523d",
+   "#43523d"
+  ]
  },
  {
   "id": "flutterby",
@@ -54,7 +84,13 @@
   ],
   "speed": 7,
   "desc": "A game where you are a butterfly trying to get to flowers.",
-  "howto": "Key 5 flaps the butterfly upward, key 8 folds its wings. Get to the flowers."
+  "howto": "Key 5 flaps the butterfly upward, key 8 folds its wings. Get to the flowers.",
+  "colors": [
+   "#0f380f",
+   "#9bbc0f",
+   "#8bac0f",
+   "#306230"
+  ]
  },
  {
   "id": "garlicscape",
@@ -64,7 +100,13 @@
   ],
   "speed": 1000,
   "desc": "Collect aliums, avoid moths, pet llamas. A template program for Octojam 7.",
-  "howto": "Keys 5 7 8 9 move you around. Collect aliums, avoid moths, pet llamas."
+  "howto": "Keys 5 7 8 9 move you around. Collect aliums, avoid moths, pet llamas.",
+  "colors": [
+   "#001000",
+   "#e0ffff",
+   "#7fffd4",
+   "#7fffd4"
+  ]
  },
  {
   "id": "keshaWasBiird",
@@ -74,7 +116,13 @@
   ],
   "speed": 1000,
   "desc": "Second installment in epic saga about Kesha.",
-  "howto": "This one plays itself. Leave it alone and the noise settles into text, because holding key 1 keeps it scrambled."
+  "howto": "This one plays itself. Leave it alone and the noise settles into text, because holding key 1 keeps it scrambled.",
+  "colors": [
+   "#fafdf9",
+   "#1a1c19",
+   "#a0a29f",
+   "#5d5b5d"
+  ]
  },
  {
   "id": "keshaWasBird",
@@ -84,7 +132,13 @@
   ],
   "speed": 1000,
   "desc": "A surreal telephone adventure.",
-  "howto": "A surreal telephone adventure that plays out on its own. Press key 1 to move it on to the next scene."
+  "howto": "A surreal telephone adventure that plays out on its own. Press key 1 to move it on to the next scene.",
+  "colors": [
+   "#59755e",
+   "#b8cd9e",
+   "#ed656b",
+   "#55989e"
+  ]
  },
  {
   "id": "keshaWasNiiinja",
@@ -94,7 +148,13 @@
   ],
   "speed": 1000,
   "desc": "Legendary ninja returns! Who is he? Ruthless killer? Absolute evil? Character with his own purpose? His motives are still unclear, and his story is for you to unfold.",
-  "howto": "Keys 7 and 9 walk the ninja left and right, key 5 jumps."
+  "howto": "Keys 7 and 9 walk the ninja left and right, key 5 jumps.",
+  "colors": [
+   "#283593",
+   "#b22d10",
+   "#10b258",
+   "#ffffff"
+  ]
  },
  {
   "id": "octopaint",
@@ -102,7 +162,13 @@
   "authors": [],
   "speed": 30,
   "desc": "Drawing Program",
-  "howto": "A drawing program. Keys 5 7 8 9 move the cursor, keys 2 and 3 change the brush size, and key F lifts the pen."
+  "howto": "A drawing program. Keys 5 7 8 9 move the cursor, keys 2 and 3 change the brush size, and key F lifts the pen.",
+  "colors": [
+   "#996600",
+   "#ffcc00",
+   "#ff6600",
+   "#662200"
+  ]
  },
  {
   "id": "OctoPartyMix",
@@ -111,7 +177,13 @@
    "Cratmang"
   ],
   "speed": 1000,
-  "desc": "It's basically Warioware. But with cute octo buddies!"
+  "desc": "It's basically Warioware. But with cute octo buddies!",
+  "colors": [
+   "#000000",
+   "#55ff55",
+   "#ff7700",
+   "#ffffff"
+  ]
  },
  {
   "id": "octoma",
@@ -121,7 +193,13 @@
   ],
   "speed": 10000,
   "desc": "A simplified clone of Ultima. Go forth and save the Octo Princess!",
-  "howto": "Key 6 to start. Keys 5 7 8 9 walks you around the world, and key 1 opens the panel on the right."
+  "howto": "Key 6 to start. Keys 5 7 8 9 walks you around the world, and key 1 opens the panel on the right.",
+  "colors": [
+   "#000000",
+   "#ff00ff",
+   "#00ffff",
+   "#ffffff"
+  ]
  },
  {
   "id": "ordinaryidlegarden",
@@ -130,7 +208,13 @@
    "Cratmang"
   ],
   "speed": 200,
-  "desc": "Grow a tiny garden filled with dandelions, pumpkins... lanturns... skeletons?"
+  "desc": "Grow a tiny garden filled with dandelions, pumpkins... lanturns... skeletons?",
+  "colors": [
+   "#c7f0d8",
+   "#43523d",
+   "#43523d",
+   "#43523d"
+  ]
  },
  {
   "id": "redOctober",
@@ -140,7 +224,13 @@
   ],
   "speed": 10000,
   "desc": "A futuristic RPG.",
-  "howto": "Press any key to move the opening text on. A futuristic role playing game."
+  "howto": "Press any key to move the opening text on. A futuristic role playing game.",
+  "colors": [
+   "#b22d10",
+   "#000000",
+   "#ffff00",
+   "#808000"
+  ]
  },
  {
   "id": "sk8",
@@ -149,7 +239,13 @@
    "Willfor"
   ],
   "speed": 20,
-  "desc": "Don't get trashed out there, GRRL!"
+  "desc": "Don't get trashed out there, GRRL!",
+  "colors": [
+   "#d4d4d4",
+   "#7b0201",
+   "#f2faf7",
+   "#e7ed3e"
+  ]
  },
  {
   "id": "skyward",
@@ -163,7 +259,13 @@
    "load-store-moves-i": false
   },
   "desc": "Climb as high as you can!",
-  "howto": "Key 1 starts it. Keys 5 7 8 9 move the climber. Climb as high as you can."
+  "howto": "Key 1 starts it. Keys 5 7 8 9 move the climber. Climb as high as you can.",
+  "colors": [
+   "#121212",
+   "#4b636f",
+   "#af2d3d",
+   "#af2d3d"
+  ]
  },
  {
   "id": "superneatboy",
@@ -176,7 +278,13 @@
    "sprites-clip": true
   },
   "desc": "Jump, fall, tidy up leaves. A template program for Octojam 7.",
-  "howto": "Hold key 6 to leave the title. Key 6 jumps, and keys 7 and 9 walk left and right, wrapping round the edge of the screen. Key 1 starts the game over."
+  "howto": "Hold key 6 to leave the title. Key 6 jumps, and keys 7 and 9 walk left and right, wrapping round the edge of the screen. Key 1 starts the game over.",
+  "colors": [
+   "#100010",
+   "#e6e6fa",
+   "#ff1493",
+   "#ff1493"
+  ]
  },
  {
   "id": "superOctoTrackXO",
@@ -188,14 +296,26 @@
   "quirks": {
    "load-store-moves-i": false
   },
-  "desc": "Compose songs with the XO-Chip audio system."
+  "desc": "Compose songs with the XO-Chip audio system.",
+  "colors": [
+   "#000000",
+   "#ff00ff",
+   "#00ffff",
+   "#ffffff"
+  ]
  },
  {
   "id": "t8nks",
   "title": "T8NKS",
   "authors": [],
   "speed": 1000,
-  "desc": "Artillery game"
+  "desc": "Artillery game",
+  "colors": [
+   "#87ceeb",
+   "#554422",
+   "#456543",
+   "#eeeeff"
+  ]
  },
  {
   "id": "trucksimul8or",
@@ -205,7 +325,13 @@
   ],
   "speed": 1000,
   "desc": "You're a kid, you're a truck.",
-  "howto": "Keys 5 and 8 pick a line on the menu and key 6 confirms it. You are a kid, you are a truck."
+  "howto": "Keys 5 and 8 pick a line on the menu and key 6 confirms it. You are a kid, you are a truck.",
+  "colors": [
+   "#996600",
+   "#ffcc00",
+   "#ff6600",
+   "#662200"
+  ]
  },
  {
   "id": "wonkypong",
@@ -215,6 +341,12 @@
   ],
   "speed": 100,
   "desc": "Pong, but wonky. Made for Octojam IV.",
-  "howto": "Keys 7 and A move the left paddle, keys E and F the right. Two player pong, so bring a friend."
+  "howto": "Keys 7 and A move the left paddle, keys E and F the right. Two player pong, so bring a friend.",
+  "colors": [
+   "#ffffff",
+   "#000000",
+   "#ff6600",
+   "#662200"
+  ]
  }
 ]
