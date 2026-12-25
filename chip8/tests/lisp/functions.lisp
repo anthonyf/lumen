@@ -875,3 +875,28 @@
       (let ((wide (call-it #'coerce 200)))
         (if (= 400 (+ wide wide)) 1 0))))
    1))
+
+(define-refusal-tests
+  ("a function given through FUNCALL where a number is declared"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f (lambda () 3)))
+    (defun main () (call-it #'funcall)))
+   xo-lisp:type-mismatch)
+  ("a function given through FUNCALL that isn't of the type declared"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((function () (unsigned-byte 8))) (unsigned-byte 8)) f))
+      (funcall f (lambda () 1000)))
+    (defun main () (call-it #'funcall)))
+   xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a function given through FUNCALL that is of the type declared"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((function () (unsigned-byte 8))) (unsigned-byte 8)) f))
+      (funcall f (lambda () 3)))
+    (defun main () (call-it #'funcall)))
+   3))
