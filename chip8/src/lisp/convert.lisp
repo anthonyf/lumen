@@ -752,6 +752,10 @@ function it is put in place in do not."
   (unless (rest form)
     (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
   (with-parts (function &rest arguments) ((rest form) form)
+    ;; What could never be a function is a mistake, and not "not yet".
+    (when (or (null function) (eq function t)
+              (not (or (symbolp function) (consp function))))
+      (refuse 'malformed-form form "~S is not a function." function))
     (unless (function-form-p function)
       (refuse 'not-built form
               "A function can be called this way only where the compiler can ~
