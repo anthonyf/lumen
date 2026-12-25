@@ -223,11 +223,7 @@ returned, the machine, and what the program compiled to."
 (defun as-program (program)
   "PROGRAM is either a list of definitions, or one form to be MAIN's body."
   (if (and (consp program) (consp (first program))
-           (symbolp (first (first program)))
-           (member (symbol-name (first (first program)))
-                   '("DEFUN" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFMACRO"
-                     "DECLAIM" "DEFSTRUCT" "DEFSPRITE" "DEFTYPE")
-                   :test #'string=))
+           (xo-lisp::definer (first (first program))))
       program
       `((defun main () ,program))))
 
