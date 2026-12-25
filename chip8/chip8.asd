@@ -46,6 +46,7 @@ a window, and checks what they leave."
   :serial t
   :components ((:file "harness")
                (:file "language")
+               (:file "globals")
                (:file "lists")
                (:file "ownership")
                (:file "data")
