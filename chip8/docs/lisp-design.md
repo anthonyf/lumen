@@ -546,7 +546,33 @@ is freed while something still points at it.
 **Proposed.** Borrowing one element of an array borrows the whole array, so
 the array can't be freed while the element is in use.
 
-**Open.** How a borrow that can change a value is written.
+**Decided.** A borrow that can change a value is declared by the function
+that takes it, with `mutable`, beside `owned` in `declare`. The call is
+written like any other.
+
+```lisp
+(defun bump-all (xs)
+  (declare (mutable xs))           ; may change what XS points to
+  ...)
+
+(let ((scores (list 1 2 3)))
+  (bump-all scores)                ; a plain call; SCORES may change
+  (sum scores))
+```
+
+A parameter with no declaration is borrowed to be read, and a function that
+tries to change one is refused. A call that passes a value to a `mutable`
+parameter is refused while anything else has the value borrowed.
+
+Nothing is written at the call, as it is for `move`. After a `move` the
+variable is dead, and whoever reads on has to know it. After a borrow that
+changes the value, the variable is alive and can be used as before. That a
+function changes its argument is said in its name, as Lisp does with
+`nreverse` and `incf`.
+
+**Considered and set aside.** A mark at the call as well, `(mut scores)`. It
+would be a twelfth core form, written at many more calls than `move` is, and
+the compiler finds the same mistakes without it.
 
 ### Borrows are silent, moves are written
 
