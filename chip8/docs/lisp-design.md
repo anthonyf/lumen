@@ -203,9 +203,9 @@ It needs no core form: a call to `(lambda (x) body)` with an argument is a
 - **It costs room where a function is called from many places**, since the
   body is repeated at each, and saves room where the body is shorter than a
   call. That is why it is asked for and not done everywhere.
-- **A recursive function** can't be wholly inline, and a function whose value
-  is taken is still compiled once as a function, for the calls through the
-  value.
+- **A function that calls itself**, which it can only do in a tail call,
+  can't be wholly inline, and a function whose value is taken is still
+  compiled once as a function, for the calls through the value.
 
 **Decided.** It is written as in Common Lisp, before the function:
 
@@ -281,7 +281,8 @@ larger or signed arithmetic is written by hand.
 
 They are built in, not a library of structures and functions written in the
 language. A library would compile to the same code with more calls, and each
-call costs a push to the stack in memory.
+call takes time, and one of the few places the machine has for the
+addresses to return to.
 
 **Decided.** Arithmetic wraps within its type on overflow. There are no
 bignums: anything larger than 16 bits can be a library, if it is ever needed.
@@ -733,7 +734,8 @@ A borrow that is held, and what it forbids:
 by the same rules as a call. There are two cases.
 
 **A closure passed down** lives only while the call it is passed to runs. It
-borrows what it captures, and its environment can be on the stack.
+borrows what it captures, and its environment can be in the fixed memory of
+the function that made it, with nothing allocated.
 
 ```lisp
 (let ((bonuses (list 10 20))
@@ -777,15 +779,15 @@ language carries its name:
 
 - code kept above `#x1000` and copied down to run, which needs the memory
   above `#x1000` to keep it in;
-- pointers of 16 bits, and a heap and a stack with room to grow;
+- pointers of 16 bits, and a heap with room to grow;
 - large sprites, sprites of two planes, sounds made from samples, scrolling,
   the larger screen, and the flags that outlast the program.
 
 Most of the language itself would compile for plain CHIP-8: the types,
 ownership and borrowing, closures and tail calls ask nothing of the machine
 that it lacks. What would be lost is room. Plain CHIP-8 has 4K, of which
-the first 512 bytes are taken, so the code, the constants, the heap and the
-stack would share about 3.5K, and only a small program would fit. The
+the first 512 bytes are taken, so the code, the constants and the heap
+would share about 3.5K, and only a small program would fit. The
 machine functions would be fewer as well.
 
 **Open.** Whether to compile for plain CHIP-8 as well, as a smaller
@@ -818,8 +820,8 @@ it. The work is done in the compiler, on the host, to save room in the ROM.
   anywhere would have to be patched each time it was loaded. With one address
   nothing is patched: the bytes kept in high memory are the bytes that run.
 - **Functions that are never active together can have the same address**, or
-  ones that overlap. A function is active while it is on the stack of calls,
-  so two functions can be active together only if one can come to call the
+  ones that overlap. A function is active from when it is called until
+  it returns, so two functions can be active together only if one can come to call the
   other, directly or through others. The compiler has the whole program and
   works this out from which function calls which. It is the allocation of
   registers, done for code.
@@ -1006,8 +1008,10 @@ What the machine gives:
 - The machine's own stack holds return addresses only and can't be read.
 
 The last two make a stack in memory dear: a variable at the stack pointer
-plus an offset needs arithmetic on `I` each time it is read. So variables are
-kept off the stack wherever they can be.
+plus an offset needs arithmetic on `I` each time it is read, and the
+addresses to return to would have to be kept there by hand as well. So the
+language has no stack in memory at all, and what would need one, recursion,
+is refused: see "No recursion" below.
 
 **Decided.** Where a variable lives, in order of choice:
 
@@ -1021,16 +1025,65 @@ kept off the stack wherever they can be.
    used least go there first. Reading one is two instructions, with a
    constant address and no arithmetic. Functions that are never active
    together can share this memory as well.
-3. **On a stack**, for recursive functions only. Each time one is entered
-   anew, the values of the one before have to be put somewhere.
 
-**Decided.** A function is recursive if it can be entered again while it is
-still waiting for a call of its own to return. That is: it makes a call that
-is not a tail call, and a path of calls leads from there back to it, however
-long. `a` calls `b`, `b` calls `c`, `c` calls `a`. The compiler finds every
-such function from which function calls which. A call through a value is
-taken to reach any function of that type whose value is taken, so some
-functions will be marked recursive that aren't, and none will be missed.
+Each variable has one place for the whole run of the program. That is enough
+because no function is ever entered again while it is still waiting.
+
+### No recursion
+
+**Decided.** A function may not be entered again while it is still waiting
+for a call of its own to return. A program in which that could happen is
+refused when it is compiled.
+
+That is: no function may make a call that is not a tail call from which a
+path of calls, however long and of whatever kind, leads back to it. `a`
+calls `b` and waits, `b` calls `c`, `c` calls `a`: refused, and the compiler
+shows the loop and which call in it waits.
+
+```lisp
+(defun count-down (n)                  ; taken: the call is the last thing done
+  (if (= n 0) 0 (count-down (- n 1))))
+
+(defun sum-to (n)                      ; refused: the result is still to be added to
+  (if (= n 0) 0 (+ n (sum-to (- n 1)))))
+
+(defun sum-to (n &optional (total 0))  ; taken: the total is carried along
+  (if (= n 0) total (sum-to (- n 1) (+ total n))))
+```
+
+- **Calls that return values are untouched.** `(+ (f x) (g y))` is two
+  ordinary calls. Only a loop is refused, and only when something in it
+  waits.
+- **Tail calls can go round for ever**, alone or through other functions:
+  see below. Every loop in a program is written with them, or with
+  `tagbody` and `go`, or the macros made from those.
+- **What needs to go down and come back**, such as walking a tree, a flood
+  fill, or a search that backs up, keeps its own list of what is still to
+  be done, and loops until the list is empty. The memory it uses is then
+  in plain sight in the program.
+- **A call through a value is taken to reach any function of that type
+  whose value is taken.** So some programs are refused that would never in
+  fact go round, and none is let through that would.
+- **Inline functions are put in place first.** A function that takes a
+  function and calls it, used inside the function given to another use of
+  itself, as one loop over a list inside another, would be entered while
+  it waits. Declared inline, or written as a macro, each use is its own
+  code and nothing is entered twice.
+
+What this buys:
+
+- **No stack in memory**, and none of the code to push and pop.
+- **Every variable in a register or at a fixed address**, with nothing
+  saved around a call.
+- **Every call a plain `CALL`, and every return a `RET`.**
+- **How deep calls nest is known when the program is compiled**: see
+  "Return addresses".
+- **One thing fewer that can fail as a program runs.** There is no stack to
+  overflow.
+
+Compilers for other machines with a short stack of return addresses that
+can't be read do the same: they work out which function calls which, and
+don't allow recursion.
 
 ### Tail calls
 
@@ -1046,16 +1099,15 @@ branch of an `if` that is itself last.
   its slot in place of a `CALL`, and a call through a value is `JP V0, table`
   itself. Nothing is pushed, and the function that is reached returns to
   whoever called the first.
-- **A function that only calls itself in tail calls is not recursive.** Once
-  it has made a tail call it is done, and what was in its registers and its
-  memory is no longer needed, so the next time round can use them again. It
-  needs no stack.
+- **A function that calls itself in a tail call is not waiting.** Once it
+  has made the call it is done, and what was in its registers and its
+  memory is no longer needed, so the next time round can use them again.
 - **Its code is no longer needed either**, so the function it jumps to can be
   copied down over it.
 
-A loop of calls counts as recursion unless the function is done each time it
-is left. If `g` calls `f` and waits, and `f` makes a tail call to `g`, then
-`g` is entered while it is still waiting: `g` is recursive, and `f` is not.
+A loop of calls is recursion unless every call in it is a tail call. If
+`g` calls `f` and waits, and `f` makes a tail call to `g`, then `g` is
+entered while it is still waiting, and the program is refused.
 
 **Decided.** Freeing comes into it. A function frees what it owns when it is
 done, and a call that has freeing after it is not the last thing the function
@@ -1088,8 +1140,10 @@ written around the call, and is a core form.
   jump, marked or not.
 - **It only checks.** If the call inside it is not a tail call, the program
   is refused, and the compiler says why: which value is still owned and
-  would be freed after the call. Without it, a call that stops being a tail
-  call after a change goes unnoticed until the stack fills.
+  would be freed after the call. Without it, a call in a loop that stops being a
+  tail call after a change is still caught, as recursion, but one outside a
+  loop goes unnoticed, and costs a place among the machine's return
+  addresses and the room its function's code could have given up.
 - **It costs nothing** in the ROM.
 
 A number is never owned, so passing one needs no `move`, and the call above
@@ -1140,8 +1194,7 @@ tail calls. The mark goes on the call.
   needs them after a call that uses those registers: a call through a value,
   or a call by name to any function whose value is taken.
 - **Arguments that don't fit in registers**, to a function called only by
-  name, go to the fixed memory of that function, or onto the stack if it is
-  recursive. A function whose value is taken can't have them: a call through
+  name, go to the fixed memory of that function. A function whose value is taken can't have them: a call through
   a value doesn't know which function it reaches, so it can't know that
   function's memory. Such a function takes what fits in `V2` to `VE`,
   thirteen bytes with the pointer to what was captured, and one that needs
@@ -1151,97 +1204,23 @@ tail calls. The mark goes on the call.
 - **A result** comes back in `V0`, or in `V0` and `V1` if it is of 16 bits.
   Every value is a number or a pointer, so every result fits.
 
-### The stack
-
-**Decided.** Only recursive functions use it.
-
-- A recursive call pushes the values of the caller that are still needed,
-  and pops them on return, through two routines that are always in place. A
-  call spends only a few bytes on them.
-- The stack pointer is kept in memory, as the address in the long load
-  inside those routines. To push is to run that load, which points `I` at
-  the top of the stack, store the registers there, and rewrite the address
-  to move the pointer down. It takes no register, and is a full 16 bits.
-- The stack is at the top of memory and grows down, towards the heap.
-
 ### Return addresses
 
 The machine keeps the addresses to return to on a stack of its own, which a
 program can't read and which is short: sixteen in the emulator here. The
-seventeenth call inside another is a fault. Saving values on the stack in
-memory does nothing for that, so recursion a few calls deep would fail with
-memory to spare.
+seventeenth call inside another is a fault.
 
-**Decided.** Which functions keep their return addresses in memory goes by
-loops of calls, taken whole. A loop here is a set of functions each of which
-can come to call every other, by calls of any kind, tail calls included.
+**Decided.** Every call that is not a tail call is a `CALL`, and every
+return is a `RET`. Nothing else keeps a return address.
 
-- **A loop with a call in it that isn't a tail call** can go round while
-  something waits, so it can nest without end. Every function in such a loop
-  keeps its return address in memory, the ones that are not themselves
-  recursive included. In the loop above where `g` calls `f` and waits, and
-  `f` makes a tail call to `g`, both do, though only `g` has values to save.
-- **A loop of tail calls alone** nests nothing. It is jumps, and its
-  functions use the machine's stack like any other.
-- **All the functions of one type whose value is taken go together.** A
-  call through a value can reach any of them, so they have to be called and
-  to return the same way. If one keeps its return address in memory, all do.
+**Decided.** The compiler counts how deep the calls can nest. No loop has a
+`CALL` in it, since that would be recursion, so the calls can't nest without
+end, and the longest chain of them is known when the program is compiled.
+It counts the calls into the routines that are always in place: to copy a
+function down, and to follow a pointer. A program whose longest chain is
+more than the machine holds is refused, and the compiler shows the chain.
 
-One rule can bring in a function that another rule then has to follow: a
-function made to keep its address in memory by its type may be in a loop of
-tail calls with others, which must then do the same, and those may be of a
-type that brings in more. The compiler goes on applying the rules until
-nothing changes. What is left is sets of functions, each all of one kind,
-where no function of one set is in a loop with, or of a type with, a
-function of another.
-
-**Decided.** How a function that keeps its return address in memory is
-called and returns:
-
-- **To call it**, the address to come back to, which is known when the
-  program is compiled, is pushed on the stack in memory, and the call is a
-  jump. That is so for every call to it, from inside its loop or from
-  outside, by name or through a value.
-- **To return**, it pops that address and jumps to it, through two bytes in
-  low memory that are rewritten as a `JP`.
-- **A tail call between two such functions** is a jump, and the address
-  already on the stack in memory serves for both.
-
-So how deep such calls can nest is bounded by memory alone, and running out
-is the halt described under "Running out of memory".
-
-**Decided.** Where the two kinds meet, a few instructions make up the
-difference, and nothing builds up on either stack:
-
-- **A tail call from a function that uses the machine's stack to one that
-  keeps its address in memory** pushes, as the address to come back to, the
-  address of a `RET` that is always in place, and jumps. When the function
-  returns it lands on that `RET`, which goes back to whoever called the
-  first.
-- **A tail call the other way** needs a `CALL`, so that the function called
-  has something to return to, and then a return of the memory kind. Those
-  can't be in the first function, whose code may be copied over once it has
-  made a tail call. They are four bytes that are always in place, one set
-  for each function that is called this way: a `CALL` to it, and a jump to
-  the code that returns through memory. The first function jumps to them.
-  One place on the machine's stack is held while the call lasts.
-
-These instructions are only ever used between one set and another, never
-within a set, and calls from set to set can't come back round: if they
-could, the functions would be in one loop and so in one set. So nothing can
-go through them again and again without returning.
-
-**Decided.** The compiler counts the machine's stack. A `CALL` is now only
-ever made from one loop to another, or between functions in no loop, never
-round a loop, so the calls that use the machine's stack can't nest without
-end. The longest chain of them is known when the program is compiled,
-counting the calls into the routines that are always in place: to copy a
-function down, to follow a pointer, to push and to pop. A program whose
-longest chain is more than the machine holds is refused, and the compiler
-shows the chain.
-
-A call to a function that keeps its return address in memory costs several
-instructions more than a `CALL`.
+So the machine's stack can't overflow as a program runs.
 
 **Open.** How many return addresses to count on. Sixteen is what the
 emulator here has.
@@ -1276,29 +1255,26 @@ size: cons cells that are freed can't become a structure of eight bytes.
 A block has to hold an address while it is free, so the smallest is two
 bytes.
 
-**Decided.** The heap grows up, towards the stack.
+**Decided.** The heap grows up, to the top of memory.
 
 **Decided.** It begins after the constants and the code kept in high memory.
 
 ### Running out of memory
 
-The heap and the stack growing into each other can't be ruled out when the
+That the heap will not reach the top of memory can't be ruled out when the
 program is compiled. It is the one thing in this design that can fail as a
-program runs. The machine's own stack of return addresses can't overflow:
-see "Return addresses".
+program runs. There is no stack in memory to run out, and the machine's own
+stack of return addresses can't overflow: see "Return addresses".
 
 **Decided.** When it happens the program halts, and says so.
 
-- **It is checked in two places**: where a new block is taken from the
-  pointer that moves up, and where the stack is pushed. Taking a block from
-  a free list needs no check.
-- **The program stops in a routine that is always in place**, which uses
-  neither the heap nor the stack. It clears the screen, draws a code for
-  what went wrong in the machine's own font, which takes no room in the ROM,
-  and then jumps to itself for ever, so that what it drew stays on the
-  screen.
-- **The code says which ran out**: the heap, with the size of the block
-  that was wanted, or the stack.
+- **It is checked in one place**: where a new block is taken from the
+  pointer that moves up. Taking a block from a free list needs no check.
+- **The program stops in a routine that is always in place**, which
+  allocates nothing. It clears the screen, draws a code for what went wrong
+  in the machine's own font, which takes no room in the ROM, and then jumps
+  to itself for ever, so that what it drew stays on the screen.
+- **The code says the size of the block that was wanted.**
 
 **Decided.** To find out why:
 
@@ -1502,9 +1478,9 @@ emulator already run programs on it that way, and these join them under
 | --- | --- | --- |
 | **Runs to a value** | runs a program to its end and reads its result | the meaning of every form |
 | **Draws a screen** | runs a program and compares the screen, as text | sprites, planes, fonts, scrolling |
-| **Is refused** | compiles a program that must not compile, and checks the reason | the borrow checker, types, `tail`, limits |
+| **Is refused** | compiles a program that must not compile, and checks the reason | the borrow checker, types, recursion, `tail`, limits |
 | **Makes this code** | looks at the assembler forms that come out | what is promised about the code itself |
-| **Leaves memory as it was** | checks the heap and the stack after the run | leaks, and frees done twice |
+| **Leaves memory as it was** | checks the heap after the run | leaks, and frees done twice |
 | **Expands to** | checks what a macro turns a form into | macros, apart from the compiler |
 
 **Runs to a value.** A test program ends by handing back a value, which is
@@ -1534,8 +1510,8 @@ not the output byte for byte, which would break at every improvement of the
 compiler.
 
 **Leaves memory as it was.** After a run, everything allocated should be
-free again and the stack back at the top. Other tests of this kind: a
-recursion a thousand deep that must finish, and a program that must run out
+free again. Other tests of this kind: a tail call that goes round a
+hundred thousand times and must finish, and a program that must run out
 of memory and halt with the right code on the screen.
 
 ### How tests are written
@@ -1574,8 +1550,10 @@ test is adding a line:
   one that breaks it and is refused.
 - **Each type of number**, at its edges: wrapping, carrying from the low
   byte to the high, comparing signed numbers either side of nought.
-- **Calls of every kind**: by name, through a value, tail calls, recursion,
-  loops of calls of both kinds, and a function that is copied down.
+- **Calls of every kind**: by name, through a value, tail calls, a chain as
+  deep as the machine holds and one deeper that is refused, recursion of
+  each shape that is refused, loops of tail calls through several
+  functions, and a function that is copied down.
 - **Code beyond the reach of a jump**: a program too big for low memory,
   whose functions are copied down over one another and still give the right
   answer.
@@ -1588,7 +1566,7 @@ test is adding a line:
 
 - The machine as it is: `make-machine`, `load-rom`, `step-machine`,
   `run-frame`, `set-key`, `screen-rows`, the registers and `machine-fault`.
-- A way for a test to read the heap and the stack of a program that has
+- A way for a test to read the heap of a program that has
   run, which the map the compiler writes gives the addresses for.
 
 ## What exists
