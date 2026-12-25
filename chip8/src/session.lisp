@@ -185,7 +185,9 @@ room. A listing that was scrolled stays where it was put."
 the program: whoever scrolls wants to read it. The listing then stays where
 it is put until FOLLOW-PROGRAM, or until the program is continued, stepped
 or started again."
-  (let ((start (program-start session 1 before)))
+  ;; From where the listing is, wherever on it PC is.
+  (let ((start (or (session-view session)
+                   (program-start session 1 before))))
     (setf (session-paused-p session) t
           (session-scrolled-p session) t
           (session-view session)
