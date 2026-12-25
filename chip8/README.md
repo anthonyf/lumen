@@ -18,7 +18,8 @@ The second word is the machine to be: `chip-8` if it's left out,
 
 The keypad is on `1234`, `QWER`, `ASDF` and `ZXCV`, and can be clicked or
 tapped. Space pauses and continues, Enter runs one instruction, Backspace
-starts the program again, and Esc quits.
+starts the program again, and Esc quits. L shows and hides the debugger, and
+K the keypad: with neither, the game has the whole window.
 
 Beside the screen are the registers, the top of the stack, the sprite that I
 points at, and the program around PC. Each row of the program is two bytes,
@@ -36,9 +37,19 @@ without it, the program runs at a speed that suits the platform.
 
 ## In a browser
 
-`tools/build-web.sh` builds this too, into `build/web/chip8/`. The page has a
-menu of the test ROMs, the three machines and speeds, and can open a ROM file of your own, which stays in
-your browser.
+`tools/build-web.sh` builds this too, into `build/web/chip8/`. There are two
+pages, both in `web/`:
+
+- `index.html` is the gallery: a picture of each program and of each test
+  ROM, to choose one from. It can also open a ROM file of your own, which
+  stays in your browser.
+- `play.html` is the emulator, with the program in its address. Its buttons
+  show and hide the keypad and the debugger, and its settings are the machine
+  and the speed. A game starts with only the game; a test ROM or a file of
+  your own starts with the debugger.
+
+The gallery's pictures are in `web/shots/`. `sbcl --script tools/shots.lisp`
+makes them again, by running each program for ten seconds with no window.
 
 ## Test
 

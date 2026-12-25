@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CHIP-8 on lumen</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08080f; overflow: hidden; }
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  /* touch-action: a tap belongs to the keypad, not to scrolling or zooming. */
+  /* The foot of the page is kept for the row of buttons, so that it never
+     covers the keypad. */
+  canvas { display: block; width: 100vw; height: calc(100vh - 56px); touch-action: none;
+           height: calc(100dvh - 56px - env(safe-area-inset-bottom)); }
+  #info { z-index: 1; position: fixed; top: 8px; right: 8px; max-width: 70vw; padding: 4px 8px; border-radius: 4px;
+          pointer-events: none; font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
+  #info:empty { display: none; }
+  /* The gallery, what to show, and the settings, in a row at the foot. */
+  #bar { z-index: 1; position: fixed; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+         display: flex; gap: 8px; align-items: flex-end; font: 15px system-ui, sans-serif; text-align: right; }
+  summary { display: inline-block; list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary, #bar > a, #bar > button, nav a, nav label { font: inherit; padding: 8px 12px; border-radius: 6px; color: #fff; background: #000c;
+                              border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
+  /* On a short screen the panel scrolls, and the button stays in sight. */
+  nav { display: grid; gap: 8px; margin-bottom: 14px; justify-items: end;
+        max-height: calc(100dvh - 90px - env(safe-area-inset-bottom)); overflow-y: auto; }
+  nav div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 92vw; }
+  nav a[aria-current], #bar > button[aria-pressed="true"] { background: #fff; color: #000; }
+  /* What the program is and its keys, to read again at any time. */
+  #about { display: block; max-width: min(92vw, 60ch); padding: 8px 12px; border-radius: 6px; text-align: left;
+           font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000c; white-space: pre-wrap; }
+  #about:empty { display: none; }
+  #about:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
+  /* Out of sight, but still there for the Tab key and for screen readers. */
+  nav input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
+  nav label { position: relative; }
+  nav label:focus-within, nav a:focus-visible, summary:focus-visible,
+  #bar > a:focus-visible, #bar > button:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
+  /* The panel opens upward from the button. */
+  details[open] { display: flex; flex-direction: column-reverse; align-items: flex-end; }
+</style>
+<canvas id="lumen"></canvas>
+<div id="info">Loading…</div>
+<div id="bar">
+  <a href="./">Gallery</a>
+  <button id="keypad" type="button" aria-pressed="false">Keypad</button>
+  <button id="debugger" type="button" aria-pressed="false">Debug</button>
+  <details>
+    <summary>Settings</summary>
+    <nav>
+      <div id="about" tabindex="0"></div>
+      <div id="platforms"></div>
+      <div id="speeds"></div>
+      <div><label>Open a ROM file…<input id="file" type="file" accept=".ch8,.rom,.bin"></label></div>
+    </nav>
+  </details>
+</div>
+<script type="module">
+  import { loadClysm } from './host/web/clysm.mjs';
+  const info = document.getElementById('info');
+  let output = '';   // what Lisp printed, which holds the reason if it stops
+
+  // The test ROMs, from https://github.com/Timendus/chip8-test-suite
+  const roms = ['1-chip8-logo', '2-ibm-logo', '3-corax+', '4-flags', '5-quirks', '6-keypad', '7-beep', '8-scrolling'];
+  const platforms = { 'chip-8': 'CHIP-8', 'super-chip': 'SUPER-CHIP', 'xo-chip': 'XO-CHIP' };
+
+  // The gallery page (index.html) chooses the program, and comes here with
+  // it in the address. Each link here changes its own setting and keeps the
+  // rest of the address.
+  // With no speed, the emulator runs at the speed that suits the platform.
+  const query = new URLSearchParams(location.search);
+  const now = { rom: query.get('rom') ?? roms[0], platform: query.get('platform') ?? 'chip-8',
+                speed: query.get('speed') ?? '',
+                // A file from the gallery page stays the program.
+                ...(query.has('file') ? { file: '1' } : {}) };
+  if (!(now.platform in platforms)) now.platform = 'chip-8';
+  function link(row, text, settings) {
+    const a = document.createElement('a');
+    a.textContent = text;
+    a.href = '?' + new URLSearchParams({ ...now, ...settings });
+    const current = Object.entries(settings).every(([key, value]) => now[key] === value);
+    if (current) a.setAttribute('aria-current', 'true');
+    document.getElementById(row).append(a);
+  }
+  for (const [platform, title] of Object.entries(platforms)) link('platforms', title, { platform });
+  link('speeds', 'usual speed', { speed: '' });
+  for (const speed of ['7', '15', '30', '100', '1000']) link('speeds', `${speed}/frame`, { speed });
+
+  // XO-CHIP programs from https://github.com/JohnEarnest/chip8Archive, each
+  // with the speed and the quirks it was written for. Their ROM names are
+  // xo-chip/ and the program's id.
+  let programs = [];
+  try {
+    programs = await (await fetch('roms/xo-chip/programs.json')).json();
+  } catch { /* The page works without them. */ }
+  const program = programs.find((program) => `xo-chip/${program.id}` === now.rom);
+
+  function say(text, seconds = 6) {
+    info.textContent = text;
+    if (text) setTimeout(() => { if (info.textContent === text) info.textContent = ''; }, 1000 * seconds);
+  }
+  // Says whether it worked.
+  function load(bytes, title) {
+    const loaded = globalThis.chip8Load(bytes, title);
+    if (!loaded) say(`${title} could not be loaded: is it a CHIP-8 ROM?`);
+    return loaded;
+  }
+
+  try {
+    const response = await fetch('chip8.wasm');
+    if (!response.ok) throw new Error(`chip8.wasm: HTTP ${response.status}`);
+    await loadClysm(await response.arrayBuffer(), (text) => { output += text; });
+    info.textContent = '';
+    // The platform as it comes, with the speed that suits it, unless the
+    // address chose a speed. This also undoes what a program changed. The
+    // listed programs are for XO-CHIP, whatever the address says; a file of
+    // your own gets the platform that the address says.
+    function choosePlatform(platform) {
+      globalThis.chip8Platform(platform);
+      if (Number(now.speed)) globalThis.chip8Speed(Number(now.speed));
+    }
+    choosePlatform(program ? 'xo-chip' : now.platform);
+    if (program) {
+      if (!Number(now.speed)) globalThis.chip8Speed(program.speed);
+      for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
+    }
+    // Only the names above are fetched, whatever the address says.
+    if (!query.has('file') && (program || roms.includes(now.rom))) {
+      const path = program ? `xo-chip/${encodeURIComponent(program.id)}` : encodeURIComponent(now.rom);
+      const rom = await fetch(`roms/${path}.ch8`);
+      if (!rom.ok) throw new Error(`${now.rom}: HTTP ${rom.status}`);
+      const loaded = load(new Uint8Array(await rom.arrayBuffer()), program ? program.title : now.rom);
+      // Only once it runs, or this would cover the reason that it doesn't.
+      if (program && loaded) {
+        const by = program.authors.length ? ` by ${program.authors.join(' and ')}` : '';
+        // The programs name the keypad's keys, which a keyboard doesn't have.
+        // A phone has the keypad to tap and a small screen, so it is spared
+        // the line.
+        const keyboard = 'On a keyboard: 1 2 3 C are 1 2 3 4, 4 5 6 D are Q W E R, 7 8 9 E are A S D F, A 0 B F are Z X C V.';
+        const about = [`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n');
+        // The note goes away so as not to cover the game, and stays in the
+        // panel. A touch screen is small and has the keypad to tap, so there
+        // the keyboard is only in the panel, for whoever has one.
+        say(matchMedia('(hover: hover)').matches ? `${about}\n${keyboard}` : about, 12);
+        document.getElementById('about').textContent = `${about}\n${keyboard}`;
+      }
+    }
+    // A key pressed in the panel is for the panel: to scroll it, or to follow
+    // a link. The emulator, which listens on the window, is not to take it.
+    // With the panel shut, its button may still have the focus: then only
+    // the keys that open it are its own, and the rest are the game's.
+    document.querySelector('details').addEventListener('keydown', (event) => {
+      if (event.currentTarget.open || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    });
+    // A file of your own gets none of the listed program's speed or quirks,
+    // and the platform that the address says. That comes after the load, as
+    // it starts again whichever program is loaded.
+    function loadFile(bytes, name) {
+      document.getElementById('about').textContent = '';
+      // The old program's note goes too, unless LOAD put its complaint there.
+      if (load(bytes, name.replace(/\.[^.]*$/, ''))) say('');
+      choosePlatform(now.platform);
+    }
+    // A file chosen on the gallery page waits here: a file can't be in an
+    // address.
+    if (query.has('file')) {
+      const file = JSON.parse(sessionStorage.getItem('chip8.file') ?? 'null');
+      if (file) loadFile(Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0)), file.name);
+      else say('That file is gone: choose it again from the gallery.');
+    }
+    document.getElementById('file').onchange = async (event) => {
+      const file = event.target.files[0];
+      // Only once it was read, as until then the old program is still on.
+      if (file) loadFile(new Uint8Array(await file.arrayBuffer()), file.name);
+      document.querySelector('details').open = false;
+    };
+
+    // What is shown besides the game's screen. A game starts with only the
+    // game, and anything else with the debugger; the keypad is there where
+    // there is a screen to touch and nothing to hover with. A choice made
+    // here is kept, the debugger's for games and for the rest apart.
+    const kind = program ? 'game' : 'other';
+    const shown = {
+      debugger: { key: `chip8.debugger.${kind}`, usual: !program },
+      keypad: { key: 'chip8.keypad', usual: matchMedia('(hover: none)').matches },
+    };
+    function stored(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+    function show(name, on, keep) {
+      globalThis.chip8Show(name, on);
+      document.getElementById(name).setAttribute('aria-pressed', String(on));
+      if (keep) try { localStorage.setItem(shown[name].key, on ? '1' : '0'); } catch { /* It is only not kept. */ }
+    }
+    for (const [name, { key, usual }] of Object.entries(shown)) {
+      const kept = stored(key);
+      show(name, kept === null ? usual : kept === '1', false);
+      document.getElementById(name).onclick = (event) => {
+        show(name, !globalThis.chip8Shown(name), true);
+        event.currentTarget.blur();   // or Space would press it again
+      };
+    }
+    // The L and K keys show and hide them too, in the emulator itself.
+    addEventListener('keyup', () => {
+      for (const name of Object.keys(shown)) {
+        const on = Boolean(globalThis.chip8Shown(name));
+        if (String(on) !== document.getElementById(name).getAttribute('aria-pressed')) show(name, on, true);
+      }
+    });
+  } catch (error) {
+    info.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
+    throw error;
+  }
+</script>
+</html>
