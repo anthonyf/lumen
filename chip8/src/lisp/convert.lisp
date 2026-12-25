@@ -795,10 +795,19 @@ function it is put in place in do not."
                                     :type (node-type node))
                       node)))))))))
 
+(defun function-name-p (name)
+  "Whether NAME is (SETF symbol), the name of a function that SETF calls."
+  (and (proper-list-p name) (= 2 (length name))
+       (symbolp (first name)) (named-p (first name) "SETF")
+       (second name) (symbolp (second name))))
+
 (define-special "FUNCTION" (form context)
   (with-parts (name) ((rest form) form)
     (unless (or (and name (symbolp name))
-                (and (consp name) (named-p (first name) "SETF" "LAMBDA")))
+                (function-name-p name)
+                (and (proper-list-p name) (rest name)
+                     (symbolp (first name)) (named-p (first name) "LAMBDA")
+                     (proper-list-p (second name))))
       (refuse 'malformed-form form "~S doesn't name a function." name)))
   (refuse 'not-built form
           "A function can't be kept as a value yet. It can be given to a ~
