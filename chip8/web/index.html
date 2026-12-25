@@ -146,7 +146,11 @@
     }
     // A key pressed in the panel is for the panel: to scroll it, or to follow
     // a link. The emulator, which listens on the window, is not to take it.
-    document.querySelector('details').addEventListener('keydown', (event) => event.stopPropagation());
+    // With the panel shut, its button may still have the focus: then only
+    // the keys that open it are its own, and the rest are the game's.
+    document.querySelector('details').addEventListener('keydown', (event) => {
+      if (event.currentTarget.open || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    });
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
       if (file) {
