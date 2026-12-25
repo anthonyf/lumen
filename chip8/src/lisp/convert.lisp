@@ -15,7 +15,8 @@
                   (list :struct (struct-info-name
                                  (known (program-structs *program*) spec))))
                  ((known (program-types *program*) spec)
-                  (parse-type (funcall (known (program-types *program*) spec) '())
+                  (parse-type (expand-type (known (program-types *program*) spec)
+                                           spec '() form)
                               form))
                  (t (bad))))
           ((not (proper-list-p spec)) (bad))
@@ -41,10 +42,19 @@
                  (mapcar (lambda (argument) (parse-type argument form)) (second spec))
                  (if (cddr spec) (parse-type (third spec) form) :void)))
           ((and (symbolp (first spec)) (known (program-types *program*) (first spec)))
-           (parse-type (funcall (known (program-types *program*) (first spec))
-                                (rest spec))
+           (parse-type (expand-type (known (program-types *program*) (first spec))
+                                    spec (rest spec) form)
                        form))
           (t (bad)))))
+
+(defun expand-type (expander spec arguments form)
+  "What a type the program defined comes to, for SPEC, written in FORM. The
+program wrote EXPANDER, so whatever goes wrong in it is the program's."
+  (handler-case (funcall expander arguments)
+    (xo-lisp-error (condition) (error condition))
+    (error (condition)
+      (refuse 'malformed-form form "The type ~S can't be written this way: ~A"
+              spec condition))))
 
 (defun type-spec-p (spec)
   "Whether SPEC could be a type: for (declare (TYPE variable ...))."
@@ -783,11 +793,19 @@ function it is put in place in do not."
                       node)))))))))
 
 (define-special "FUNCTION" (form context)
+  (with-parts (name) ((rest form) form)
+    (unless (or (and name (symbolp name))
+                (and (consp name) (named-p (first name) "SETF" "LAMBDA")))
+      (refuse 'malformed-form form "~S doesn't name a function." name)))
   (refuse 'not-built form
           "A function can't be kept as a value yet. It can be given to a ~
            function that is declared inline, which puts it in place."))
 
 (define-special "LAMBDA" (form context)
+  (with-parts (parameters &rest body) ((rest form) form)
+    (declare (ignore body))
+    (unless (proper-list-p parameters)
+      (refuse 'malformed-form form "A LAMBDA takes a list of parameters first.")))
   (refuse 'not-built form
           "A function can't be kept as a value yet. It can be given to a ~
            function that is declared inline, which puts it in place."))
