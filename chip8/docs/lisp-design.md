@@ -35,7 +35,7 @@ is a new macro, with no change to the compiler.
 Macros run in the host Lisp when the program is compiled, so `defmacro` costs
 nothing in the ROM.
 
-**Proposed.** The core forms:
+**Decided.** The ten core forms:
 
 | Form | What it is for |
 | --- | --- |
@@ -273,9 +273,11 @@ Numbers are copied into a closure, so they never need a borrow or a move.
 
 ## The machine
 
-**Proposed.** The target is XO-CHIP. It has 64K of memory, and its four-byte
-load, `(ld i (long address))`, makes 16-bit pointers to data practical. Whether
-programs for plain CHIP-8 or SUPER-CHIP can also be produced is open.
+**Decided.** The first target is XO-CHIP. It has 64K of memory, and its
+four-byte load, `(ld i (long address))`, makes 16-bit pointers to data
+practical. Plain CHIP-8 has 4K, of which the first 512 bytes are taken, and
+may be too small for a runtime and a heap. Whether to target it as well is
+left until there are real programs, and their sizes are known.
 
 **Open**, all of it:
 
