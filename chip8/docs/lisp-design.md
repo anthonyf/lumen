@@ -48,13 +48,39 @@ nothing in the ROM.
 | function call | `(f x y)` |
 | `the` | saying a type where it can't be worked out |
 | `move` | giving up ownership of a variable; see below |
-| `declare` | what the checker must be told, such as `owned` and types |
 | `asm` | assembler forms written directly, as the way out |
 
-`move` and `declare` have to be in the core, because the borrow checker sees
-only core forms and no macro could turn them into something it already
-understands. Neither costs anything in the ROM: `(move x)` is the value of
-`x`, and tells the checker that `x` can't be used again.
+`move` has to be in the core, because the borrow checker sees only core forms
+and no macro could turn it into something the checker already understands. It
+costs nothing in the ROM: `(move x)` is the value of `x`, and tells the
+checker that `x` can't be used again.
+
+**Decided.** What the checker and the compiler must be told about a variable
+is said with `declare`, as in Common Lisp. `declare` is not a form of its own
+and can't be evaluated: it is part of `lambda` and of `let`, allowed only at
+the start of the body.
+
+```lisp
+(lambda (parameter ...)
+  (declare declaration ...)     ; optional, and only here
+  body-form ...)
+
+(lambda (ys n)
+  (declare (owned ys)
+           (type (unsigned-byte 8) n))
+  (setf *saved* ys)
+  n)
+
+(let ((total 0))
+  (declare (type (unsigned-byte 16) total))
+  ...)
+```
+
+Ownership and types are not written in the parameter list. That would put
+them beside the parameter, but it isn't Common Lisp's lambda list, and it
+would look like a CLOS specializer and mean something else. `declare` is the
+one place for all that is declared: `owned`, types, and what comes later.
+`defun`, a macro, passes its `declare` on to the `lambda`.
 
 Built from those with macros: `progn`, `cond`, `when`, `unless`, `defun`,
 `let*`, `block` and `return-from`, `loop`, `dotimes`, `dolist`, `and`, `or`.
