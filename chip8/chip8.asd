@@ -12,6 +12,33 @@ program on it. Portable, with no dependencies and nothing that draws."
                (:file "session"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/tests"))))
 
+(asdf:defsystem "chip8/lisp"
+  :license "MIT"
+  :description "XO-Lisp: a small Lisp that compiles to XO-CHIP programs
+through the assembler. The design is in docs/lisp-design.md."
+  :depends-on ("chip8")
+  :serial t
+  :pathname "src/lisp/"
+  :components ((:file "package")
+               (:file "types")
+               (:file "tree")
+               (:file "convert")
+               (:file "macros")
+               (:file "analyze")
+               (:file "codegen")
+               (:file "later")
+               (:file "compile"))
+  :in-order-to ((asdf:test-op (asdf:test-op "chip8/lisp/tests"))))
+
+(asdf:defsystem "chip8/lisp/tests"
+  :license "MIT"
+  :description "Compiles XO-Lisp programs, runs them on the machine without
+a window, and checks what they leave."
+  :depends-on ("chip8/lisp")
+  :pathname "tests/"
+  :components ((:file "lisp-tests"))
+  :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))
+
 (asdf:defsystem "chip8/game"
   :license "MIT"
   :description "A session drawn and played with lumen: screen, keypad, debugger, beeps."

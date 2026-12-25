@@ -1,0 +1,822 @@
+;;;; From the tree to assembler forms, as chip8:assemble takes them.
+;;;;
+;;;; A value is worked out into V0, or into V0 and V1 with the high byte in
+;;;; V0 if it is of 16 bits. VC, VD and VE are for working in, and hold
+;;;; nothing from one form to the next. V2 to VB and memory hold variables.
+(in-package #:xo-lisp)
+
+(defvar *code* '() "The forms made so far, last first.")
+(defvar *used* '() "The routines the program calls.")
+
+(defun emit (&rest form) (push form *code*))
+(defun emit-label (label) (push label *code*))
+
+(defun v (number)
+  (aref #(v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 va vb vc vd ve vf) number))
+
+(defconstant +vc+ 12)
+(defconstant +vd+ 13)
+(defconstant +ve+ 14)
+
+;;; --- Routines -----------------------------------------------------------
+
+(defvar *routines* (make-hash-table :test #'equal)
+  "The routines that are put in a program that uses them: name -> (depth
+needs forms). DEPTH is how many calls deep it goes, itself counted.")
+
+(defmacro define-routine (name (&key (depth 1) needs) &body forms)
+  `(setf (gethash ,name *routines*) (list ,depth ',needs ',forms)))
+
+(defun routine-depth (name) (first (gethash name *routines*)))
+
+(defun routine-label (name) (intern name '#:xo-lisp))
+
+(defun use-routine (name)
+  (unless (member name *used* :test #'string=)
+    (push name *used*)
+    (mapc #'use-routine (second (gethash name *routines*)))))
+
+(defun call-routine (name)
+  "Call the routine NAME, and see that the program has it."
+  (use-routine name)
+  (pushnew name (fn-uses *fn*) :test #'string=)
+  (emit 'call (routine-label name)))
+
+(define-routine "%MUL8" ()
+  ;; V0 times VE, into V0.
+  %mul8
+  (ld vc 0)
+  %mul8-loop
+  (sne ve 0)
+  (jp %mul8-done)
+  (shr ve ve)
+  (se vf 0)
+  (add vc v0)
+  (shl v0 v0)
+  (jp %mul8-loop)
+  %mul8-done
+  (ld v0 vc)
+  (ret))
+
+(define-routine "%MUL16" ()
+  ;; V0:V1 times VD:VE, into V0:V1.
+  %mul16
+  (ld i #.+scratch-memory+)
+  (save v2 v3)
+  (ld v2 0)
+  (ld v3 0)
+  %mul16-loop
+  (ld vc vd)
+  (or vc ve)
+  (sne vc 0)
+  (jp %mul16-done)
+  (shr ve ve)
+  (ld vc vf)
+  (shr vd vd)
+  (se vf 0)
+  (add ve 128)
+  (sne vc 0)
+  (jp %mul16-next)
+  (add v3 v1)
+  (add v2 vf)
+  (add v2 v0)
+  %mul16-next
+  (shl v0 v0)
+  (shl v1 v1)
+  (or v0 vf)
+  (jp %mul16-loop)
+  %mul16-done
+  (ld v0 v2)
+  (ld v1 v3)
+  (ld i #.+scratch-memory+)
+  (load v2 v3)
+  (ret))
+
+(define-routine "%DIV8" ()
+  ;; V0 by VE: the quotient into V0, the remainder into V1. By nought,
+  ;; the quotient is nought and the remainder is what was divided.
+  %div8
+  (ld vc 0)
+  (sne ve 0)
+  (jp %div8-done)
+  %div8-loop
+  (ld vd v0)
+  (sub vd ve)
+  (sne vf 0)
+  (jp %div8-done)
+  (ld v0 vd)
+  (add vc 1)
+  (jp %div8-loop)
+  %div8-done
+  (ld v1 v0)
+  (ld v0 vc)
+  (ret))
+
+(define-routine "%DIV16" ()
+  ;; V0:V1 by VD:VE: the quotient into V0:V1, the remainder into VD:VE.
+  %div16
+  (ld i #.+scratch-memory+)
+  (save v2 v5)
+  (ld v2 0)
+  (ld v3 0)
+  (ld vc 16)
+  %div16-loop
+  (shl v0 v0)
+  (ld v4 vf)
+  (shl v1 v1)
+  (or v0 vf)
+  (shl v2 v2)
+  (shl v3 v3)
+  (or v2 vf)
+  (or v3 v4)
+  (se v2 vd)
+  (jp %div16-high)
+  (ld v4 v3)
+  (sub v4 ve)
+  (jp %div16-decided)
+  %div16-high
+  (ld v4 v2)
+  (sub v4 vd)
+  %div16-decided
+  (se vf 1)
+  (jp %div16-next)
+  (sub v3 ve)
+  (se vf 1)
+  (add v2 255)
+  (sub v2 vd)
+  (add v1 1)
+  %div16-next
+  (add vc 255)
+  (se vc 0)
+  (jp %div16-loop)
+  (ld vd v2)
+  (ld ve v3)
+  (ld i #.+scratch-memory+)
+  (load v2 v5)
+  (ret))
+
+(define-routine "%LESS16" ()
+  ;; V0 = 1 if V0:V1 is less than VD:VE, as numbers without a sign, else 0.
+  %less16
+  (se v0 vd)
+  (jp %less16-high)
+  (sub v1 ve)
+  (jp %less16-decided)
+  %less16-high
+  (sub v0 vd)
+  %less16-decided
+  (ld v0 1)
+  (xor v0 vf)
+  (ret))
+
+(define-routine "%GREATER16" (:needs ("%LESS16"))
+  ;; V0 = 1 if V0:V1 is greater than VD:VE.
+  %greater16
+  (xor v0 vd)
+  (xor vd v0)
+  (xor v0 vd)
+  (xor v1 ve)
+  (xor ve v1)
+  (xor v1 ve)
+  (jp %less16))
+
+;;; --- Constants and variables --------------------------------------------
+
+(defun byte-of (value which)
+  "The high or the low byte of VALUE, as a number from 0 to 255."
+  (ecase which
+    (:high (ldb (byte 8 8) value))
+    (:low (ldb (byte 8 0) value))))
+
+(defun load-constant (value size &optional (high 0) (low (if (= size 1) high (+ high 1))))
+  "Put VALUE, of SIZE bytes, in the registers numbered HIGH and LOW."
+  (ecase size
+    (0)
+    (1 (emit 'ld (v low) (byte-of value :low)))
+    (2 (emit 'ld (v high) (byte-of value :high))
+       (emit 'ld (v low) (byte-of value :low)))))
+
+(defun load-address (label &optional (high 0) (low (+ high 1)))
+  (emit 'ld (v high) (list :high label))
+  (emit 'ld (v low) (list :low label)))
+
+(defun var-registers (var)
+  "The registers VAR lives in, high byte first, or NIL if it is in memory."
+  (destructuring-bind (kind at) (var-place var)
+    (and (eq kind :register)
+         (if (= 2 (var-slots var)) (list at (+ at 1)) (list at)))))
+
+(defun var-address (var) (second (var-place var)))
+
+(defun load-var (var &optional (high 0))
+  "Put VAR in the register numbered HIGH, and the next if it is of 16 bits."
+  (let ((size (var-slots var))
+        (registers (var-registers var)))
+    (cond ((zerop size))
+          (registers
+           (loop for from in registers
+                 for to from high
+                 unless (= from to) do (emit 'ld (v to) (v from))))
+          (t
+           (emit 'ld 'i (var-address var))
+           (if (zerop high)
+               (emit 'ld (v (- size 1)) '[i])
+               (emit 'load (v high) (v (+ high size -1))))))))
+
+(defun store-var (var &optional (high 0))
+  "Put what is in the register numbered HIGH, and the next, in VAR."
+  (let ((size (var-slots var))
+        (registers (var-registers var)))
+    (cond ((zerop size))
+          (registers
+           (loop for to in registers
+                 for from from high
+                 unless (= from to) do (emit 'ld (v to) (v from))))
+          (t
+           (emit 'ld 'i (var-address var))
+           (if (zerop high)
+               (emit 'ld '[i] (v (- size 1)))
+               (emit 'save (v high) (v (+ high size -1))))))))
+
+(defun scratch-registers (size)
+  (if (= size 1) (list +ve+) (list +vd+ +ve+)))
+
+(defun fetch (node size &key copy)
+  "The registers that hold the simple NODE, high byte first. They are the
+variable's own where they can be, unless COPY, and VD and VE otherwise.
+V0 and V1 are left alone."
+  (let ((scratch (scratch-registers size)))
+    (multiple-value-bind (value known) (constant-value node)
+      (cond (known
+             (load-constant value size (first scratch))
+             scratch)
+            ((constant-address node)
+             (load-address (constant-address node) +vd+)
+             scratch)
+            (t
+             (let ((var (etypecase node
+                          (reference (reference-var node))
+                          (moved (moved-var node)))))
+               (cond ((var-alias var) (fetch (var-alias var) size :copy copy))
+                     ((and (var-registers var) (not copy)) (var-registers var))
+                     (t (load-var var (first scratch))
+                        scratch))))))))
+
+;;; --- Values -------------------------------------------------------------
+
+(defun gen (node)
+  "Work NODE out, into V0 or V0:V1."
+  (multiple-value-bind (value known) (constant-value node)
+    (when known
+      (load-constant value (node-size node))
+      (return-from gen)))
+  (etypecase node
+    (address (load-address (address-label node)))
+    (reference
+     (let ((var (reference-var node)))
+       (if (var-alias var) (gen (var-alias var)) (load-var var))))
+    (moved
+     (let ((var (moved-var node)))
+       (if (var-alias var) (gen (var-alias var)) (load-var var))))
+    (assignment
+     (gen (assignment-value node))
+     (store-var (assignment-var node)))
+    (conditional (gen-conditional node #'gen))
+    (binding
+     (gen-bindings node)
+     (gen (binding-body node)))
+    (series
+     (loop for (each . more) on (series-forms node)
+           do (if more (gen-effect each) (gen each))))
+    (tags
+     (gen-tags node)
+     (load-constant 0 (node-size node)))
+    (jump (emit 'jp (jump-label node)))
+    (call (gen-call node))
+    (primitive
+     (funcall (primitive-info-generator (primitive-info (primitive-name node)))
+              node))
+    (assembly (gen-assembly node))
+    (release (gen-release node))))
+
+(defun gen-effect (node)
+  "Run NODE for what it does. Its value is not wanted."
+  (typecase node
+    ((or literal address reference moved))
+    (assignment (gen-into (assignment-value node) (assignment-var node)))
+    (conditional (gen-conditional node #'gen-effect))
+    (binding
+     (gen-bindings node)
+     (gen-effect (binding-body node)))
+    (series (mapc #'gen-effect (series-forms node)))
+    (tags (gen-tags node))
+    (primitive
+     (if (primitive-info-pure-p (primitive-info (primitive-name node)))
+         (mapc #'gen-effect (primitive-arguments node))
+         (gen node)))
+    (t (gen node))))
+
+(defun gen-tail (node)
+  "Work NODE out as the last thing its function does, and return."
+  (flet ((plain () (gen node) (emit 'ret)))
+    (typecase node
+      (call (if (call-tail-p node) (gen-tail-call node) (plain)))
+      (conditional
+       (if (nth-value 1 (constant-truth (conditional-test node)))
+           (gen-tail (first (live-branches node)))
+           (gen-conditional node #'gen-tail :returns t)))
+      (binding
+       (gen-bindings node)
+       (gen-tail (binding-body node)))
+      (series
+       (loop for (each . more) on (series-forms node)
+             do (if more (gen-effect each) (gen-tail each))))
+      (t (plain)))))
+
+(defun gen-into (node var)
+  "Work NODE out and put it in VAR."
+  (let ((registers (var-registers var))
+        (size (var-slots var)))
+    (multiple-value-bind (value known) (constant-value node)
+      (cond ((zerop size) (gen-effect node))
+            ((and known registers)
+             (load-constant value size (first registers) (first (last registers))))
+            ((and registers (increment-in-place node var registers)))
+            (t (gen node) (store-var var))))))
+
+(defun increment-in-place (node var registers)
+  "If NODE is VAR plus or minus a constant, and VAR is one register, do it
+there. Says whether it did."
+  (when (and (primitive-p node)
+             (member (primitive-name node) '("+" "-") :test #'string=)
+             (null (rest registers)))
+    (destructuring-bind (a b) (primitive-arguments node)
+      (multiple-value-bind (value known) (constant-value b)
+        (when (and known (reference-p a) (eq var (reference-var a)))
+          (let ((by (if (string= "+" (primitive-name node)) value (- value))))
+            (unless (zerop (logand by 255))
+              (emit 'add (v (first registers)) (logand by 255)))
+            t))))))
+
+(defun gen-bindings (node)
+  (dolist (var (binding-vars node))
+    (unless (var-alias var)
+      (gen-into (var-init var) var))))
+
+(defun gen-tags (node)
+  (dolist (item (tags-items node))
+    (if (node-p item) (gen-effect item) (emit-label item))))
+
+(defun gen-conditional (node generator &key returns)
+  "The conditional NODE, with GENERATOR for the branch that is taken.
+RETURNS says that each branch ends by leaving the function."
+  (multiple-value-bind (test known) (constant-truth (conditional-test node))
+    (cond (known
+           (funcall generator (if test (conditional-then node) (conditional-else node))))
+          ((and (eq generator #'gen-effect) (nothing-p (conditional-else node)))
+           (let ((end (make-label)))
+             (gen-test (conditional-test node) end nil)
+             (gen-effect (conditional-then node))
+             (emit-label end)))
+          ((and (eq generator #'gen-effect) (nothing-p (conditional-then node)))
+           (let ((end (make-label)))
+             (gen-test (conditional-test node) end t)
+             (gen-effect (conditional-else node))
+             (emit-label end)))
+          (t
+           (let ((else (make-label)) (end (make-label)))
+             (gen-test (conditional-test node) else nil)
+             (funcall generator (conditional-then node))
+             (unless (or returns (leaves-p (conditional-then node)))
+               (emit 'jp end))
+             (emit-label else)
+             (funcall generator (conditional-else node))
+             (emit-label end))))))
+
+(defun nothing-p (node)
+  "Whether running NODE for effect does nothing."
+  (or (literal-p node) (reference-p node)))
+
+(defun leaves-p (node)
+  "Whether NODE always ends by jumping away."
+  (typecase node
+    (jump t)
+    (series (leaves-p (first (last (series-forms node)))))
+    (t nil)))
+
+;;; --- Tests --------------------------------------------------------------
+
+(defun gen-test (node label sense)
+  "Go to LABEL if NODE is true, when SENSE, or if it is false, when not.
+Otherwise go on."
+  (multiple-value-bind (truth known) (constant-truth node)
+    (when known
+      (when (eq (and truth t) (and sense t)) (emit 'jp label))
+      (return-from gen-test)))
+  (typecase node
+    (primitive
+     (let ((tester (primitive-info-tester (primitive-info (primitive-name node)))))
+       (if tester
+           (funcall tester node label sense)
+           (gen-test-value node label sense))))
+    (conditional
+     ;; (if a b c) as a test: AND and OR come to this.
+     (let ((else (make-label)) (end (make-label)))
+       (gen-test (conditional-test node) else nil)
+       (gen-test (conditional-then node) label sense)
+       (emit 'jp end)
+       (emit-label else)
+       (gen-test (conditional-else node) label sense)
+       (emit-label end)))
+    (t (gen-test-value node label sense))))
+
+(defun gen-test-value (node label sense)
+  (let ((type (resolve (node-type node))))
+    (cond ((integer-type-p type)
+           ;; A number is never NIL.
+           (gen-effect node)
+           (when sense (emit 'jp label)))
+          (t
+           (gen node)
+           (when (= 2 (type-size type)) (emit 'or (v 0) (v 1)))
+           (emit (if sense 'se 'sne) (v 0) 0)
+           (emit 'jp label)))))
+
+(defun gen-boolean (node)
+  "The truth of NODE, which is tested and not worked out, as 1 or 0 in V0."
+  (let ((false (make-label)) (end (make-label)))
+    (gen-test node false nil)
+    (emit 'ld (v 0) 1)
+    (emit 'jp end)
+    (emit-label false)
+    (emit 'ld (v 0) 0)
+    (emit-label end)))
+
+;;; --- Calls --------------------------------------------------------------
+
+(defun gen-call (node)
+  (loop for argument in (call-arguments node)
+        for parameter in (fn-parameters (call-fn node))
+        do (gen-into argument parameter))
+  (emit 'call (fn-label (call-fn node))))
+
+(defun place-bytes (var)
+  "Where each byte of VAR is, high byte first: (:REGISTER n) or (:MEMORY a)."
+  (destructuring-bind (kind at) (var-place var)
+    (loop for i below (var-slots var) collect (list kind (+ at i)))))
+
+(defun source-bytes (node size)
+  "Where each byte of the simple NODE is to be had from, high byte first:
+a place, or (:CONSTANT byte)."
+  (multiple-value-bind (value known) (constant-value node)
+    (cond (known
+           (if (= size 1)
+               (list (list :constant (byte-of value :low)))
+               (list (list :constant (byte-of value :high))
+                     (list :constant (byte-of value :low)))))
+          ((constant-address node)
+           (list (list :constant (list :high (constant-address node)))
+                 (list :constant (list :low (constant-address node)))))
+          (t (let ((var (etypecase node
+                          (reference (reference-var node))
+                          (moved (moved-var node)))))
+               (if (var-alias var)
+                   (source-bytes (var-alias var) size)
+                   (place-bytes var)))))))
+
+(defun move-byte (to from)
+  (flet ((register (place) (v (second place))))
+    (ecase (first to)
+      (:register
+       (ecase (first from)
+         (:register (unless (equal to from) (emit 'ld (register to) (register from))))
+         (:constant (emit 'ld (register to) (second from)))
+         (:memory (emit 'ld 'i (second from))
+          (emit 'load (register to) (register to)))))
+      (:memory
+       (unless (equal to from)
+         (ecase (first from)
+           (:register (emit 'ld 'i (second to))
+            (emit 'save (register from) (register from)))
+           (:constant (emit 'ld (v +ve+) (second from))
+            (emit 'ld 'i (second to))
+            (emit 'save (v +ve+) (v +ve+)))
+           (:memory (emit 'ld 'i (second from))
+            (emit 'load (v +ve+) (v +ve+))
+            (emit 'ld 'i (second to))
+            (emit 'save (v +ve+) (v +ve+)))))))))
+
+(defun move-all (moves)
+  "Make every move of MOVES, each (to from), as if all at once: nothing is
+written while it is still wanted for another."
+  (let ((pending (remove-if (lambda (move) (equal (first move) (second move)))
+                            moves)))
+    (loop while pending
+          do (let ((free (find-if (lambda (move)
+                                    (notany (lambda (other)
+                                              (and (not (eq other move))
+                                                   (equal (second other) (first move))))
+                                            pending))
+                                  pending)))
+               (cond (free
+                      (move-byte (first free) (second free))
+                      (setf pending (remove free pending)))
+                     (t
+                      ;; They go round. Keep one aside in VC.
+                      (let ((kept (first (first pending))))
+                        (move-byte (list :register +vc+) kept)
+                        (setf pending
+                              (mapcar (lambda (move)
+                                        (if (equal (second move) kept)
+                                            (list (first move) (list :register +vc+))
+                                            move))
+                                      pending)))))))))
+
+(defun gen-tail-call (node)
+  (move-all (loop for argument in (call-arguments node)
+                  for parameter in (fn-parameters (call-fn node))
+                  append (mapcar #'list (place-bytes parameter)
+                                 (source-bytes argument (var-slots parameter)))))
+  (emit 'jp (fn-label (call-fn node))))
+
+;;; --- Arithmetic ---------------------------------------------------------
+
+(defun gen-pair (a b size)
+  "Work out A into V0, or V0:V1, and say where B is: (:CONSTANT n), or
+(:REGISTERS high low). One of them is simple."
+  (cond ((simple-p b)
+         (gen a)
+         (multiple-value-bind (value known) (constant-value b)
+           (if known
+               (list :constant value)
+               (cons :registers (fetch b size)))))
+        (t
+         (gen b)
+         (let ((scratch (scratch-registers size)))
+           (loop for to in scratch
+                 for from from 0
+                 do (emit 'ld (v to) (v from)))
+           (gen a)
+           (cons :registers scratch)))))
+
+(defun in-registers (operand size &key copy)
+  "The registers of OPERAND, as GEN-PAIR gave it, loading a constant. With
+COPY they are VD and VE, and can be changed."
+  (let ((scratch (scratch-registers size)))
+    (ecase (first operand)
+      (:constant (load-constant (second operand) size (first scratch))
+       scratch)
+      (:registers
+       (cond ((or (not copy) (equal (rest operand) scratch)) (rest operand))
+             (t (loop for to in scratch
+                      for from in (rest operand)
+                      do (emit 'ld (v to) (v from)))
+                scratch))))))
+
+(defun gen-arithmetic (node)
+  (destructuring-bind (a b) (primitive-arguments node)
+    (let* ((name (primitive-name node))
+           (size (node-size node))
+           (operand (gen-pair a b size)))
+      (flet ((registers (&key copy) (mapcar #'v (in-registers operand size :copy copy))))
+        (cond
+          ((string= name "+")
+           (cond ((and (= size 1) (eq :constant (first operand)))
+                  (unless (zerop (logand 255 (second operand)))
+                    (emit 'add (v 0) (logand 255 (second operand)))))
+                 ((= size 1) (emit 'add (v 0) (first (registers))))
+                 (t (destructuring-bind (high low) (registers)
+                      (emit 'add (v 1) low)
+                      (emit 'add (v 0) 'vf)
+                      (emit 'add (v 0) high)))))
+          ((string= name "-")
+           (cond ((and (= size 1) (eq :constant (first operand)))
+                  (unless (zerop (logand 255 (second operand)))
+                    (emit 'add (v 0) (logand 255 (- (second operand))))))
+                 ((= size 1) (emit 'sub (v 0) (first (registers))))
+                 (t (destructuring-bind (high low) (registers)
+                      (emit 'sub (v 1) low)
+                      (emit 'se 'vf 1)
+                      (emit 'add (v 0) 255)
+                      (emit 'sub (v 0) high)))))
+          ((member name '("LOGAND" "LOGIOR" "LOGXOR") :test #'string=)
+           (let ((op (cdr (assoc name '(("LOGAND" . and) ("LOGIOR" . or) ("LOGXOR" . xor))
+                                 :test #'string=))))
+             (loop for register in (registers)
+                   for mine from (if (= size 1) 0 0)
+                   do (emit op (v mine) register))))
+          ((string= name "*")
+           (registers :copy t)
+           (call-routine (if (= size 1) "%MUL8" "%MUL16")))
+          (t
+           (when (signed-type-p (node-type node))
+             (refuse 'malformed-form (node-form node)
+                     "Division of numbers with a sign is not built yet."))
+           (registers :copy t)
+           (let ((remainder (member name '("MOD" "REM") :test #'string=)))
+             (cond ((= size 1)
+                    (call-routine "%DIV8")
+                    (when remainder (emit 'ld (v 0) (v 1))))
+                   (t
+                    (call-routine "%DIV16")
+                    (when remainder
+                      (emit 'ld (v 0) (v +vd+))
+                      (emit 'ld (v 1) (v +ve+))))))))))))
+
+(defun gen-shift (node)
+  (destructuring-bind (value count) (primitive-arguments node)
+    (multiple-value-bind (by known) (constant-value count)
+      (unless known
+        (refuse 'not-constant (node-form count)
+                "ASH shifts by a number that is known when the program is compiled."))
+      (gen value)
+      (let ((size (node-size node))
+            (signed (signed-type-p (node-type node))))
+        (dotimes (i (min (abs by) 16))
+          (cond ((and (plusp by) (= size 1)) (emit 'shl (v 0) (v 0)))
+                ((plusp by)
+                 (emit 'shl (v 0) (v 0))
+                 (emit 'shl (v 1) (v 1))
+                 (emit 'or (v 0) 'vf))
+                (t
+                 (when signed
+                   (emit 'ld (v +ve+) 128)
+                   (emit 'and (v +ve+) (v 0)))
+                 (when (= size 2)
+                   (emit 'shr (v 1) (v 1)))
+                 (emit 'shr (v 0) (v 0))
+                 (when (= size 2)
+                   (emit 'se 'vf 0)
+                   (emit 'add (v 1) 128))
+                 (when signed (emit 'or (v 0) (v +ve+))))))))))
+
+(defun gen-coerce (node)
+  (let* ((argument (first (primitive-arguments node)))
+         (from (node-size argument))
+         (to (node-size node)))
+    (gen argument)
+    (cond ((= from to))
+          ((= to 1) (emit 'ld (v 0) (v 1)))
+          ((signed-type-p (node-type argument))
+           (emit 'ld (v 1) (v 0))
+           (emit 'shl (v 0) (v 0))
+           (emit 'ld (v 0) 0)
+           (emit 'se 'vf 0)
+           (emit 'ld (v 0) 255))
+          (t (emit 'ld (v 1) (v 0))
+             (emit 'ld (v 0) 0)))))
+
+;;; --- Comparison ---------------------------------------------------------
+
+(defun jump-on-flag (register truth label sense)
+  "Go to LABEL if REGISTER is TRUTH, when SENSE, or if it isn't, when not."
+  (emit (if sense 'sne 'se) register truth)
+  (emit 'jp label))
+
+(defun test-comparison (node label sense)
+  (destructuring-bind (a b) (primitive-arguments node)
+    (let* ((name (primitive-name node))
+           (size (node-size a))
+           (signed (signed-type-p (node-type a)))
+           (equality (member name '("=" "/=" "EQ") :test #'string=))
+           (operand (gen-pair a b size)))
+      (when (string= name "/=") (setf sense (not sense)))
+      (cond
+        (equality
+         (cond ((and (= size 1) (eq :constant (first operand)))
+                (emit (if sense 'sne 'se) (v 0) (logand 255 (second operand)))
+                (emit 'jp label))
+               ((= size 1)
+                (emit (if sense 'sne 'se) (v 0) (v (second operand)))
+                (emit 'jp label))
+               (t
+                (destructuring-bind (high low) (mapcar #'v (in-registers operand 2))
+                  (cond (sense
+                         (let ((differ (make-label)))
+                           (emit 'se (v 0) high)
+                           (emit 'jp differ)
+                           (emit 'sne (v 1) low)
+                           (emit 'jp label)
+                           (emit-label differ)))
+                        (t
+                         (emit 'se (v 0) high)
+                         (emit 'jp label)
+                         (emit 'se (v 1) low)
+                         (emit 'jp label)))))))
+        (t
+         ;; With a sign: turn the top bit over on both sides, and compare
+         ;; as without.
+         (when signed
+           (if (eq :constant (first operand))
+               (setf operand (list :constant
+                                   (logxor (logand (second operand)
+                                                   (if (= size 1) #xFF #xFFFF))
+                                           (if (= size 1) #x80 #x8000))))
+               (let ((mine (in-registers operand size :copy t)))
+                 (emit 'ld (v +vc+) 128)
+                 (emit 'xor (v (first mine)) (v +vc+))
+                 (setf operand (cons :registers mine))))
+           (unless (eq :constant (first operand)) nil)
+           (emit 'ld (v +vc+) 128)
+           (emit 'xor (v 0) (v +vc+)))
+         (cond
+           ((= size 1)
+            (let ((other (v (first (in-registers operand 1)))))
+              (cond ((member name '("<" ">=") :test #'string=)
+                     (emit 'sub (v 0) other)
+                     (jump-on-flag 'vf (if (string= name "<") 0 1) label sense))
+                    (t
+                     (emit 'subn (v 0) other)
+                     (jump-on-flag 'vf (if (string= name ">") 0 1) label sense)))))
+           (t
+            (in-registers operand 2 :copy t)
+            (cond ((member name '("<" ">=") :test #'string=)
+                   (call-routine "%LESS16")
+                   (jump-on-flag (v 0) (if (string= name "<") 1 0) label sense))
+                  (t
+                   (call-routine "%GREATER16")
+                   (jump-on-flag (v 0) (if (string= name ">") 1 0) label sense))))))))))
+
+;;; --- The primitives -----------------------------------------------------
+
+(defun type-arithmetic (node)
+  (let ((type (make-integer-tvar)))
+    (dolist (argument (primitive-arguments node))
+      (unify type (node-type argument) (node-form argument)))
+    (setf (node-type node) type)))
+
+(defun type-comparison (node)
+  (let ((type (make-integer-tvar)))
+    (dolist (argument (primitive-arguments node))
+      (unify type (node-type argument) (node-form argument)))
+    (setf (node-type node) :boolean)))
+
+(defun folder (function)
+  "A folder that applies FUNCTION to the values of the arguments."
+  (lambda (node values)
+    (declare (ignore node))
+    (values (apply function values) t)))
+
+(defun truth-folder (function)
+  (lambda (node values)
+    (declare (ignore node))
+    (values (if (apply function values) 1 0) t)))
+
+(defmacro define-arithmetic (&rest names-and-functions)
+  `(progn
+     ,@(loop for (name function) on names-and-functions by #'cddr
+             collect `(define-primitive ,name (2)
+                        :typer #'type-arithmetic
+                        :folder ,(and function `(folder ,function))
+                        :generator #'gen-arithmetic
+                        :pure-p t))))
+
+(define-arithmetic
+  "+" #'+ "-" #'- "*" #'* "LOGAND" #'logand "LOGIOR" #'logior "LOGXOR" #'logxor
+  "FLOOR" nil "TRUNCATE" nil "MOD" nil "REM" nil)
+
+(defmacro define-comparisons (&rest names-and-functions)
+  `(progn
+     ,@(loop for (name function) on names-and-functions by #'cddr
+             collect `(define-primitive ,name (2)
+                        :typer #'type-comparison
+                        :folder (truth-folder ,function)
+                        :generator #'gen-boolean
+                        :tester #'test-comparison
+                        :pure-p t))))
+
+(define-comparisons
+  "=" #'= "/=" #'/= "<" #'< ">" #'> "<=" #'<= ">=" #'>=)
+
+(define-primitive "EQ" (2)
+  :typer (lambda (node)
+           (destructuring-bind (a b) (primitive-arguments node)
+             (unify (node-type a) (node-type b) (node-form node))
+             (setf (node-type node) :boolean)))
+  :folder (truth-folder #'eql)
+  :generator #'gen-boolean
+  :tester #'test-comparison
+  :pure-p t)
+
+(define-primitive "NOT" (1)
+  :typer (lambda (node) (setf (node-type node) :boolean))
+  :generator #'gen-boolean
+  :tester (lambda (node label sense)
+            (gen-test (first (primitive-arguments node)) label (not sense)))
+  :pure-p t)
+
+(define-primitive "ASH" (2)
+  :typer (lambda (node)
+           (destructuring-bind (value count) (primitive-arguments node)
+             (let ((type (make-integer-tvar)))
+               (unify type (node-type value) (node-form value))
+               (unify (make-integer-tvar) (node-type count) (node-form count))
+               (setf (node-type node) type))))
+  :folder (folder #'ash)
+  :generator #'gen-shift
+  :pure-p t)
+
+(define-primitive "COERCE" (1)
+  :folder (lambda (node values) (declare (ignore node)) (values (first values) t))
+  :generator #'gen-coerce
+  :pure-p t)
