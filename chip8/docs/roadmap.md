@@ -76,13 +76,20 @@ The design is decided, in [lisp-design.md](lisp-design.md) under
 heap, and one that is returned or stored owns what it captures, in an
 environment on the heap. What is to be thought through to build it:
 
-- **What a closure is in memory.** A function and an environment: which
-  function to call, and a pointer to the block that holds what was
-  captured. That is three bytes where a function with no captures is one.
+- **What a closure is in memory.** As the design has it, a block on the
+  heap that holds the byte saying which function to call, and then what
+  was captured. The value that is kept and passed about is a pointer to
+  that block, of two bytes, so it comes back from a function as any
+  pointer does.
+- **One type, two shapes.** A function with no captures is one byte today,
+  and a closure would be a pointer of two. A field that can hold either
+  needs them to be one shape: every function value a pointer, with a block
+  of one byte, in the data and never freed, for a function that captures
+  nothing; or two types, and a closure can't go where a plain function is
+  wanted.
 - **How it is called.** A call through a value picks among the functions
-  of one type. A closure's function takes its environment as one more
-  argument, and a function with no captures, kept as the same type, has to
-  be callable the same way.
+  of one type. A closure's function takes the pointer to its block as one
+  more argument, which the caller doesn't write.
 - **What goes in the environment.** Numbers are copied in. A pointer is
   moved in when the closure is kept, and the closure then owns it, so
   letting the closure go frees the environment and what it owns: one
