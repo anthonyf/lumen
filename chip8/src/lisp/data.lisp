@@ -317,17 +317,24 @@ where %POINT last pointed."
 
 (define-setter aref (array index) (value) `(%set-aref ,array ,index ,value))
 
-;;; How long an array is, is in its type: nothing is worked out when the
-;;; program runs, and the array itself is not looked at.
+;;; How long an array is, is in its type, and the array itself is not
+;;; looked at. It is a function all the same: its argument is worked out,
+;;; for whatever that does. Where the argument is only a name there is
+;;; nothing to work out, and the length is a number known when the program
+;;; is compiled.
 (define-primitive "ARRAY-LENGTH" (1)
   :typer (lambda (node)
            (let ((count (third (array-of (first (primitive-arguments node))))))
              (setf (node-type node) (make-integer-tvar count))))
   :teller (lambda (node)
-            (values (third (array-of (first (primitive-arguments node)))) t))
+            (let ((array (first (primitive-arguments node))))
+              (if (typep array '(or literal address reference))
+                  (values (third (array-of array)) t)
+                  (values nil nil))))
   :generator (lambda (node)
-               (refuse 'not-constant (node-form node)
-                       "How long this array is isn't known here."))
+               (let ((array (first (primitive-arguments node))))
+                 (gen-effect array)
+                 (load-constant (third (array-of array)) (node-size node))))
   :pure-p t)
 
 (defmethod free-forms-of ((kind (eql :array)) type name)

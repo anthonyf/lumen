@@ -1916,7 +1916,9 @@ These were settled in the building, and none has been agreed:
   - A `lambda` takes only parameters that are always given.
 - **The list functions are inline**, since that is how one definition
   serves lists of every type.
-- **`array-length`** gives the size of an array, which is in its type.
+- **`array-length`** gives the size of an array, which is in its type. It
+  is a function: its argument is worked out, for whatever that does, though
+  the size is known when the program is compiled.
 - **The value a parameter has when it is left out is worked out where the
   call is written**, so it can't be made from the parameters before it, as
   it can in Common Lisp: `(defun f (a &optional (b (+ a 1))) ...)` is
