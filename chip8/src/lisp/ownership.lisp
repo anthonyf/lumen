@@ -199,7 +199,10 @@ or from a place where the state was MOVED and SURELY."
   (dolist (entry *scope*)
     (when (eq (first entry) :borrow)
       (let ((borrower (second entry)))
+        ;; A lent parameter stands for what it was lent, and is no
+        ;; borrower of itself.
         (when (and (not (eq borrower except))
+                   (not (eq borrower var))
                    (member var (rest (var-class borrower))))
           (refuse 'borrow-conflict form
                   "~A can't be ~A here, while ~A still borrows from it. Do it ~
@@ -272,6 +275,8 @@ that NODE in its turn ends with."
   "Move, in FN's body, each variable that is the value of the scope it ends
 with: of its LET, or of FN if it is a parameter."
   (setf (fn-body fn) (give-last (fn-body fn) (fn-parameters fn)))
+  ;; The parameters end where the body does, as a LET's variables do.
+  (note-last (fn-body fn) (make-binding :vars (fn-parameters fn)))
   (walk (lambda (node)
           (when (binding-p node)
             (give-last node (binding-vars node))
@@ -637,7 +642,11 @@ gives back."
            (*moved* '()) (*surely* '())
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
                                   (fn-parameters fn)))
-           (*scope* (mapcar (lambda (var) (list :owner var)) owners))
+           ;; A parameter that was lent may come to hold part of what a
+           ;; variable of the function owns, and is watched like any other.
+           (*scope* (mapcar (lambda (var)
+                              (list (if (member var owners) :owner :borrow) var))
+                            (fn-parameters fn)))
            (body (visit (fn-body fn) :any))
            (kind (kind-of body)))
       (when (consp kind)
@@ -655,9 +664,11 @@ gives back."
                     :about (and (var-p root) (var-name root))))))
       (setf (fn-body fn)
             (if (releases owners)
-                (finish-binding (make-binding :vars '() :body body
-                                              :type (node-type body)
-                                              :form (node-form body))
-                                owners)
+                ;; Every parameter ends here, so none outlasts another.
+                (let ((*scope* '()))
+                  (finish-binding (make-binding :vars '() :body body
+                                                :type (node-type body)
+                                                :form (node-form body))
+                                  owners))
                 body))
       (setf (gethash fn *fn-kinds*) kind))))

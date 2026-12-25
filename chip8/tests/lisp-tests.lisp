@@ -1335,6 +1335,44 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
        (move r)))
    xo-lisp:move-missing x))
 
+(define-refusal-tests
+  ("a lent parameter can't keep part of a list that is freed before it is read"
+   ((defun f (p)
+      (let ((xs (list 1 2)))
+        (setq p (cdr xs))
+        0)
+      (car p))
+    (defun main () (let ((ys (list 5))) (f ys))))
+   xo-lisp:borrow-outlives xs))
+
+(define-heap-tests
+  ("a lent parameter may hold part of a list that lasts as long as it does"
+   ((defun f (p)
+      (let ((xs (list 1 2)))
+        (setq p (cdr xs))
+        (car p)))
+    (defun g (p ys)
+      (declare (owned ys))
+      (setq p (cdr ys))
+      (car p))
+    (defun main ()
+      (let ((ys (list 5)))
+        (+ (f ys) (g ys (list 3 4))))))
+   6 12)
+  ("a list from one side of an if or from a variable that is given one later"
+   ((defun f (n)
+      (let ((p nil) (q nil))
+        (setq p (if (= n 0) (list 1) (move q)))
+        (setq q (move p))
+        (if q (car q) 9)))
+    (defun main () (+ (f 0) (f 1))))
+   10 4)
+  ("lists moved round three variables in one setq"
+   (let ((a nil) (b nil) (c nil))
+     (setq a (list 1) c (move a) a (move c) b (move a) a (move b))
+     (car a))
+   1 4))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
