@@ -11,9 +11,29 @@ chip8Load(bytes, title), which says whether it worked;
 chip8Platform(name), with \"chip-8\", \"super-chip\" or \"xo-chip\", which
 also sets the speed that suits it and that platform's quirks;
 chip8Quirk(name, on), for a program that needs one changed, with a name
-from CHIP8::*QUIRK-NAMES*; and chip8Speed(instructionsPerFrame)."
-  (let ((session (make-instance 'chip8:session))
-        (window (js:global)))
+from CHIP8::*QUIRK-NAMES*; chip8Speed(instructionsPerFrame);
+chip8Show(name, on), with \"debugger\" or \"keypad\", which shows or hides
+it; and chip8Shown(name), which says whether it is shown."
+  (let* ((session (make-instance 'chip8:session))
+         (game (make-instance 'chip8/game:emulator :session session))
+         (window (js:global)))
+    (js:set window "chip8Show"
+            (js:to-js (lambda (name &optional on &rest ignore)
+                        (declare (ignore ignore))
+                        (cond ((equal name "debugger")
+                               (setf (chip8/game:emulator-debugging-p game)
+                                     (and on t)))
+                              ((equal name "keypad")
+                               (setf (chip8/game:emulator-keypad-p game)
+                                     (and on t))))
+                        nil)))
+    (js:set window "chip8Shown"
+            (js:to-js (lambda (name &rest ignore)
+                        (declare (ignore ignore))
+                        (cond ((equal name "debugger")
+                               (chip8/game:emulator-debugging-p game))
+                              ((equal name "keypad")
+                               (chip8/game:emulator-keypad-p game))))))
     (js:set window "chip8Load"
             (js:to-js (lambda (bytes &optional title &rest ignore)
                         (declare (ignore ignore))
@@ -42,4 +62,4 @@ from CHIP8::*QUIRK-NAMES*; and chip8Speed(instructionsPerFrame)."
                           (setf (chip8:session-speed session)
                                 (max 1 (min 10000 (round speed)))))
                         nil)))
-    (lumen/web:run (make-instance 'chip8/game:emulator :session session))))
+    (lumen/web:run game)))
