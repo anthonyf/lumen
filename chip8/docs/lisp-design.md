@@ -1158,7 +1158,7 @@ seventeenth call inside another is a fault. Saving values on the stack in
 memory does nothing for that, so recursion a few calls deep would fail with
 memory to spare.
 
-**Proposed.**
+**Decided.**
 
 - **A recursive function doesn't use the machine's stack.** To call one, the
   address to come back to, which is known when the program is compiled, is
