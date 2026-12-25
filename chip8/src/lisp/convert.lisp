@@ -310,20 +310,48 @@ wanted."
                 do (unify (var-type parameter) (node-type node) (node-form node)))
           (make-call :fn fn :arguments nodes :form form :type (fn-result fn))))))
 
+(defun function-form-p (form)
+  "Whether FORM is a function written out: #'name, a LAMBDA, or a parameter
+that was given one."
+  (or (and (consp form) (named-p (first form) "FUNCTION" "LAMBDA"))
+      (and (symbolp form) (not (assoc form *vars*))
+           (assoc form *function-values*) t)))
+
+(defun capture (form)
+  "The function FORM, with what is in scope where it is written."
+  (if (symbolp form)
+      (rest (assoc form *function-values*))
+      (list (if (named-p (first form) "FUNCTION") (second form) form)
+            *vars* *tags* *blocks* *function-values* *inlining*)))
+
 (defun inline-call (fn arguments form context)
-  "The body of FN in place of a call to it: a LET of its parameters."
-  (let* ((nodes (mapcar #'convert arguments))
+  "The body of FN in place of a call to it: a LET of its parameters. A
+parameter that is given a function is not a variable: FUNCALL of it puts
+the function in place."
+  (let* ((functions (loop for parameter in (fn-parameters fn)
+                          for argument in arguments
+                          when (function-form-p argument)
+                            collect (cons (var-name parameter) (capture argument))))
          (vars (loop for parameter in (fn-parameters fn)
-                     for node in nodes
-                     collect (make-var :name (var-name parameter) :kind :local
-                                       :fn *fn* :init node))))
-    (declare-variables (fn-declarations fn) vars form)
+                     for argument in arguments
+                     unless (function-form-p argument)
+                       collect (make-var :name (var-name parameter) :kind :local
+                                         :fn *fn* :init (convert argument)
+                                         :ownership (var-ownership parameter))))
+         (nodes (mapcar #'var-init vars)))
+    (declare (ignorable nodes))
+    (declare-variables (remove-if (lambda (declaration)
+                                    (and (consp declaration)
+                                         (named-p (first declaration) "OWNED" "MUTABLE")))
+                                  (fn-declarations fn))
+                       vars form)
     (loop for var in vars
           do (unify (var-type var) (node-type (var-init var))
                     (node-form (var-init var))))
     (let ((body (let ((*vars* (mapcar (lambda (var) (cons (var-name var) var)) vars))
                       (*tags* '())
                       (*blocks* '())
+                      (*function-values* functions)
                       (*inlining* (cons fn *inlining*)))
                   (convert-block (block-name fn) (fn-source fn) context form))))
       (if vars
@@ -556,6 +584,59 @@ wanted."
          :forms (list (make-assignment :var var :value value :form form
                                        :type (var-type var))
                       (make-jump :label (third record) :form form)))))))
+
+(define-special "FUNCALL" (form context)
+  (unless (rest form)
+    (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
+  (destructuring-bind (function &rest arguments) (rest form)
+    (unless (function-form-p function)
+      (refuse 'malformed-form form
+              "A function can be called this way only where the compiler can ~
+               see which it is: written here as #'name or a LAMBDA, or given ~
+               to a function that is declared inline. Functions kept as ~
+               values are not built yet."))
+    (destructuring-bind (target vars tags blocks functions inlining) (capture function)
+      (if (symbolp target)
+          (convert (cons target arguments) context)
+          (destructuring-bind (parameters &rest body) (rest target)
+            (unless (= (length parameters) (length arguments))
+              (refuse 'malformed-form form
+                      "The LAMBDA takes ~D argument~:P, and is given ~D."
+                      (length parameters) (length arguments)))
+            ;; The arguments are worked out here; the body is as if written
+            ;; where the LAMBDA was.
+            (let ((new (loop for parameter in parameters
+                             for argument in arguments
+                             collect (make-var :name parameter :kind :local :fn *fn*
+                                               :init (convert argument)))))
+              (multiple-value-bind (declarations forms) (parse-body body)
+                (declare-variables declarations new form)
+                (dolist (var new)
+                  (unify (var-type var) (node-type (var-init var))
+                         (node-form (var-init var))))
+                (let ((node (let ((*vars* (append (mapcar (lambda (var)
+                                                            (cons (var-name var) var))
+                                                          (reverse new))
+                                                  vars))
+                                  (*tags* tags)
+                                  (*blocks* blocks)
+                                  (*function-values* functions)
+                                  (*inlining* inlining))
+                              (convert-body forms context form))))
+                  (if new
+                      (make-binding :vars new :body node :form form
+                                    :type (node-type node))
+                      node)))))))))
+
+(define-special "FUNCTION" (form context)
+  (refuse 'malformed-form form
+          "A function can't be kept as a value yet. It can be given to a ~
+           function that is declared inline, which puts it in place."))
+
+(define-special "LAMBDA" (form context)
+  (refuse 'malformed-form form
+          "A function can't be kept as a value yet. It can be given to a ~
+           function that is declared inline, which puts it in place."))
 
 (define-special "MOVE" (form context)
   (destructuring-bind (name) (rest form)

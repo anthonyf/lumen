@@ -114,4 +114,68 @@
                       (setq r (random-bits (%mask n)))))))
 
         (declaim (inline exit))
-        (defun exit () (asm (exit)))))
+        (defun exit () (asm (exit)))
+
+        ;; Lists. These are inline, so each use is made for the type of the
+        ;; list it is given, and a function given to one is put in place.
+        (declaim (inline length nth last mapc reduce count-if some every member
+                         reverse nreverse mapcar))
+
+        (defun length (list)
+          (let ((count 0))
+            (dolist (each list) (incf count))
+            count))
+
+        (defun nth (n list)
+          (let ((cell list))
+            (dotimes (i n) (setq cell (cdr cell)))
+            (car cell)))
+
+        (defun last (list)
+          (let ((cell list))
+            (loop (when (null (cdr cell)) (return cell))
+                  (setq cell (cdr cell)))))
+
+        (defun mapc (function list)
+          (dolist (each list) (funcall function each)))
+
+        (defun reduce (function list initial)
+          (let ((result initial))
+            (dolist (each list) (setq result (funcall function result each)))
+            result))
+
+        (defun count-if (predicate list)
+          (let ((count 0))
+            (dolist (each list) (when (funcall predicate each) (incf count)))
+            count))
+
+        (defun some (predicate list)
+          (dolist (each list nil)
+            (when (funcall predicate each) (return t))))
+
+        (defun every (predicate list)
+          (dolist (each list t)
+            (unless (funcall predicate each) (return nil))))
+
+        (defun member (item list)
+          (let ((cell list))
+            (loop (when (null cell) (return cell))
+                  (when (= item (car cell)) (return cell))
+                  (setq cell (cdr cell)))))
+
+        (defun nreverse (list)
+          (declare (owned list))
+          (let ((result nil))
+            (loop (when (null list) (return))
+                  (push (pop list) result))
+            (move result)))
+
+        (defun reverse (list)
+          (let ((result nil))
+            (dolist (each list) (push each result))
+            (move result)))
+
+        (defun mapcar (function list)
+          (let ((result nil))
+            (dolist (each list) (push (funcall function each) result))
+            (nreverse (move result))))))
