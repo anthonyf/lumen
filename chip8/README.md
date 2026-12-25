@@ -108,7 +108,7 @@ macro language: build it with backquote and functions.
 - `src/game.lisp`: the machine as a lumen game. It decides where things go
   and what they say; lumen does the drawing, input and sound.
 - `src/desktop.lisp`, `src/web.lisp`: the two ways to start it.
-- `docs/lisp-design.md`: the design of a Lisp that compiles to CHIP-8
+- `docs/lisp-design.md`: the design of XO-Lisp, a Lisp that compiles to XO-CHIP
   programs through the assembler. Not built yet.
 - `roms/`: programs to run, which other people wrote, with their own licenses.
   See `roms/README.md`. Everything else is under the MIT license, in `LICENSE`
