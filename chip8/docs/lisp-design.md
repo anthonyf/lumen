@@ -1859,14 +1859,14 @@ These were settled in the building, and none has been agreed:
   its last thing. So nothing else had to change: where the arguments go,
   what is lent and what may be changed, how deep calls nest, and that
   nothing is entered twice are all worked out as for calls by name. It
-  costs four instructions for each function of the type, where a table
+  costs a few instructions for each function of the type, where a table
   costs the same for any number. What follows from it:
   - The type of what is called has to be known where `funcall` is written,
     so a variable or parameter that holds a function has its type declared.
   - A call through a value may reach any function of its type that the
     program keeps anywhere. So a function kept as a value can't itself call
-    through a value of its own type, unless as its last thing: that would
-    be recursion.
+    through a value of its own type: that would be recursion. As its
+    last thing it can, if what the type gives back is not a pointer.
   - The functions of one type have to agree on what they give back: all
     something new, or all part of what they were lent.
   - A type that gives nothing back can't hold a function that gives a

@@ -348,6 +348,23 @@ wanted."
 (defun convert-variable (name)
   (let ((local (cdr (assoc name *vars*))))
     (cond (local (make-reference :var local :type (var-type local) :form name))
+          ;; A parameter of an inline function that was given a function,
+          ;; passed on as a value. It hides a global of its name, as any
+          ;; parameter does.
+          ((assoc name *function-values*)
+           (let ((given (second (assoc name *function-values*))))
+             (cond ((and given (symbolp given))
+                    (convert (list 'function given)))
+                   ((function-name-p given)
+                    (refuse 'not-built name
+                            "~A was given a function that SETF calls, which ~
+                             can't be kept or passed on as a value yet."
+                            name))
+                   (t (refuse 'not-built name
+                              "~A was given a LAMBDA, which can be called here ~
+                               but can't be kept or passed on as a value yet. ~
+                               Give it a function with a name."
+                              name)))))
           ((gethash name (program-globals *program*))
            (let ((var (gethash name (program-globals *program*))))
              (make-reference :var var :type (var-type var) :form name)))
@@ -356,17 +373,6 @@ wanted."
           ((known (program-globals *program*) name)
            (let ((var (known (program-globals *program*) name)))
              (make-reference :var var :type (var-type var) :form name)))
-          ;; A parameter of an inline function that was given a function,
-          ;; passed on as a value.
-          ((assoc name *function-values*)
-           (let ((given (second (assoc name *function-values*))))
-             (if (and given (symbolp given))
-                 (convert (list 'function given))
-                 (refuse 'not-built name
-                         "~A was given a LAMBDA, which can be called here but ~
-                          can't be kept or passed on as a value yet. Give it a ~
-                          function with a name."
-                         name))))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
 (defun convert-compound (form context)
@@ -834,6 +840,16 @@ function it is put in place in do not."
       (make-call :fn fn :arguments (cons called nodes) :form form
                  :type (fn-result fn)))))
 
+(defvar *choose* (make-symbol "IF")
+  "The IF of a function the compiler writes to call through a value, by
+which a form of one is known.")
+
+(defun chosen-among (form)
+  "The names of the functions that FORM, of such a function, chooses among."
+  (if (and (consp form) (eq (first form) *choose*))
+      (cons (first (third form)) (chosen-among (fourth form)))
+      (list (first form))))
+
 (defun kept-of-type (type)
   "The functions of TYPE the program keeps as values, each with its number."
   (loop for (each . number) in (reverse (program-taken *program*))
@@ -869,7 +885,7 @@ when the ROM is made, and one that can't is none the worse."
                `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments)))
              (choose (kept)
                (if (rest kept)
-                   `(,(make-symbol "IF") (,(make-symbol "=") ,(var-name which)
+                   `(,*choose* (,(make-symbol "=") ,(var-name which)
                                           ,(cdr (first kept)))
                         ,(call (first kept))
                         ,(choose (rest kept)))
