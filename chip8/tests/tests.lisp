@@ -294,6 +294,31 @@ you keep them."
     (check "symbols are told by their names, in any package and either case"
            (equalp (chip8:assemble '((ld v0 1) (ld st v0)))
                    (chip8:assemble '((:ld :v0 1) (#:ld #:|st| #:|v0|)))))
+    (check "a label is told by its name too, in either case"
+           (and (equalp (chip8:assemble '(ball (jp ball)))
+                        (chip8:assemble '(ball (jp |ball|))))
+                (search "twice" (failure '(ball (cls) |ball|)))))
+    (check "the README's program moves its ball without leaving any of it"
+           (let ((machine (chip8:make-machine)))
+             (chip8:load-rom
+              machine
+              (chip8:assemble
+               '((ld v0 10) (ld v1 12) (ld i ball) (ld v2 6)
+                 (drw v0 v1 4)
+                 wait (sknp v2) (jp move) (jp wait)
+                 move (drw v0 v1 4) (add v0 1) (drw v0 v1 4) (jp wait)
+                 ball (bytes #b01100000 #b11110000 #b11110000 #b01100000))))
+             (flet ((lit ()
+                      (loop for y below 32
+                            sum (loop for x below 64
+                                      count (plusp (chip8:pixel machine x y))))))
+               (chip8:run-frame machine 20)
+               (let ((before (lit)))
+                 (chip8:set-key machine 6 t)
+                 (loop repeat 30 do (chip8:run-frame machine 20))
+                 ;; The ball is 12 pixels, wherever it has got to.
+                 (and (= 12 before (lit))
+                      (/= 10 (aref (chip8:machine-v machine) 0)))))))
     (check "an assembled program runs"
            ;; V0 = 5; V1 = 0; add V0 to V1 and take 1 from V0 until it is 0
            (let ((machine (chip8:make-machine)))

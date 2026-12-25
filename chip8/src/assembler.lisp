@@ -194,7 +194,9 @@ The second value is the labels and their addresses, in order. START is the
 address of the first byte. Signals ASSEMBLY-ERROR."
   (unless (assoc platform *platforms*)
     (error "There is no platform ~S." platform))
-  (let ((labels (make-hash-table :test #'equal))
+  ;; EQUALP, so that a label is told by its name in either case, as an
+  ;; instruction and a register are.
+  (let ((labels (make-hash-table :test #'equalp))
         (order '()))
     ;; Twice: first to learn where the labels are, when any label will do for
     ;; an address, and then for the bytes.
