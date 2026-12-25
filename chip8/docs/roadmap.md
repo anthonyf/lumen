@@ -31,6 +31,35 @@ has free lists by size. What is to be thought through:
 - **How it is written.** `gethash`, `(setf gethash)` and `remhash` as in
   Common Lisp, if they can mean the same.
 
+## Association lists
+
+A list of pairs, each a key and its value, with `acons` to add one and
+`assoc` to find one. It is the lightest map there is, and enough for a
+handful of entries: a first step before hashing.
+
+It is to be built, and built so that it sits well with ownership, with
+tests of each of these:
+
+- **Who owns what.** The variable owns the list, the list its pairs, and a
+  pair a value that is a pointer. Freeing the list frees all of it.
+- **Adding.** `(setq table (acons key value (move table)))` moves the old
+  list into the new one, as `cons` does today. A `push`-like form should
+  say it shorter.
+- **Finding.** `assoc` gives the pair, which is part of the list: it is
+  lent, and the list can't be changed or given up while the pair is held.
+  That is the shape the checker already refuses for a cursor into a list,
+  so the tests are to show both that it is refused when the list is changed
+  meanwhile, and that the ordinary uses are taken: look up, read, let go,
+  then change.
+- **Finding a number.** A form that gives the value itself, with one to
+  give when the key isn't there, borrows nothing and needs no care.
+- **Changing a value in place**, with `(setf (cdr (assoc ...)))` or a form
+  of its own, where the list may be changed.
+- **Taking one out**, which frees the pair and what it owns.
+- **A pair needs a type.** A cons of a key and a value is not a list of one
+  type of thing, which is what lists are today. A pair may want to be a
+  structure of two fields, or the language a type for a cons of two types.
+
 ## A repository of its own
 
 XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
