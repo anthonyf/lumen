@@ -31,15 +31,21 @@
 (defun tests-of (topic)
   "Begin the tests of TOPIC, which a file of them does first: loading the
 file again then leaves none that it no longer has."
-  (setf *tests* (remove topic *tests* :key #'second :test #'equal)
+  ;; What an older arrangement of the tests left in this Lisp goes too.
+  (setf *tests* (remove-if (lambda (test)
+                             (or (not (typep test '(cons string (cons t (cons function null)))))
+                                 (equal topic (second test))))
+                           *tests*)
         *topic* topic))
 
 (defun add-test (name function)
-  "Make FUNCTION the test called NAME, in place of one of that name."
+  "Make FUNCTION the test called NAME, in place of one of that name and of
+the same topic: a test can be defined again, but two can't share a name."
   (let ((found (assoc name *tests* :test #'string=)))
-    (if found
-        (setf (rest found) (list *topic* function))
-        (push (list name *topic* function) *tests*))
+    (cond ((null found) (push (list name *topic* function) *tests*))
+          ((equal (second found) *topic*) (setf (third found) function))
+          (t (error "There is a test called ~S among those of ~A already, ~
+                     and this one is of ~A." name (second found) *topic*)))
     name))
 
 (defmacro define-test (name &body body)
@@ -91,16 +97,32 @@ one program in a run."
     (note-bytes *test* (xo-lisp:compiled-bytes compiled))))
 
 (defun recorded-roms ()
-  "What the file holds, or nothing if there is no file or it can't be read."
-  (ignore-errors
-   (with-open-file (stream (roms-path) :if-does-not-exist nil)
-     ;; It is read as what it is, a list of strings, and nothing in it runs.
-     (and stream (with-standard-io-syntax
-                   (let ((*read-eval* nil)) (read stream)))))))
+  "What the file holds. It is an error if there is none, or it can't be
+read: that is not the same as a program having changed."
+  (handler-case
+      (with-open-file (stream (roms-path))
+        ;; It is read as what it is, a list of strings, and nothing in it runs.
+        (let ((recorded (with-standard-io-syntax
+                          (let ((*read-eval* nil)) (read stream)))))
+          (unless (and (listp recorded)
+                       (every (lambda (entry)
+                                (typep entry '(cons string (cons string null))))
+                              recorded))
+            (error "it is not a list of names and bytes"))
+          recorded))
+    (error (condition)
+      (error "~A can't be read: ~A~%(xo-lisp/tests:record-roms) writes it again."
+             (roms-path) condition))))
 
 (defun check-roms ()
   "Compare what this run compiled with what was recorded."
-  (let* ((recorded (recorded-roms))
+  (handler-case (compare-roms (recorded-roms))
+    (error (condition)
+      (report "every program compiles to the bytes that were recorded"
+              nil (princ-to-string condition)))))
+
+(defun compare-roms (recorded)
+  (let* (
          (changed (loop for (name hex) in *roms*
                         for was = (assoc name recorded :test #'string=)
                         unless (equal (second was) hex)
@@ -140,6 +162,9 @@ one program in a run."
 
 (defun record-roms ()
   "Run the tests, and write down what every program compiled to."
+  ;; Every file of tests has to be here, or what the missing ones compile
+  ;; would be taken for gone.
+  (asdf:load-system "chip8/lisp/tests")
   (let ((*standard-output* (make-broadcast-stream)))
     (run-all))
   (when (plusp *failures*)
