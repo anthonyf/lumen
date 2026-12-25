@@ -1470,6 +1470,105 @@ registers, so like `wait` they are small functions and not inline.
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
 
+## Errors
+
+A program that is refused should be easy to put right: the message says
+what is wrong in the program's own words, and the editor goes to the place.
+
+**Decided.** Every refusal is a Common Lisp condition of the language's
+own, and never an error from somewhere inside the compiler. A mistake in a
+program that surfaces as anything else, such as a type error in the
+compiler's own code, is a fault in the compiler.
+
+**Decided.** What every such condition carries:
+
+- **the form** that is wrong, as it was written, before macros;
+- **the definition** it is in, by name;
+- **the place**: the file, and where in it;
+- **what it is about**: the variable, the type, the function, as fits the
+  kind of mistake.
+
+**Decided.** What every message says, in this order:
+
+1. **What is wrong**, naming the variable or function as the program names
+   it, never a register, a label or a step of the compiler.
+2. **Why**, where there is a why: what moved the variable, what is still
+   borrowing it, which call in the loop waits and what it waits to do.
+3. **What would put it right**, where the compiler can tell: move it into
+   the call, declare the function inline, give the field a type.
+
+```
+In TOTAL: XS is used after it was moved.
+  It was moved here:  (keep (move xs))
+  It is used here:    (car xs)
+  Nothing can use XS after KEEP has taken it. Borrow it instead, by taking
+  out the MOVE, if KEEP's parameter doesn't have to be owned.
+```
+
+**Decided.** The classes. All are under one, `xo-lisp-error`, which is a
+Common Lisp `error`, so a program can be compiled with one handler for all
+of them. This is the list as the design stands, and it grows with the
+compiler:
+
+| Class | Refused because | Carries as well |
+| --- | --- | --- |
+| `malformed-form` | a form is not written as the language has it | what was expected |
+| `unknown-name` | a variable or function is not defined | the name |
+| `type-mismatch` | a value is not of the type wanted | both types |
+| `used-after-move` | a variable is used after it was moved | the variable, where it was moved |
+| `borrow-conflict` | something is changed, moved or freed while it is borrowed | the variable, the borrow |
+| `move-missing` | an owned parameter is given a value without `move` | the variable, the parameter |
+| `borrow-outlives` | a borrow would outlast what it borrows | the variable |
+| `recursion` | a function could be entered while it waits | the loop of calls, the call that waits, and why |
+| `calls-too-deep` | the longest chain of calls is more than the machine holds | the chain |
+| `not-constant` | a number that goes into an instruction is not known when compiled | the form |
+| `too-many` | a limit of the design is passed: arguments to a function whose value is taken, functions of one type, sprites in a font | the limit, and the count |
+| `too-big` | the program, or a group kept together, doesn't fit | the sizes |
+| `missing-character` | a string has a character its font lacks | the character, the font |
+
+Mistakes inside an `asm` form are the assembler's, and its own
+`assembly-error` is passed on with the place added.
+
+**Decided.** One mistake stops one definition, not the compiling of the
+file. The others are still compiled and their mistakes reported, so that a
+file can be put right in one go.
+
+### Going to the place
+
+**Proposed.** The definitions of a program, `defun`, `defstruct`,
+`defsprite` and the rest, are Common Lisp macros of the language's own, in
+a package of its own, and a program is a Lisp file of them. Compiling that
+file in the editor, or one definition in it, compiles the program, and what
+is refused comes back as the notes of the Common Lisp compiler: in Slime the
+place is marked in the file, and the list of notes goes to each.
+
+- **A mistake found in one definition** is reported at the very form that
+  is wrong, inside the definition: the `(car xs)`, and not only the `defun`
+  around it. The host compiler knows where each form it read came from, and
+  a macro can say which of them an error is about.
+- **A mistake that takes the whole program to find**, such as recursion, a
+  chain of calls too deep, or a type that doesn't agree between two
+  functions, is looked for each time a definition is compiled, against
+  everything defined so far. It is reported at the definition that brought
+  it about, and names the others. So it turns up when the function that
+  closes a loop is written, with the editor on it.
+- **What can only be known at the end**, such as that the whole program
+  doesn't fit, is reported at the form that builds the ROM, and the message
+  gives the file and the place of each definition it names. Each definition
+  records those when it is compiled.
+
+Tried in SBCL, the host Lisp used here, when a file is compiled: an error
+signalled by a macro is reported at a form inside the one being compiled
+when the macro names it, and a macro can record the file and the place of
+the form it is expanding. A form from earlier in the file can't be pointed
+at later in that way, which is why what is found later carries the place
+itself. Not yet tried in Slime.
+
+**Open.** Going from a name in a program to its definition, as the editor
+does for Common Lisp's own.
+
+**Open.** Warnings, for what is allowed but likely a mistake.
+
 ## Testing
 
 **Decided**, all of this section.
@@ -1505,8 +1604,10 @@ A run is also given a limit of instructions, and reaching it is a failure.
 compares them with the lines expected, as the tests of the emulator do now.
 
 **Is refused.** Half of what the borrow checker does is to refuse, so half
-of its tests are programs that must not compile. Each checks which mistake
-was reported and which variable it named, not only that something failed:
+of its tests are programs that must not compile. Every class of condition
+under "Errors" has at least one test that brings it about. Each checks the
+class of the condition and what it carries, such as which variable it
+named and which form it points at, not only that something failed:
 a use after a `move`, a change to what is borrowed, a loop of calls in which one waits,
 a sprite of the wrong kind.
 
