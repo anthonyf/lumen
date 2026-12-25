@@ -499,7 +499,7 @@ was freed was used again."
    ((defun range (n)
       (let ((xs nil))
         (dotimes (i n) (push i xs))
-        (move xs)))
+        xs))
     (defun main ()
       (let ((total 0))
         (dotimes (i 4)
@@ -550,7 +550,7 @@ was freed was used again."
   ("a list built in a tail call"
    ((defun build (n acc)
       (declare (owned acc))
-      (if (= n 0) (move acc) (build (- n 1) (cons n (move acc)))))
+      (if (= n 0) acc (build (- n 1) (cons n (move acc)))))
     (defun main () (let ((xs (build 5 nil))) (+ (first xs) (second xs)))))
    3 20)
   ("a global list is replaced, and the old one freed"
@@ -623,10 +623,6 @@ was freed was used again."
    ((defun zero (xs) (setf (car xs) 0))
     (defun main () (let ((xs (list 1))) (zero xs) (car xs))))
    xo-lisp:borrow-conflict xs)
-  ("a let that gives back its own list without move"
-   ((defun make () (let ((xs (list 1 2))) xs))
-    (defun main () (let ((xs (make))) (car xs))))
-   xo-lisp:borrow-outlives xs)
   ("part of a list that is about to be freed"
    ((defun tail () (let ((xs (list 1 2))) (cdr xs)))
     (defun main () (car (tail))))
@@ -694,6 +690,67 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
                                 (error (condition)
                                   (report ,name nil (princ-to-string condition)))))
                             *tests*))))
+
+(define-heap-tests
+  ("a let gives back the list it owns"
+   ((defun make () (let ((xs (list 1 2))) xs))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (let ((xs (make))) (incf total (car xs))))
+        total)))
+   3 8)
+  ("on both sides of an if"
+   ((defun make (n)
+      (let ((xs (list 1 2)) (ys (list 5)))
+        (if (= n 0) xs ys)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 4) (let ((zs (make (logand i 1)))) (incf total (car zs))))
+        total)))
+   12 12)
+  ("through a let further in"
+   ((defun make ()
+      (let ((xs (list 4 2)))
+        (let ((n (car xs))) (setf (car xs) (+ n 1)) xs)))
+    (defun main () (let ((xs (make))) (car xs))))
+   5 8)
+  ("an owned parameter given straight back"
+   ((defun same (xs) (declare (owned xs)) xs)
+    (defun main () (let ((ys (same (list 7 8)))) (car ys))))
+   7 8)
+  ("return gives what was bound inside the block"
+   ((defun make (n)
+      (let ((xs (list 1 2)))
+        (when (= n 0) (return-from make xs))
+        (setf (car xs) 9)
+        xs))
+    (defun main ()
+      (let ((a (make 0)) (b (make 1))) (+ (car a) (car b)))))
+   10 16)
+  ("a let whose list is given on is not freed where it ends"
+   (let ((ys (let ((xs (list 3 4))) xs))) (second ys))
+   4 8))
+
+(define-refusal-tests
+  ("part of a list is not given back for the whole"
+   ((defun make () (let ((xs (list 1 2))) (cdr xs)))
+    (defun main () (car (make))))
+   xo-lisp:borrow-outlives xs)
+  ("what prog1 keeps of a variable is only lent"
+   ((defvar *saved* nil)
+    (defun make ()
+      (let ((xs (list 1 2)))
+        (setq *saved* (let ((ys (list 3))) ys))
+        (prog1 xs (car xs))))
+    (defun main () (car (make))))
+   xo-lisp:borrow-outlives))
+
+(define-heap-tests
+  ("return lends what is bound outside the block, which stays"
+   (let ((xs (list 1 2)))
+     (block b (return-from b xs))
+     (car xs))
+   1 8))
 
 (define-heap-tests
   ("a structure and its fields"
@@ -1164,7 +1221,7 @@ it failed."
      (let ((refusals (xo-lisp:check-program
                       '((defun good () 1)
                         (defun one () (+ x 1))
-                        (defun two () (let ((xs (list 1))) xs))
+                        (defun two () (let ((xs (list 1))) (cdr xs)))
                         (defun main () (good))))))
        (and (= 2 (length refusals))
             (typep (first refusals) 'xo-lisp:unknown-name)

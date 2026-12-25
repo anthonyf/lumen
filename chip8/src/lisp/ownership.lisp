@@ -195,6 +195,30 @@ or from a place where the state was MOVED and SURELY."
         unless (member var *surely*)
           collect (make-release :var var :type :void)))
 
+(defun give-last (node owners)
+  "NODE is the value of a scope that OWNERS end with. Where that value is
+one of OWNERS itself it is moved out, as if (move x) had been written: the
+variable is gone when the scope ends, so nothing else could be meant."
+  (etypecase node
+    (reference
+     (if (member (reference-var node) owners)
+         (make-moved :var (reference-var node) :form (node-form node)
+                     :type (node-type node))
+         node))
+    (series
+     (let ((last (last (series-forms node))))
+       (setf (first last) (give-last (first last) owners)))
+     node)
+    (conditional
+     (setf (conditional-then node) (give-last (conditional-then node) owners)
+           (conditional-else node) (give-last (conditional-else node) owners))
+     node)
+    (binding
+     ;; A variable of the same name bound further in is another variable.
+     (setf (binding-body node) (give-last (binding-body node) owners))
+     node)
+    (node node)))
+
 (defun finish-binding (node owners)
   "NODE is a binding whose body has been checked. Free what OWNERS own when
 it ends, and refuse a value that borrows from them."
@@ -206,11 +230,9 @@ it ends, and refuse a value that borrows from them."
         (refuse 'borrow-outlives (node-form body)
                 "This is part of what ~:[something made here~;~:*~A~] owns, ~
                  which is freed where this ends, so it can't be the value. ~
-                 ~:[Bind what is made to a variable that lasts as long as ~
-                 this is used.~;Write (move ~:*~A) to give the whole of it.~]"
+                 Bind what is made to a variable that lasts as long as ~
+                 this is used."
                 (and (var-p root) (symbol-package (var-name root)) (var-name root))
-                (and (reference-p body) (eq root (reference-var body))
-                     (var-name root))
                 :about (and (var-p root) (var-name root)))))
     (let ((releases (releases owners)))
       (when releases
@@ -345,7 +367,7 @@ new arguments, and the variables made to own what was fresh."
        (cond ((null class) (reference-to var (node-form node)))
              ((gethash var *transit*) (reference-to var (node-form node)))
              ((not (eq class :owner))
-              (if (symbol-package (var-name var))
+              (if (and (symbol-package (var-name var)) (not (moved-implicit-p node)))
                   (refuse 'borrow-conflict (node-form node)
                           "~A is only borrowed here, so it is not this ~
                            function's to give up.~@[ Say (declare (owned ~A)) ~
@@ -391,6 +413,8 @@ new arguments, and the variables made to own what was fresh."
                   (push var owners)
                   (push (list :owner var) *scope*))
                  (class (push (list :borrow var) *scope*)))))
+       (unless (eq mode :effect)
+         (setf (binding-body node) (give-last (binding-body node) owners)))
        (setf (binding-body node) (visit (binding-body node) mode))
        (setf *scope* scope)
        (finish-binding node (nreverse owners))))
@@ -530,7 +554,7 @@ gives back."
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
                                   (fn-parameters fn)))
            (*scope* (mapcar (lambda (var) (list :owner var)) owners))
-           (body (visit (fn-body fn) :any))
+           (body (visit (give-last (fn-body fn) owners) :any))
            (kind (kind-of body)))
       (when (consp kind)
         (dolist (root (rest kind))
@@ -540,12 +564,10 @@ gives back."
                                 (not (member root owners)))))
             (refuse 'borrow-outlives (node-form body)
                     "~A gives back part of what ~:[something made in it~;~:*~A~] ~
-                     owns, which is freed when ~A returns.~@[ Write (move ~A) ~
-                     to give back the whole of it.~]"
+                     owns, which is freed when ~A returns."
                     (fn-name fn)
                     (and (var-p root) (var-name root))
                     (fn-name fn)
-                    (and (reference-p body) (var-p root) (var-name root))
                     :about (and (var-p root) (var-name root))))))
       (setf (fn-body fn)
             (if (releases owners)
