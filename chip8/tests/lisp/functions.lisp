@@ -415,3 +415,16 @@
                (let ((r (funcall g xs))) (pop r) (car r))))
            :partial t)))
     (values (null refusals) (format nil "~{~A~^; ~}" refusals))))
+
+(define-refusal-tests
+  ("a function called through a value that cuts a list something borrows from"
+   ((defvar *xs* (list 1 2 3 4))
+    (defstruct op (run #'keep :type (function () (unsigned-byte 8))))
+    (defun keep () 1)
+    (defun cut () (setf (cdr *xs*) nil) 2)
+    (defun main ()
+      (let ((o (make-op :run #'cut))
+            (r (cdr (cdr *xs*))))
+        (funcall (op-run o))
+        (car r))))
+   xo-lisp:borrow-conflict *xs*))

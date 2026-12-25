@@ -394,6 +394,14 @@ goes, and NIL comes back if there is no MAIN yet."
                                 dispatchers)))
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
+              (*changes* (make-hash-table :test #'eq))
+              (*lendings* '())
+              (*parameter-holds* (make-hash-table :test #'eq))
+              (*parameter-passes* '())
+              (*parameter-cuts* (make-hash-table :test #'eq))
+              (*given-to-change* '())
+              (*pending-given* '())
+              (*mutable-lendings* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
           ;; The start first: what it gives a global is that global's
           ;; first value.
@@ -405,7 +413,8 @@ goes, and NIL comes back if there is no MAIN yet."
                            (coming-to-nothing converted))))
             (dolist (fn converted)
               (unless (member fn left)
-                (guarded (check-ownership fn))))))
+                (guarded (check-ownership fn)))))
+          (check-lendings converted))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded
