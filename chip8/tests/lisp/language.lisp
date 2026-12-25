@@ -285,3 +285,22 @@
    ((defun keep (&key (n 0) (xs nil)) (declare (owned xs)) (+ n (car xs)))
     (defun main () (+ 0 (keep :xs (list 5 6) :n (+ 1 1)))))
    7))
+
+;;; Operators that take any number of arguments, with fewer than two.
+
+(define-run-tests
+  ("operators with no arguments are what leaves the other alone"
+   (+ (+) (* 10 (*)) (logior) (logxor) (logand 100 (logand)))
+   110)
+  ("operators with one argument are that argument"
+   (let ((x 5)) (+ (+ x) (* x) (logand x) (logior x) (logxor x)))
+   25)
+  ("minus of one thing takes it from nothing"
+   (let ((x 5)) (+ 12 (- x)))
+   7)
+  ("minus of three things takes each in turn"
+   (let ((x 20)) (- x 5 3))
+   12))
+
+(define-refusal-tests
+  ("minus of nothing" (-) xo-lisp:malformed-form))

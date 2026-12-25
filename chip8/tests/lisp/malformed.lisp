@@ -59,3 +59,8 @@
   ("function of a number"       (function 3) xo-lisp:malformed-form nil "name a function")
   ("a lambda with nothing"      (lambda) xo-lisp:malformed-form nil "parts it takes")
   ("a lambda with no parameters list" (lambda 42) xo-lisp:malformed-form nil "list of parameters"))
+
+(define-refusal-tests
+  ("funcall of a number"   (funcall 3) xo-lisp:malformed-form nil "is not a function")
+  ("funcall of a string"   (funcall "f" 1) xo-lisp:malformed-form nil "is not a function")
+  ("funcall of nil"        (funcall nil) xo-lisp:malformed-form nil "is not a function"))
