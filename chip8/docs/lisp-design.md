@@ -231,6 +231,9 @@ The machine has one thread, but rule 3 still matters. The danger is freeing:
 borrow the third cell of a list, cut the list short another way, and the cell
 is freed while something still points at it.
 
+**Proposed.** Borrowing one element of an array borrows the whole array, so
+the array can't be freed while the element is in use.
+
 **Open.** How a borrow that can change a value is written.
 
 ### Borrows are silent, moves are written
@@ -322,22 +325,89 @@ left until there are real programs, and their sizes are known.
 - **The stack.** The machine's own stack holds return addresses only, and
   can't be read. Arguments and local variables need a stack in memory,
   reached through `I`, with registers set aside for its pointer.
-- **Where code can be.** `JP` and `CALL` take a 12-bit address on every
-  platform, XO-CHIP included. Only `(ld i (long address))` reaches the whole
-  64K, and that reaches data, not code. So as things stand, everything that
-  is jumped to or called has to be below `#x1000`: at most 3584 bytes of
-  code, with the rest of memory for data, the heap and the stack. Whether
-  that is enough, or a way to run code above it is needed, is open, and it
-  decides much of the rest.
 - **Calling a closure.** The machine has no call to an address held in a
   register. Two ways: write a `CALL` instruction into memory and jump to it,
   or jump through a table with `JP V0, addr`, one entry for each lambda.
-  Both are bound by the 12-bit limit above.
+  Both are bound by the 12-bit limit below.
 - **The heap.** A free list of cons cells, and an area for arrays and for the
   environments of closures.
 - **Built-in functions** for the machine: drawing sprites, reading keys, the
   two timers, and sound.
 - **A name** for the language.
+
+## Where code runs
+
+`JP` and `CALL` take a 12-bit address on every platform, XO-CHIP included,
+and both are absolute. Only `(ld i (long address))` reaches the whole 64K,
+and that reaches data, not code. So code can run only below `#x1000`: 3584
+bytes, about a twentieth of memory. Everything above is for data, and code
+kept there can't be run where it is.
+
+**Decided.** Code can be kept above `#x1000` and copied down to be run. The
+compiler arranges all of it, and a program is written with no thought for
+it. The work is done in the compiler, on the host, to save room in the ROM.
+
+**Decided.** How it is arranged:
+
+- **Every function has one address** below `#x1000`, chosen by the compiler,
+  and always runs there. Jumps are absolute, so a function that could be put
+  anywhere would have to be patched each time it was loaded. With one address
+  nothing is patched: the bytes kept in high memory are the bytes that run.
+- **Functions that are never active together can have the same address**, or
+  ones that overlap. A function is active while it is on the stack of calls,
+  so two functions can be active together only if one can come to call the
+  other, directly or through others. The compiler has the whole program and
+  works this out from which function calls which. It is the allocation of
+  registers, done for code.
+- **A call makes sure of the function first.** If its bytes are in place the
+  call goes straight on. If not, they are copied down from high memory, over
+  whatever was there, and then called.
+- **Some code is always in place**: the code that does the copying, and
+  whatever the compiler finds no room to share.
+
+A function that is called through a value, such as a closure, could be any
+function of that type whose value is taken somewhere. The compiler takes all
+of them to be possibly active at such a call, which is always safe and
+shares less. It can narrow them by following which lambdas reach which calls,
+and may, since that costs nothing in the ROM.
+
+A closure that is kept does not keep its code in place. Its code is copied
+down when it is called, as any function's is, so a closure can outlive the
+time its code is loaded.
+
+Nothing here fails when the program runs. A program whose code can't be
+fitted is refused when it is compiled. What a program can meet as it runs is
+the time a copy takes, and nothing worse.
+
+**Decided.** Hints are optional, and change when code is copied, never what
+a program means. A program without them is correct, and may pause to copy at
+a bad moment. Three are foreseen:
+
+- keep a function always in place, for one that runs every frame;
+- copy a group of functions together, in one go;
+- copy at a point the program chooses, such as the start of a level, so that
+  nothing is copied in the middle of play.
+
+They can be left out of the first compiler and added when a real program
+shows the need.
+
+**Considered and set aside.** Overlays that the program declares: code
+wrapped in a form that names its overlay, with one overlay loaded at a time.
+That is simpler to compile, but it makes the program plan its own split and
+keep overlays from calling each other. Allocation by the compiler does the
+same work unasked, and a hint to group functions gives back the control.
+
+**Open.**
+
+- How the hints are written.
+- How a call knows that a function is in place, when functions of different
+  sizes overlap. One way is a byte for each function that says it is loaded,
+  cleared when another is copied over any part of it; the compiler knows
+  which those are.
+- How the copy is written. Memory is moved through the registers, sixteen
+  bytes at a time, and the registers are in use by the program.
+- How much is always in place, and so how much room is left to share.
+- Whether the first 512 bytes, below where a program starts, can hold code.
 
 ## What exists
 
