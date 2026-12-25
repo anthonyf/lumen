@@ -595,19 +595,16 @@ the function in place."
 ;;; of ownership does that for every LET and function before it looks at
 ;;; them, and RETURN-FROM for what it returns.
 
-(defun block-value (node)
+(defun block-result (node)
   "If NODE is what a BLOCK that is left by RETURN-FROM is made into, the
-assignment of the block's value."
+variable that holds the block's value."
   (let* ((body (binding-body node))
-         (forms (and (series-p body) (series-forms body)))
-         (first (first forms))
-         (last (first (last forms)))
-         (value (and (tags-p first) (first (tags-items first)))))
-    (and (moved-p last)
-         (member (moved-var last) (binding-vars node))
-         (assignment-p value)
-         (eq (assignment-var value) (moved-var last))
-         value)))
+         (forms (and (series-p body) (series-forms body))))
+    (and (= 2 (length forms))
+         (tags-p (first forms))
+         (moved-p (second forms))
+         (equal (binding-vars node) (list (moved-var (second forms))))
+         (moved-var (second forms)))))
 
 (defun give-last (node ending)
   "NODE is the value of a scope that some variables end with: those in the
@@ -630,13 +627,13 @@ one of them, it is moved."
            (conditional-else node) (give-last (conditional-else node) ending))
      node)
     (binding
-     (let ((value (block-value node)))
-       (if value
+     (let ((result (block-result node)))
+       (if result
            ;; The value of a block is its last form, and whatever is
            ;; returned from it: each of them leaves the scope.
            (walk (lambda (each)
                    (when (and (assignment-p each)
-                              (eq (assignment-var each) (assignment-var value)))
+                              (eq (assignment-var each) result))
                      (setf (assignment-value each)
                            (give-last (assignment-value each) ending))))
                  node)

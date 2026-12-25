@@ -1246,6 +1246,49 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
      total)
    11 8))
 
+(define-heap-tests
+  ("a borrower bound before the list, whose scope ends where the list's does"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let* ((p nil) (xs (list 1 2)))
+         (setq p (cdr xs))
+         (incf total (car p))))
+     total)
+   6 8)
+  ("two cursors, each given the other, in a list that outlasts them"
+   (let ((xs (list 1 2 3)))
+     (let ((prev xs))
+       (let ((cur (cdr prev)))
+         (loop (when (null (cdr cur)) (return))
+               (setq prev cur)
+               (setq cur (cdr cur)))
+         (+ (car prev) (car cur)))))
+   5 12)
+  ("a loop that returns its list, where nothing wants the value"
+   (let ((count 0))
+     (dotimes (i 3)
+       (let ((acc (list 1 2)))
+         (loop (incf count) (return acc))))
+     count)
+   3 8))
+
+(define-refusal-tests
+  ("a cursor given another cursor is still part of the list"
+   ((defun f ()
+      (let ((xs (list 1 2 3)))
+        (let ((p xs))
+          (let ((q (cdr p))) (setq p q) q))))
+    (defun main () (car (f))))
+   xo-lisp:borrow-outlives xs)
+  ("so a list is not changed through one while the other is in use"
+   (let ((xs (list 1 2 3)))
+     (let ((p xs))
+       (let ((q (cdr p)))
+         (when (null q) (setq p q))
+         (setf (cdr p) nil)
+         (car q))))
+   xo-lisp:borrow-conflict xs))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
