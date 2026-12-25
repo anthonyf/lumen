@@ -10,14 +10,17 @@ A map from keys to values, as a hash table is in Common Lisp. The language
 has arrays, lists and structures to build one from, and no library that
 does.
 
-It has to be light: a ROM has a few kilobytes for everything, and the heap
-has free lists by size. What is to be thought through:
+It has to be light. The machine has 64K of memory, and data and the heap
+can lie anywhere in it, but code has to fit below 4K, and every routine a
+map needs is code. The heap has free lists by size and never puts blocks
+back together. What is to be thought through:
 
 - **How it is kept.** The lightest is a table of a fixed size in one array,
   with the key hashed to a place and the next free place taken when that one
   is full. Nothing is allocated for an entry, and nothing is freed until the
   table is. A table that grows means allocating a larger array and putting
-  every entry in again, and the heap has no room to waste on that.
+  every entry in again; the old array then goes on the free list of its
+  size, where only another of that size can use it.
 - **What a key can be.** Numbers of 8 and 16 bits to begin with, hashed with
   a shift and an exclusive-or. Strings wait for strings.
 - **What an array can hold.** Arrays hold only numbers today, so a table of
