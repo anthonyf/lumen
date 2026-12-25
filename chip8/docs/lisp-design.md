@@ -341,7 +341,7 @@ or structures, which are then stored in the array itself and not pointed to.
 
 **Decided.** A structure is defined with `defstruct`, as in Common Lisp. Each
 field has a name, the value it starts with, and its type, written the way
-Common Lisp writes them:
+Common Lisp writes them. The type has to be given:
 
 ```lisp
 (defstruct player
@@ -387,9 +387,11 @@ In an array, structures are stored in place.
 - Setting a field needs the structure to be owned, or borrowed as `mutable`.
   Borrowing what a field points to borrows the whole structure, as with an
   element of an array.
-- A field's type can be left off where the starting value tells it. A
-  number such as 0 tells that the field is a number and not how wide: that
-  is worked out from how the field is used, as it is for a variable.
+- Every field says its type. It is not worked out from the starting value
+  or from how the field is used. So the size of a structure and the place of
+  each field are settled from the `defstruct` alone, before any function is
+  looked at; types are worked out within one function at a time; and a
+  mistake is reported where it is made.
 
 **Decided.** There is no `:include`, to build one structure on another, for
 now. It would need one type to count as another, which nothing else in the
