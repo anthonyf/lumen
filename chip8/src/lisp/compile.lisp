@@ -209,7 +209,7 @@ where that can be."
 (defun make-start (main)
   "The function that the program begins in: it sets the global variables,
 and calls MAIN."
-  (let* ((start (make-fn :name "the start of the program" :converted-p t
+  (let* ((start (make-fn :name "the start of the program" :converted-p t :start-p t
                          :label (make-label "START")))
          (*fn* start) (*vars* '()) (*tags* '()) (*blocks* '())
          (*inlining* '())
