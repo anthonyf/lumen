@@ -74,6 +74,8 @@ it failed."
    (check "a program with no mistakes is compiled by the same"
      (multiple-value-bind (refusals compiled)
          (xo-lisp:check-program '((defun main () 1)))
+       (when compiled
+         (note-bytes "what check-program compiles" (xo-lisp:compiled-bytes compiled)))
        (and (null refusals) (plusp (length (xo-lisp:compiled-bytes compiled))))))
    (uiop:with-temporary-file (:pathname marker :type "lisp")
      (let ((directory (uiop:pathname-directory-pathname marker)))
@@ -118,6 +120,7 @@ it failed."
                   (probe-file rom)))
          (check "and the ROM runs"
            (let ((machine (chip8:make-machine :platform :xo-chip)))
+             (note-bytes "the ROM a file writes when it is loaded" (read-bytes rom))
              (chip8:load-rom machine (read-bytes rom))
              (loop repeat 10000 until (chip8:machine-fault machine)
                    do (chip8:step-machine machine))

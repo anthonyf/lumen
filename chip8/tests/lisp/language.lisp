@@ -247,8 +247,8 @@
 
 (define-run-tests
   ("calls sixteen deep are taken"
-   #.(chain-of-calls 15)
-   15))
+   #.(chain-of-calls 16)
+   16))
 
 (define-run-tests
   ("an argument is kept while a later one makes a call, in a call that is not the last thing"

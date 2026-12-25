@@ -59,23 +59,26 @@ what to say. An error in it is a failure."
 
 ;;; --- The ROMs as they were recorded -------------------------------------
 
-(defvar *roms* '() "What was compiled in this run: (test length sum).")
+(defvar *roms* '() "What was compiled in this run: (name hex).")
 
 (defun roms-path ()
   (asdf:system-relative-pathname "chip8" "tests/lisp/roms.sexp"))
 
-(defun sum-of (bytes)
-  "A number that changes if any of BYTES does: the FNV-1a hash of them."
-  (let ((sum 2166136261))
-    (loop for byte across bytes
-          do (setf sum (logand #xFFFFFFFF (* 16777619 (logxor sum byte)))))
-    sum))
+(defun hex (bytes)
+  "BYTES written as two hex digits each."
+  (with-output-to-string (stream)
+    (loop for byte across bytes do (format stream "~(~2,'0X~)" byte))))
+
+(defun note-bytes (name bytes)
+  "Remember that the program called NAME compiled to BYTES, if no program
+of that name has been remembered in this run."
+  (unless (assoc name *roms* :test #'string=)
+    (push (list name (hex bytes)) *roms*)))
 
 (defun note-rom (compiled)
   "Remember what the running test compiled, the first time it compiles."
-  (when (and *test* (not (assoc *test* *roms* :test #'string=)))
-    (let ((bytes (xo-lisp:compiled-bytes compiled)))
-      (push (list *test* (length bytes) (sum-of bytes)) *roms*))))
+  (when *test*
+    (note-bytes *test* (xo-lisp:compiled-bytes compiled))))
 
 (defun recorded-roms ()
   "What the file holds, or nothing if there is no file or it can't be read."
@@ -86,13 +89,16 @@ what to say. An error in it is a failure."
 (defun check-roms ()
   "Compare what this run compiled with what was recorded."
   (let* ((recorded (recorded-roms))
-         (changed (loop for (name length sum) in *roms*
+         (changed (loop for (name hex) in *roms*
                         for was = (assoc name recorded :test #'string=)
-                        unless (equal (rest was) (list length sum))
+                        unless (equal (second was) hex)
                           collect (if was
-                                      (format nil "~A: ~D bytes, and it was ~D~:[~;, of other bytes~]"
-                                              name length (second was)
-                                              (= length (second was)))
+                                      (format nil "~A: ~D bytes, and it was ~D~@[, ~
+                                                   the same until byte ~D~]"
+                                              name (floor (length hex) 2)
+                                              (floor (length (second was)) 2)
+                                              (let ((at (mismatch hex (second was))))
+                                                (and at (floor at 2))))
                                       (format nil "~A: not recorded" name))))
          (gone (loop for (name) in recorded
                      unless (assoc name *roms* :test #'string=)
@@ -125,7 +131,7 @@ what to say. An error in it is a failure."
             which." *failures*))
   (with-open-file (stream (roms-path) :direction :output :if-exists :supersede)
     (with-standard-io-syntax
-      (format stream ";;;; What each test's program compiles to: (test bytes sum). Written by~%~
+      (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
                       ;;;; (xo-lisp/tests:record-roms), and read by the tests.~%(")
       (format stream "~{~S~^~% ~}" (sort (copy-list *roms*) #'string< :key #'first))
       (format stream ")~%")))
@@ -212,8 +218,10 @@ returned, the machine, and what the program compiled to."
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun chain-of-calls (count)
     "A program of COUNT functions, each calling the one before, and a MAIN
-that calls the last: with the start of the program that is COUNT + 1 deep.
-It gives COUNT."
+that calls the last. MAIN's call is its last thing, and so a jump: the
+start of the program calls MAIN, and each function but the first calls the
+one before, which keeps COUNT return addresses at the deepest. It gives
+COUNT."
     `((defun f1 () 1)
       ,@(loop for i from 2 to count
               collect `(defun ,(intern (format nil "F~D" i) '#:xo-lisp/tests) ()
