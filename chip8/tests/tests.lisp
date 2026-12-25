@@ -324,6 +324,46 @@ you keep them."
                   (= 7 (chip8:session-speed
                         (make-instance 'chip8:session :platform :xo-chip
                                                       :speed 7)))))
+      (check "the listing stays still while PC is on it, and moves when it isn't"
+             ;; Four times LD V0, then JP 300.
+             (let* ((session (make-instance 'chip8:session :paused t))
+                    (machine (chip8:session-machine session)))
+               (chip8:load-program
+                session
+                (vector #x60 1 #x60 2 #x60 3 #x60 4 #x13 #x00)
+                "JUMPS")
+               (flet ((top () (first (first (chip8:program-rows session 8))))
+                      (lit () (position-if #'fifth (chip8:program-rows session 8)))
+                      (steps (n) (loop repeat n do (chip8:step-once session))))
+                 (and (= #x1F8 (top)) (= 4 (lit))
+                      ;; down the listing, to its last row
+                      (progn (steps 3)
+                             (and (= #x206 (chip8:machine-pc machine))
+                                  (= #x1F8 (top)) (= 7 (lit))))
+                      ;; scrolled from there, it moves by as much as asked
+                      (progn (chip8:scroll-program session -1)
+                             (prog1 (= #x1F6 (top))
+                               (chip8:scroll-program session 1)
+                               (chip8:follow-program session)))
+                      ;; and off the end of it
+                      (progn (steps 1) (and (= #x200 (top)) (= 4 (lit))))
+                      ;; and far from it
+                      (progn (steps 1) (and (= #x2F8 (top)) (= 4 (lit))))
+                      ;; started again, with the start still on it, it stays
+                      (progn (chip8:scroll-program session -124)
+                             (chip8:start-over session)
+                             (and (= #x200 (top)) (= 0 (lit))
+                                  (not (chip8:session-scrolled-p session))))
+                      (progn (steps 5) (= #x2F8 (top)))
+                      ;; scrolled, it pauses, and stays
+                      (progn (chip8:toggle-pause session)
+                             (chip8:scroll-program session -2)
+                             (and (chip8:session-paused-p session)
+                                  (= #x2F4 (top)) (= 6 (lit))))
+                      ;; continued, PC is still on it, so it stays
+                      (progn (chip8:toggle-pause session)
+                             (and (not (chip8:session-paused-p session))
+                                  (= #x2F4 (top))))))))
       (check "the listing stops at the end of memory"
              (progn (chip8:scroll-program session 100000)
                     (prog1 (equal '(#xFFE) (mapcar #'first (chip8:program-rows session 8)))
@@ -466,8 +506,9 @@ you keep them."
         ;; The program is paused at 202, and the debugger is shown when it
         ;; is beside the game.
         (when (> (first size) (second size))
-          (flet ((first-address ()
-                   (first (first (chip8:program-rows session 1))))
+          ;; Where the last frame left the listing. Asking for its rows
+          ;; here could move it.
+          (flet ((first-address () (chip8:session-view session))
                  (point (y state)
                    (multiple-value-bind (x y)
                        (lumen:from-view (lumen:game-batch game) 300 y)
@@ -521,19 +562,27 @@ you keep them."
                        (eq :super-chip (chip8:session-platform session))))
               (chip8:change-platform session :chip-8)
               (chip8:load-program session (rom "2-ibm-logo") "IBM")
+              (setf (chip8:session-paused-p session) nil)
+              (lumen:note-scroll backend 1)
+              (lumen:frame game backend lumen:+step+)
+              (check "scrolling the listing pauses the program"
+                     (chip8:session-paused-p session))
+              (chip8:load-program session (rom "2-ibm-logo") "IBM")
               (chip8:step-once session)
               (point 110 :down)
               (loop repeat 20 do (point 290 :moved) (point 290 :up)
                                  (point 110 :down))
               (point 110 :up)
               (check "it stops at the start of memory" (= 0 (first-address)))
+              (check "and the listing is marked as scrolled"
+                     (chip8:session-scrolled-p session))
               (lumen:note-key backend :enter nil) ; it was left held above
               (lumen:note-key backend :enter t)
               (lumen:frame game backend lumen:+step+)
               (check "a step brings the listing back to PC"
-                     (and (null (chip8:session-view session))
+                     (and (not (chip8:session-scrolled-p session))
                           (= #x204 (chip8:machine-pc machine))
-                          (= (+ start 2) (first-address)))))))
+                          (= (- #x204 8) (first-address)))))))
         (lumen:note-key backend :v t)
         (lumen:note-key backend :v nil)
         (lumen:frame game backend lumen:+step+)
