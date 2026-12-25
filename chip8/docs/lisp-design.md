@@ -25,6 +25,9 @@ program.
 The compiler runs in the host Common Lisp, not on the CHIP-8. Only the
 compiled program has to fit in the machine.
 
+**Decided.** There is no bytecode, and no interpreter in the ROM. A program
+is compiled all the way to the machine's own instructions.
+
 ## A small core
 
 **Decided.** The language is a short list of core forms. Everything else is
@@ -135,7 +138,8 @@ They are built in, not a library of structures and functions written in the
 language. A library would compile to the same code with more calls, and each
 call costs a push to the stack in memory.
 
-**Proposed.** Arithmetic wraps on overflow. There are no bignums.
+**Decided.** Arithmetic wraps within its type on overflow. There are no
+bignums: anything larger than 16 bits can be a library, if it is ever needed.
 
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.
@@ -153,10 +157,42 @@ number and so always true, and can warn.
 
 ### Data
 
-**Decided.** Two kinds of structured data:
+**Decided.** Two kinds of structured data: cons cells and arrays.
 
-- **Cons cells**, for lists. **Proposed:** four bytes, two 16-bit values.
-- **Arrays**, of a fixed size.
+#### Cons cells
+
+**Decided.** A cons cell is four bytes: two slots of 16 bits, the car and the
+cdr. A slot holds one of:
+
+- an integer of 8 or 16 bits,
+- a pointer, to something on the heap or to a constant in the ROM,
+- `nil`, which is a pointer of zero.
+
+Nothing else goes in a cons. Anything larger, such as a structure, is on the
+heap, and the slot holds a pointer to it. A pointer is 16 bits, so it reaches
+all of memory and fills the slot exactly.
+
+There are no spare bits for a tag, and none are needed: the compiler knows
+the type of each slot. It also knows whether a pointer is to the heap or to
+the ROM, so a constant in the ROM is never freed.
+
+An integer of 8 bits takes a slot of 16, so a list of bytes wastes a byte in
+each cell. For a short list that doesn't matter. Bytes in bulk, such as the
+rows of a sprite, belong in an array.
+
+A list of structures holds a pointer to each in its cars. The list owns them,
+and they are freed with it.
+
+#### Arrays
+
+**Decided.** An array has a fixed size and one type of element, which is
+declared or inferred. Its elements are laid out one after another in a single
+piece of memory, with no pointers between them. The elements can be integers,
+or structures, which are then stored in the array itself and not pointed to.
+
+**Proposed.** Structures with named fields. On their own they live on the
+heap, and a cons holds a pointer to one; in an array they are stored in place.
+How they are defined, and their fields read and set, is open.
 
 **Decided.** A string is an array of bytes. It may have its own type name, so
 that the compiler knows which functions draw text, but it is laid out as a
@@ -174,8 +210,6 @@ ordinary array.
 
 **Open.** The machine's own font has only the hexadecimal digits. Drawing
 text needs a font of letters in the ROM, included only when text is drawn.
-
-**Open.** Structures with named fields.
 
 ## Memory: ownership and borrowing
 
