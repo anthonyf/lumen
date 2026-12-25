@@ -1420,6 +1420,48 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
      (car w))
    4 16))
 
+(define-refusal-tests
+  ("a lent parameter moved along a list can't have the list cut behind it"
+   ((defun f (p)
+      (declare (mutable p))
+      (let ((q p))
+        (setq p (cdr p))
+        (setf (cdr q) nil)
+        (car p)))
+    (defun main () (let ((xs (list 1 2 3))) (f xs))))
+   xo-lisp:borrow-conflict p)
+  ("a let that looks like a block, and goes round, is not taken for one"
+   ((defun f (c)
+      (let ((p nil) (n 0))
+        (let ((#1=#:g 0))
+          (tagbody
+           again
+             (when p (setq n (+ n (car p))))
+             (setq #1# (let ((xs (list 1 2))) (setq p (cdr xs)) (+ n (car p))))
+             (when (< n c) (go again)))
+          (move #1#))))
+    (defun main () (f 1)))
+   xo-lisp:borrow-outlives xs)
+  ("functions that end by calling each other and give back a pointer"
+   ((defun f (p n) (if (= n 0) p (g p (- n 1))))
+    (defun g (p n) (if (= n 9) nil (f (cdr p) n)))
+    (defun main ()
+      (let ((q nil))
+        (let ((xs (list 1 2 3))) (setq q (g xs 0)))
+        (if q (car q) 0))))
+   xo-lisp:borrow-outlives))
+
+(define-run-tests
+  ("a function that ends by calling itself may give back part of what it was lent"
+   ((defun last-cell (p) (if (cdr p) (last-cell (cdr p)) p))
+    (defun main () (let ((xs (list 1 2 3))) (car (last-cell xs)))))
+   3)
+  ("functions that end by calling each other and give back a number"
+   ((defun even-p (n) (if (= n 0) 1 (odd-p (- n 1))))
+    (defun odd-p (n) (if (= n 0) 0 (even-p (- n 1))))
+    (defun main () (+ (even-p 4) (even-p 3))))
+   1))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
