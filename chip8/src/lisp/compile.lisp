@@ -204,14 +204,34 @@ name, and write the functions that call them. Gives back those."
         while waiting
         do (dolist (fn waiting)
              (guarded (convert-reachable fn seen))))
-  (loop for (type fn form) in (reverse (program-dispatchers *program*))
+  ;; If something was refused, what is kept is not all known, and what a
+  ;; call through a value would do with it would only be refused again.
+  (loop with usable = (null *refusals*)
+        for (type fn) in (reverse (program-dispatchers *program*))
         do (guarded
-             (write-dispatcher type fn form)
+             (write-dispatcher type fn usable)
              (setf (fn-converted-p fn) nil)
              (convert-function fn)
              (dolist (callee (raw-calls (fn-body fn)))
                (convert-reachable callee seen)))
         when (fn-body fn) collect fn))
+
+(defun check-kept (fn type)
+  "Check what FN, which calls the functions of TYPE kept as values, does
+with what it is lent, and say what is wrong in the program's own terms."
+  (handler-case (check-ownership fn)
+    (move-missing ()
+      (let ((*definition* nil))
+        (refuse 'move-missing (third (assoc type (program-dispatchers *program*)
+                                            :test #'equal))
+                "The functions of the type ~A that are kept as values can't ~
+                 be called through one: ~{~A~^, ~}. Some give back something ~
+                 new, which whoever calls would have to free, and others give ~
+                 back part of what they were lent, which it must not. Make ~
+                 them all do the same."
+                (type-words type)
+                (mapcar (lambda (entry) (fn-name (car entry)))
+                        (kept-of-type type)))))))
 
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
@@ -276,6 +296,13 @@ is the table of them, or NIL to put nought for all."
   "The COMPILED of the program that begins in START, whose functions have
 been converted and checked."
   (let ((fns (reachable start)))
+    (loop for (type fn form) in (program-dispatchers *program*)
+          do (when (and (member fn fns) (nothing-kept-p fn))
+               (let ((*definition* nil))
+                 (refuse 'unknown-function form
+                         "Nothing of the type ~A is ever kept by the program, ~
+                          so there is nothing this could call."
+                         (type-words type)))))
     (dolist (fn fns)
       (setf (fn-body fn) (normalize (fn-body fn) fn))
       (assign-slots fn))
@@ -366,8 +393,14 @@ goes, and NIL comes back if there is no MAIN yet."
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
+          ;; Those that call through a value first, so that what is wrong
+          ;; with one is said of it, and not of whatever asks about it.
+          (loop for (type fn) in (reverse (program-dispatchers *program*))
+                do (when (member fn dispatchers)
+                     (guarded (check-kept fn type))))
           (dolist (fn converted)
-            (guarded (check-ownership fn))))
+            (unless (member fn dispatchers)
+              (guarded (check-ownership fn)))))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded

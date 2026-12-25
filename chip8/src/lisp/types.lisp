@@ -94,7 +94,7 @@ Nothing is settled by asking."
 
 (defun pointer-type-p (type)
   (let ((type (prune type)))
-    (and (consp type) (member (first type) '(:list :struct :array :function)) t)))
+    (and (consp type) (member (first type) '(:list :struct :array)) t)))
 
 (defun type-words (type)
   "TYPE as the language writes it, for a message."

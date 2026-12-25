@@ -356,6 +356,17 @@ wanted."
           ((known (program-globals *program*) name)
            (let ((var (known (program-globals *program*) name)))
              (make-reference :var var :type (var-type var) :form name)))
+          ;; A parameter of an inline function that was given a function,
+          ;; passed on as a value.
+          ((assoc name *function-values*)
+           (let ((given (second (assoc name *function-values*))))
+             (if (and given (symbolp given))
+                 (convert (list 'function given))
+                 (refuse 'not-built name
+                         "~A was given a LAMBDA, which can be called here but ~
+                          can't be kept or passed on as a value yet. Give it a ~
+                          function with a name."
+                         name))))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
 (defun convert-compound (form context)
@@ -759,8 +770,6 @@ function it is put in place in do not."
 
 (defun function-value (fn form)
   "The node for FN kept as a value."
-  (when (consp (fn-name fn))
-    (not-built form "Functions that SETF calls, kept as values, are"))
   (when (or (fn-optional fn) (fn-key fn))
     (not-built form "Functions with &OPTIONAL or &KEY, kept as values, are"))
   (dolist (parameter (fn-parameters fn))
@@ -781,7 +790,8 @@ function it is put in place in do not."
   (or (second (assoc type (program-dispatchers *program*) :test #'equal))
       ;; Its body waits until every function that is kept is known, so it
       ;; is not to be converted before.
-      (let* ((fn (make-fn :name (make-symbol "FUNCALL") :label (make-label "D")
+      (let* ((fn (make-fn :name (make-symbol "a function kept as a value")
+                          :label (make-label "D")
                           :place *place* :result (third type) :converted-p t))
              (which (make-var :name (make-symbol "FUNCTION") :kind :parameter
                               :fn fn :type :u8)))
@@ -792,7 +802,14 @@ function it is put in place in do not."
                           collect (make-var :name (make-symbol (format nil "ARGUMENT-~D" i))
                                             :kind :parameter :fn fn :type each))))
         (push (list type fn form) (program-dispatchers *program*))
+        ;; So that what the compiler writes for it can call it.
+        (setf (gethash (fn-name fn) (program-functions *program*)) fn)
         fn)))
+
+(defun nothing-kept-p (fn)
+  "Whether FN, which calls through a value, has no function it could call."
+  (let ((body (first (fn-source fn))))
+    (and (consp body) (eq (first body) (fn-name fn)))))
 
 (defun call-value (function arguments form)
   "The call of what FUNCTION comes to, a function kept as a value."
@@ -817,24 +834,28 @@ function it is put in place in do not."
       (make-call :fn fn :arguments (cons called nodes) :form form
                  :type (fn-result fn)))))
 
-(defun write-dispatcher (type fn form)
+(defun kept-of-type (type)
+  "The functions of TYPE the program keeps as values, each with its number."
+  (loop for (each . number) in (reverse (program-taken *program*))
+        when (equal type
+                    (settled-type
+                     (list :function
+                           (mapcar #'var-type (fn-parameters each))
+                           (fn-result each))))
+          collect (cons each number)))
+
+(defun write-dispatcher (type fn usable)
   "Give FN, the dispatcher of TYPE, its body: a call of each function of
-that type the program keeps, chosen by its number."
+that type the program keeps, chosen by its number. If USABLE is false, or
+none is kept, it only goes round: a program that can come to it is refused
+when the ROM is made, and one that can't is none the worse."
   (let* ((which (first (fn-parameters fn)))
          (arguments (rest (fn-parameters fn)))
-         (kept (loop for (each . number) in (reverse (program-taken *program*))
-                     when (equal type
-                                 (settled-type
-                                  (list :function
-                                        (mapcar #'var-type (fn-parameters each))
-                                        (fn-result each))))
-                       collect (cons each number))))
+         (kept (and usable (kept-of-type type))))
     (unless kept
-      (let ((*definition* nil))
-        (refuse 'unknown-function form
-                "Nothing of the type ~A is ever kept by the program, so there ~
-                 is nothing this could call."
-                (type-words type))))
+      (setf (fn-source fn)
+            (list `(,(fn-name fn) ,@(mapcar #'var-name (fn-parameters fn)))))
+      (return-from write-dispatcher))
     ;; What any of them may change, a call through a value may change.
     (loop for argument in arguments
           for i from 0
@@ -900,6 +921,15 @@ that type the program keeps, chosen by its number."
     (unless (or (and name (symbolp name))
                 (and (consp name) (named-p (first name) "SETF" "LAMBDA")))
       (refuse 'malformed-form form "~S doesn't name a function." name))
+    (when (and (symbolp name)
+               (not (gethash name (program-functions *program*)))
+               (or (gethash (symbol-name name) *primitives*)
+                   (gethash (symbol-name name) *specials*)
+                   (gethash (symbol-name name) *macros*)))
+      (refuse 'not-built form
+              "~A is built into the compiler, and can't be kept as a value. ~
+               Write a function that calls it, and keep that."
+              name))
     (if (symbolp name)
         (let ((fn (or (gethash name (program-functions *program*))
                       (known (program-functions *program*) name))))
@@ -908,9 +938,11 @@ that type the program keeps, chosen by its number."
                     :about name))
           (function-value fn form))
         (refuse 'not-built form
-                "Only a function with a name can be kept as a value yet. A ~
-                 LAMBDA can be given to a function that is declared inline, ~
-                 which puts it in place."))))
+                (if (named-p (first name) "SETF")
+                    "A function that SETF calls can't be kept as a value yet."
+                    "Only a function with a name can be kept as a value yet. A ~
+                     LAMBDA can be given to a function that is declared ~
+                     inline, which puts it in place.")))))
 
 (define-special "LAMBDA" (form context)
   (with-parts (parameters &rest body) ((rest form) form)
