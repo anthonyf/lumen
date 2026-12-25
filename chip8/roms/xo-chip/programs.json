@@ -44,7 +44,7 @@
   ],
   "speed": 1000,
   "desc": "A short narrative about going outside.",
-  "howto": "A short story that reads itself. Hold key 6 to keep the current line up, and let go to move on."
+  "howto": "Key 6, which is what it means by space, starts it. Then it is a short story that reads itself: hold key 6 to keep the current line up, and let go to move on."
  },
  {
   "id": "flutterby",

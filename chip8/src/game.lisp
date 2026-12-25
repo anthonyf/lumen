@@ -2,13 +2,16 @@
 ;;;; things go and what keys mean: the session (session.lisp) knows what to
 ;;;; run and what to show, and lumen does the drawing, input and sound.
 ;;;;
-;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. Space pauses and continues,
+;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. As in Octo, whose programs
+;;;; say "press space" and "use the arrows", Space is its 6 too, and the
+;;;; arrows are its 5, 7, 8 and 9, where W, A, S and D are. P pauses and
+;;;; continues,
 ;;;; Enter runs one instruction, Backspace starts the program again. L shows
 ;;;; and hides the debugger, with its listing of the program, and K the
 ;;;; keypad: with neither, there is only the game.
 ;;;;
-;;;; The listing is scrolled with the wheel, by dragging it, or with Up,
-;;;; Down, Page Up and Page Down.
+;;;; The listing is scrolled with the wheel, by dragging it, or with Page Up
+;;;; and Page Down.
 (defpackage #:chip8/game
   (:use #:cl #:lumen)
   (:export #:emulator #:emulator-session
@@ -57,7 +60,10 @@
   "The keypad as it is laid out, row by row.")
 (defparameter *keyboard* #(:1 :2 :3 :4  :q :w :e :r  :a :s :d :f  :z :x :c :v)
   "The keyboard key for each position of the keypad.")
-(defparameter *shortcuts* '((:space :pause) (:enter :step) (:backspace :reset)
+(defparameter *more-keys* '((:space 6) (:up 5) (:left 7) (:down 8) (:right 9))
+  "Other keyboard keys for keys of the keypad, as (key keypad-key) lists.
+Octo has these, and the programs written with it ask for them.")
+(defparameter *shortcuts* '((:p :pause) (:enter :step) (:backspace :reset)
                             (:l :debugger) (:k :keypad)))
 
 (defun keypad-shown-p (game)
@@ -146,7 +152,7 @@ NIL."
                      (not (emulator-keypad-p game)))))))
 
 (defun scroll-listing (game backend)
-  "Move the program listing by the wheel, a drag or the keys."
+  "Move the program listing by the wheel, a drag or the page keys."
   (multiple-value-bind (left top width height rows) (listing-rect game)
     (if (null left)
         (setf (emulator-drag-y game) nil)
@@ -175,8 +181,8 @@ NIL."
           ;; the drag ends only after its last move was taken.
           (unless (pointer-down-p backend)
             (setf (emulator-drag-y game) nil))
-          (loop for (key amount) in `((:up -1) (:down 1) (:page-up ,(- rows))
-                                      (:page-down ,rows))
+          ;; Not the arrows: those are the game's.
+          (loop for (key amount) in `((:page-up ,(- rows)) (:page-down ,rows))
                 do (when (key-pressed-p backend key) (incf move amount)))
           (unless (zerop move)
             (chip8:scroll-program session move))))))
@@ -213,9 +219,14 @@ NIL."
             (setf (emulator-tapped game) position
                   (emulator-tap-left game) 6))
           (chip8:set-key (emulator-machine game) (aref *keypad* position)
-                         (or (key-down-p backend (aref *keyboard* position))
-                             ;; down and up again since the last update
-                             (key-pressed-p backend (aref *keyboard* position))
+                         (or (loop for key in (cons (aref *keyboard* position)
+                                                    (loop for (key keypad-key) in *more-keys*
+                                                          when (= keypad-key (aref *keypad* position))
+                                                            collect key))
+                                   ;; down, or down and up again since the
+                                   ;; last update
+                                   thereis (or (key-down-p backend key)
+                                               (key-pressed-p backend key)))
                              (and pointed (pointer-down-p backend))
                              (and (plusp (emulator-tap-left game))
                                   (eql position (emulator-tapped game))))))))))

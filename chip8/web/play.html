@@ -11,6 +11,9 @@
      covers the keypad. */
   canvas { display: block; width: 100vw; height: calc(100vh - 56px); touch-action: none;
            height: calc(100dvh - 56px - env(safe-area-inset-bottom)); }
+  /* The Tab key can come back to the game from the buttons. */
+  canvas:focus { outline: none; }
+  canvas:focus-visible { outline: 2px solid #9df2b8; outline-offset: -2px; }
   #info { z-index: 1; position: fixed; top: 8px; right: 8px; max-width: 70vw; padding: 4px 8px; border-radius: 4px;
           pointer-events: none; font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
   #info:empty { display: none; }
@@ -39,7 +42,7 @@
   /* The panel opens upward from the button. */
   details[open] { display: flex; flex-direction: column-reverse; align-items: flex-end; }
 </style>
-<canvas id="lumen"></canvas>
+<canvas id="lumen" tabindex="0" aria-label="The emulator: the game's screen, and its keys"></canvas>
 <div id="info">Loading…</div>
 <div id="bar">
   <a href="./">Gallery</a>
@@ -155,7 +158,7 @@
         // The programs name the keypad's keys, which a keyboard doesn't have.
         // A phone has the keypad to tap and a small screen, so it is spared
         // the line.
-        const keyboard = 'On a keyboard: 1 2 3 C are 1 2 3 4, 4 5 6 D are Q W E R, 7 8 9 E are A S D F, A 0 B F are Z X C V.';
+        const keyboard = 'On a keyboard: 1 2 3 C are 1 2 3 4, 4 5 6 D are Q W E R, 7 8 9 E are A S D F, A 0 B F are Z X C V. Space is 6 too, and the arrows are W A S D.';
         const about = [`${program.title}${by}`, program.desc, program.howto].filter(Boolean).join('\n');
         // The note goes away so as not to cover the game, and stays in the
         // panel. A touch screen is small and has the keypad to tap, so there
@@ -169,6 +172,11 @@
     // take it. Elsewhere in the row, a button or the shut panel's may have
     // the focus: then only the keys that press it are its own, and the rest
     // are the game's.
+    // A click that shuts the panel leaves the keys to the game, as a click
+    // on a button does: or Space would open it again.
+    document.querySelector('summary').addEventListener('click', (event) => {
+      if (event.detail && document.querySelector('details').open) event.currentTarget.blur();
+    });
     document.getElementById('bar').addEventListener('keydown', (event) => {
       const panel = document.querySelector('details');
       const inPanel = panel.open && panel.contains(event.target);
