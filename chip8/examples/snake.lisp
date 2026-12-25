@@ -9,6 +9,13 @@
 ;;;;
 ;;;; The screen is 64 by 32, and the snake moves on a grid of 16 by 8, each
 ;;;; square 4 pixels across.
+;;;;
+;;;; In an editor, with the system "chip8/lisp" loaded, compiling this file
+;;;; or one definition of it checks the program, and marks what is refused.
+;;;; Loading it writes snake.ch8 beside it.
+(in-package #:xo-lisp-user)
+
+(defprogram snake)
 
 (defsprite square
   "####...."
@@ -111,3 +118,5 @@
     (show-score)
     (wait 30)
     (wait-for-key)))
+
+(build-rom "snake.ch8")

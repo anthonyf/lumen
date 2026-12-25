@@ -268,7 +268,8 @@ wanted."
 
 (defun convert-compound (form context)
   (let* ((head (first form))
-         (program *program*))
+         (program *program*)
+         (*within* form))
     (unless (symbolp head)
       (refuse 'malformed-form form "~S is not a function." head))
     (let ((name (symbol-name head)))
@@ -288,7 +289,8 @@ wanted."
          (convert (expand (known (program-macros program) head) form) context))
         ((known (program-functions program) head)
          (convert-call (known (program-functions program) head) form context))
-        (t (refuse 'unknown-name form "There is no function ~A." head))))))
+        (t (refuse 'unknown-function form "There is no function ~A." head
+                   :about head))))))
 
 (defun expand (expander form)
   "What the macro EXPANDER makes of FORM."

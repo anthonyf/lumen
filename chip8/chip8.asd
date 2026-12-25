@@ -33,7 +33,8 @@ through the assembler. The design is in docs/lisp-design.md."
                (:file "data")
                (:file "later")
                (:file "compile")
-               (:file "library"))
+               (:file "library")
+               (:file "editor"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/lisp/tests"))))
 
 (asdf:defsystem "chip8/lisp/tests"

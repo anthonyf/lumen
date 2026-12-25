@@ -61,7 +61,8 @@ none."
 
 (defun fn-kind (fn)
   (multiple-value-bind (kind found) (gethash fn *fn-kinds*)
-    (cond ((not found) (check-ownership fn) (gethash fn *fn-kinds*))
+    (cond ((null (fn-body fn)) :none) ; it was refused
+          ((not found) (check-ownership fn) (gethash fn *fn-kinds*))
           ((eq kind :working) :none)
           (t kind))))
 
@@ -242,7 +243,8 @@ it ends, and refuse a value that borrows from them."
 becomes of its value: :TAKE, it is kept by what it is given to; :BORROW, it
 is only looked at; :EFFECT, it is not wanted; :ANY, it is given back by the
 function."
-  (let ((node (visit-node node mode)))
+  (let ((node (let ((*within* (if (consp (node-form node)) (node-form node) *within*)))
+                (visit-node node mode))))
     (ecase mode
       ((:borrow :any) (when (conditional-p node) (kind-of node)) node)
       (:take

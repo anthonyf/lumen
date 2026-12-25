@@ -14,13 +14,14 @@
   (:export #:compile-program #:compiled #:compiled-bytes #:compiled-assembly
            #:compiled-labels #:compiled-functions #:compiled-variables
            #:compiled-result
-           #:read-program #:compile-rom
+           #:read-program #:compile-rom #:check-program
+           #:defprogram #:build-rom #:unknown-function
            ;; words of the language that Common Lisp doesn't have
            #:move #:asm #:owned #:mutable #:resident #:together #:preload
            #:defsprite #:defsound #:deffont #:sprite #:long
            ;; what a program is refused with
            #:xo-lisp-error #:refusal-form #:refusal-definition #:refusal-place
-           #:refusal-about #:refusal-message
+           #:refusal-about #:refusal-message #:refusal-within
            #:malformed-form #:unknown-name #:type-mismatch
            #:used-after-move #:borrow-conflict #:move-missing #:borrow-outlives
            #:recursion #:recursion-loop #:calls-too-deep #:calls-chain
@@ -36,15 +37,24 @@
 (defvar *place* nil
   "Where the definition being compiled was written, if that is known.")
 
+(defvar *within* nil
+  "The innermost form, of those that are lists, that is being looked at. A
+refusal about a name alone carries it, so that the editor has a place to
+go to: only a list can be found again in the file.")
+
 (define-condition xo-lisp-error (error)
   ((form :initarg :form :initform nil :reader refusal-form)
    (definition :initarg :definition :initform nil :reader refusal-definition)
    (place :initarg :place :initform nil :reader refusal-place)
    (about :initarg :about :initform nil :reader refusal-about)
+   (within :initarg :within :initform nil :reader refusal-within)
    (message :initarg :message :initform "" :reader refusal-message))
   (:report (lambda (condition stream)
              (let ((*print-circle* t) (*print-pretty* nil))
-               (format stream "~@[In ~A: ~]~A~@[~%  ~S~]"
+               (format stream "~@[In ~A~]~@[, in ~A~]~:[~;: ~]~A~@[~%  ~S~]"
+                       (refusal-definition condition)
+                       (and (refusal-definition condition)
+                            (first (refusal-place condition)))
                        (refusal-definition condition)
                        (refusal-message condition)
                        (refusal-form condition))))))
@@ -83,6 +93,10 @@ A slot is (name reader)."
   (bad-assembly "The assembler refused what an ASM form came to."
    (cause bad-assembly-cause)))
 
+(define-condition unknown-function (unknown-name) ()
+  (:documentation "A function is not defined. In a file that is still being
+written it may be, further on."))
+
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
 and after them can come keywords for the slots of CLASS."
@@ -95,6 +109,7 @@ and after them can come keywords for the slots of CLASS."
          (initargs (and cut (subseq arguments cut))))
     (apply #'error class
            :form form :definition *definition* :place *place*
+           :within *within*
            :message (apply #'format nil control for-message)
            initargs)))
 
