@@ -33,12 +33,12 @@ read."))
 
 (defun definition-key (form)
   "What tells one definition from another: defining it again replaces it."
-  (let ((word (symbol-name (first form))))
-    (cond ((string= word "DECLAIM") (list word (rest form)))
-          ((member word '("DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFSPRITE")
-                   :test #'string=)
-           (list "VALUE" (definition-name form)))
-          (t (list word (definition-name form))))))
+  (let* ((word (symbol-name (first form)))
+         (definer (definer (first form)))
+         (kind (and definer (definer-kind definer))))
+    (if (eq kind :whole)
+        (list word (rest form))
+        (list (or kind word) (definition-name form)))))
 
 (defun start-program ()
   (setf *editing* '()

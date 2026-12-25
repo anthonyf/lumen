@@ -23,3 +23,10 @@
                                 1000))
              (defun main () 0))
            'xo-lisp:too-big))
+
+(define-refusal-tests
+  ("a macro outside a function that goes on expanding to itself"
+   ((defmacro again () '(again))
+    (again)
+    (defun main () 1))
+   xo-lisp:malformed-form))
