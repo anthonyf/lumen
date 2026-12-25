@@ -63,6 +63,10 @@ programs. `docs/lisp-design.md` is its design, and ends with what is built.
     sbcl --load chip8/tools/xo-lisp.lisp chip8/examples/snake.lisp
     sbcl --load chip8/run.lisp chip8/examples/snake.ch8 xo-chip
 
+In an editor, with `(asdf:load-system "chip8/lisp")` done, compiling
+`snake.lisp` or one definition in it checks the program, and what is refused
+is reported at the form that is wrong. Loading the file writes the ROM.
+
 In a REPL, `(asdf:load-system "chip8/lisp")`, then
 `(xo-lisp:compile-program '((defun main () (+ 1 2))))` gives the ROM, and
 `(xo-lisp:compile-rom "chip8/examples/snake.lisp")` writes one from a file.

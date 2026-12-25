@@ -12,13 +12,35 @@
   variables        ; (name . address) of each global variable
   result)          ; the type of what MAIN gives back
 
+(defvar *collecting* nil
+  "True while refusals are gathered, one for each definition, and not
+signalled.")
+(defvar *refusals* '() "The refusals gathered, last first.")
+(defvar *places* nil "form -> where it was written, for those that are known.")
+
+(defun call-guarded (function)
+  (if *collecting*
+      (handler-case (funcall function)
+        (xo-lisp-error (condition)
+          (push condition *refusals*)
+          nil))
+      (funcall function)))
+
+(defmacro guarded (&body body)
+  "Do BODY. A refusal in it is signalled, or, while refusals are gathered,
+kept, and NIL is the value."
+  `(call-guarded (lambda () ,@body)))
+
 ;;; --- Definitions --------------------------------------------------------
 
 (defvar *pending-inline* '() "Names declaimed inline before they are defined.")
 (defvar *global-inits* '() "(VAR . form) for each global, last first.")
 
 (defun define-all (forms &key library)
-  (dolist (form forms) (define-toplevel form library)))
+  (dolist (form forms)
+    (guarded
+      (let ((*place* (or (and *places* (gethash form *places*)) *place*)))
+        (define-toplevel form library)))))
 
 (defun define-toplevel (form library-p)
   (unless (and (consp form) (proper-list-p form) (symbolp (first form)))
@@ -30,7 +52,7 @@
        (define-toplevel (expand (gethash head (program-macros *program*)) form)
                         library-p))
       ((named-p head "PROGN") (define-all (rest form) :library library-p))
-      ((named-p head "IN-PACKAGE"))
+      ((named-p head "IN-PACKAGE" "DEFPROGRAM" "BUILD-ROM"))
       ((named-p head "DEFUN") (define-function form library-p))
       ((named-p head "DEFMACRO")
        (destructuring-bind (name lambda-list &rest body) (rest form)
@@ -156,8 +178,10 @@
     (push fn (rest seen))
     (unless (fn-converted-p fn)
       (convert-function fn))
-    (dolist (callee (raw-calls (fn-body fn)))
-      (convert-reachable callee seen))))
+    ;; One that was refused has no body.
+    (when (fn-body fn)
+      (dolist (callee (raw-calls (fn-body fn)))
+        (convert-reachable callee seen)))))
 
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
@@ -218,10 +242,62 @@ is the table of them, or NIL to put nought for all."
 
 (defconstant +code-end+ #x1000 "Nothing at or after here can be jumped to.")
 
-(defun compile-program (forms &key (main "MAIN"))
+(defun make-rom (start main-fn)
+  "The COMPILED of the program that begins in START, whose functions have
+been converted and checked."
+  (let ((fns (reachable start)))
+    (dolist (fn fns)
+      (setf (fn-body fn) (normalize (fn-body fn) fn))
+      (assign-slots fn))
+    (assign-bases fns)
+    (assign-places fns (reverse (program-global-order *program*)))
+    (setf (program-planes-p *program*)
+          (or (program-planes-p *program*)
+              (some (lambda (fn) (contains-p #'second-plane-p (fn-body fn)))
+                    fns)))
+    (dolist (fn fns)
+      (let ((*fn* fn) (*definition* (fn-name fn)) (*place* (fn-place fn)))
+        (emit-label (fn-label fn))
+        (cond ((fn-start-p fn)
+               (gen-prelude)
+               (gen (fn-body fn))
+               (emit 'exit))
+              (t (gen-tail (fn-body fn))))))
+    (check-depth start fns)
+    (dolist (name (reverse *used*))
+      (dolist (form (third (routine name)))
+        (push form *code*)))
+    (emit-label '%code-end)
+    (loop for (label . bytes) in (reverse (program-data *program*))
+          do (emit-label label)
+             (push (cons 'bytes bytes) *code*))
+    (emit-label '%heap-start)
+    (let ((assembly (reverse *code*)))
+      (multiple-value-bind (bytes labels) (assemble-forms assembly)
+        (let ((end (cdr (assoc '%code-end labels))))
+          (when (> end +code-end+)
+            (refuse 'too-big nil
+                    "The code is ~D bytes, and ~D is all that can be ~
+                     jumped to. Code kept in high memory and copied ~
+                     down is not built yet."
+                    (- end chip8:+program-start+)
+                    (- +code-end+ chip8:+program-start+))))
+        (make-compiled
+         :bytes bytes :assembly assembly :labels labels
+         :functions (loop for fn in fns
+                          collect (cons (fn-name fn)
+                                        (cdr (assoc (fn-label fn) labels))))
+         :variables (loop for var in (program-global-order *program*)
+                          collect (cons (var-name var) (var-address var)))
+         :result (resolve (fn-result main-fn)))))))
+
+(defun compile-program (forms &key (main "MAIN") partial)
   "Compile FORMS, a list of definitions, to a ROM for XO-CHIP. The program
 begins in the function called MAIN, which takes no arguments, and ends when
-it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
+it returns. Gives back a COMPILED. Signals XO-LISP-ERROR.
+
+With PARTIAL the program need not be whole: it is checked as far as it
+goes, and NIL comes back if there is no MAIN yet."
   (let ((*program* (make-program))
         (*pending-inline* '())
         (*global-inits* '())
@@ -231,81 +307,51 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
     (define-all *library* :library t)
     (define-all forms)
     (let* ((functions (reverse (program-function-order *program*)))
-           (main-fn (or (find-if (lambda (fn)
-                                   (and (symbolp (fn-name fn))
-                                        (not (fn-library-p fn))
-                                        (string= main (symbol-name (fn-name fn)))))
-                                 functions)
-                        (refuse 'unknown-name nil
-                                "There is no function ~A for the program to begin in."
-                                main))))
-      ;; The global variables first, so that their types are known to the
-      ;; functions that use them. Then everything the program wrote, so that
-      ;; a mistake in it is found whether or not it is called.
-      (let ((start (make-start main-fn)))
-        (dolist (fn functions)
-          (unless (or (fn-library-p fn) (fn-inline-p fn))
-            (convert-function fn)))
-        (convert-reachable start)
-        (let ((converted (cons start (remove-if-not #'fn-body functions))))
-          (let ((*fn-kinds* (make-hash-table :test #'eq))
-                (*fresh-globals* (copy-list (program-global-order *program*))))
-            (check-ownership start)
-            (dolist (fn converted) (check-ownership fn)))
+           (written (remove-if (lambda (fn) (or (fn-library-p fn) (fn-inline-p fn)))
+                               functions))
+           (main-fn (find-if (lambda (fn)
+                               (and (symbolp (fn-name fn))
+                                    (not (fn-library-p fn))
+                                    (string= main (symbol-name (fn-name fn)))))
+                             functions))
+           ;; The global variables first, so that their types are known to
+           ;; the functions that use them.
+           (start (and main-fn (guarded (make-start main-fn)))))
+      (unless (or main-fn partial)
+        (guarded (refuse 'unknown-name nil
+                         "There is no function ~A for the program to begin in."
+                         main)))
+      ;; Everything the program wrote is converted, so that a mistake in it
+      ;; is found whether or not it is called.
+      (dolist (fn written)
+        (guarded (convert-function fn)))
+      (let ((seen (list nil)))
+        (dolist (fn (if start (cons start written) written))
+          (guarded (convert-reachable fn seen))))
+      (let ((converted (append (and start (list start))
+                               (remove-if-not #'fn-body functions))))
+        (let ((*fn-kinds* (make-hash-table :test #'eq))
+              (*fresh-globals* (copy-list (program-global-order *program*))))
+          (dolist (fn converted)
+            (guarded (check-ownership fn))))
+        ;; Recursion is looked for among whatever was converted, and the
+        ;; rest takes the whole program, with nothing in it refused.
+        (guarded
           (dolist (fn converted) (mark-tails fn))
           (check-recursion converted)
-          (let ((fns (reachable start)))
-            (dolist (fn fns)
-              (setf (fn-body fn) (normalize (fn-body fn) fn))
-              (assign-slots fn))
-            (assign-bases fns)
-            (assign-places fns (reverse (program-global-order *program*)))
-            (setf (program-planes-p *program*)
-                  (or (program-planes-p *program*)
-                      (some (lambda (fn) (contains-p #'second-plane-p (fn-body fn)))
-                            fns)))
-            (dolist (fn fns)
-              (let ((*fn* fn) (*definition* (fn-name fn)) (*place* (fn-place fn)))
-                (emit-label (fn-label fn))
-                (cond ((fn-start-p fn)
-                       (gen-prelude)
-                       (gen (fn-body fn))
-                       (emit 'exit))
-                      (t (gen-tail (fn-body fn))))))
-            (check-depth start fns)
-            (dolist (name (reverse *used*))
-              (dolist (form (third (routine name)))
-                (push form *code*)))
-            (emit-label '%code-end)
-            (loop for (label . bytes) in (reverse (program-data *program*))
-                  do (emit-label label)
-                     (push (cons 'bytes bytes) *code*))
-            (emit-label '%heap-start)
-            (let ((assembly (reverse *code*)))
-              (multiple-value-bind (bytes labels) (assemble-forms assembly)
-                (let ((end (cdr (assoc '%code-end labels))))
-                  (when (> end +code-end+)
-                    (refuse 'too-big nil
-                            "The code is ~D bytes, and ~D is all that can be ~
-                             jumped to. Code kept in high memory and copied ~
-                             down is not built yet."
-                            (- end chip8:+program-start+)
-                            (- +code-end+ chip8:+program-start+))))
-                (make-compiled
-                 :bytes bytes :assembly assembly :labels labels
-                 :functions (loop for fn in fns
-                                  collect (cons (fn-name fn)
-                                                (cdr (assoc (fn-label fn) labels))))
-                 :variables (loop for var in (program-global-order *program*)
-                                  collect (cons (var-name var) (var-address var)))
-                 :result (resolve (fn-result main-fn)))))))))))
+          (and start (null *refusals*) (make-rom start main-fn)))))))
+
+(defun check-program (forms &key (main "MAIN") partial)
+  "Compile FORMS as COMPILE-PROGRAM does, but gather what is refused: one
+mistake stops one definition, and the rest are still looked at. Gives back
+the refusals, in the order they were found, and the COMPILED if there were
+none."
+  (let* ((*collecting* t)
+         (*refusals* '())
+         (compiled (compile-program forms :main main :partial partial)))
+    (values (reverse *refusals*) (and (null *refusals*) compiled))))
 
 ;;; --- Programs in files --------------------------------------------------
-
-(defpackage #:xo-lisp-user
-  (:use #:cl)
-  (:import-from #:xo-lisp #:move #:asm #:owned #:mutable #:defsprite #:sprite)
-  (:documentation "Where a program in a file is read."))
 
 (defun read-program (path)
   "The forms of the program in the file at PATH."

@@ -1774,6 +1774,17 @@ test is adding a line:
 - `asm`, and the machine functions written with it: the screen, the keys,
   the timers, `buzz`, `random` and `exit`.
 - `defsprite`, with the kind of a sprite in its type.
+- **Every definition's mistakes in one go**: `xo-lisp:check-program` gives
+  them all back, one mistake stopping one definition.
+- **The editor**, as "Going to the place" has it. In the package
+  `xo-lisp-user`, `defun`, `defvar`, `defstruct`, `defsprite` and the rest
+  are macros, and a program is a Lisp file of them between `(defprogram
+  name)` and `(build-rom "name.ch8")`. Compiling the file, or one
+  definition, checks the program as it stands and reports what is refused
+  as an error of the Common Lisp compiler at the form that is wrong; a
+  function not yet defined waits; recursion is looked for at each
+  definition; loading the file writes the ROM. Tried with SBCL's
+  `compile-file`, whose notes name the inner form. Not yet tried in Slime.
 - A function given to an inline function, as `#'name` or a `lambda`, is put
   in place where it is called. `mapc`, `reduce`, `mapcar` and the other list
   functions are inline functions in the library.
@@ -1784,10 +1795,10 @@ test is adding a line:
   4K is refused. Data can lie anywhere.
 - **Functions kept as values**, and so closures that are stored or returned.
   A function can only be given to an inline function.
-- **The editor.** A program is a list of forms or a file, compiled all at
-  once, and the first mistake stops it. The definitions are not yet macros
-  of Common Lisp, so a refusal carries the form and the name of the
-  definition, and doesn't yet point Slime at the place in the file.
+- **Going from a refusal found later to its place.** A mistake in an
+  earlier definition that only shows once a later one is written is reported
+  at the later one, and names the earlier definition and its file, but not
+  the line.
 - **Strings, fonts and text; sounds made with `defsound`; `store-decimal`,
   `save-flags` and `load-flags`.**
 - **Structures stored in an array**, and arrays of anything but numbers.
