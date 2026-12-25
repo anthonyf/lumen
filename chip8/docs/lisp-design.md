@@ -47,7 +47,14 @@ nothing in the ROM.
 | `tagbody` and `go` | labels and jumps, from which all loops are made |
 | function call | `(f x y)` |
 | `the` | saying a type where it can't be worked out |
+| `move` | giving up ownership of a variable; see below |
+| `declare` | what the checker must be told, such as `owned` and types |
 | `asm` | assembler forms written directly, as the way out |
+
+`move` and `declare` have to be in the core, because the borrow checker sees
+only core forms and no macro could turn them into something it already
+understands. Neither costs anything in the ROM: `(move x)` is the value of
+`x`, and tells the checker that `x` can't be used again.
 
 Built from those with macros: `progn`, `cond`, `when`, `unless`, `defun`,
 `let*`, `block` and `return-from`, `loop`, `dotimes`, `dolist`, `and`, `or`.
@@ -209,10 +216,17 @@ by the same rules as a call. There are two cases.
 borrows what it captures, and its environment can be on the stack.
 
 ```lisp
-(let ((offset 4)
+(let ((bonuses (list 10 20))
+      (offset 4)
       (xs (list 1 2 3)))
-  (mapcar (lambda (x) (+ x offset)) xs))    ; borrows OFFSET and XS
+  (mapcar (lambda (x) (+ x offset (car bonuses)))
+          xs))
 ```
+
+The lambda captures two variables. `bonuses` is a list, so the lambda borrows
+it. `offset` is a number, so it is copied in, and nothing is borrowed. `xs`
+is not captured at all: it is an argument to `mapcar`, which borrows it as
+any call does.
 
 **A closure that is returned or stored** outlives the scope that made it. It
 must own what it captures. Its environment is on the heap, and is freed when
@@ -234,7 +248,7 @@ Numbers are copied into a closure, so they never need a borrow or a move.
 ## The machine
 
 **Proposed.** The target is XO-CHIP. It has 64K of memory, and its four-byte
-load, `(ld i (long address))`, makes 16-bit pointers practical. Whether
+load, `(ld i (long address))`, makes 16-bit pointers to data practical. Whether
 programs for plain CHIP-8 or SUPER-CHIP can also be produced is open.
 
 **Open**, all of it:
@@ -246,9 +260,17 @@ programs for plain CHIP-8 or SUPER-CHIP can also be produced is open.
 - **The stack.** The machine's own stack holds return addresses only, and
   can't be read. Arguments and local variables need a stack in memory,
   reached through `I`, with registers set aside for its pointer.
+- **Where code can be.** `JP` and `CALL` take a 12-bit address on every
+  platform, XO-CHIP included. Only `(ld i (long address))` reaches the whole
+  64K, and that reaches data, not code. So as things stand, everything that
+  is jumped to or called has to be below `#x1000`: at most 3584 bytes of
+  code, with the rest of memory for data, the heap and the stack. Whether
+  that is enough, or a way to run code above it is needed, is open, and it
+  decides much of the rest.
 - **Calling a closure.** The machine has no call to an address held in a
   register. Two ways: write a `CALL` instruction into memory and jump to it,
   or jump through a table with `JP V0, addr`, one entry for each lambda.
+  Both are bound by the 12-bit limit above.
 - **The heap.** A free list of cons cells, and an area for arrays and for the
   environments of closures.
 - **Built-in functions** for the machine: drawing sprites, reading keys, the
