@@ -165,3 +165,22 @@
    "........"
    "........"
    "#......."))
+
+(define-run-tests
+  ("what tells of a sprite works its argument out, as a function does"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (defvar *calls* 0)
+    (defun the-ball ()
+      (setq *calls* (+ *calls* 1))
+      ball)
+    (defun main ()
+      (let ((rows (sprite-rows (the-ball))))
+        (sprite-planes (the-ball))
+        (if (sprite-large-p (the-ball)) 0 (+ rows (* 10 *calls*))))))
+   33)
+  ("what tells of a sprite, given as a function"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (declaim (inline call-it))
+    (defun call-it (f s) (funcall f s))
+    (defun main () (call-it #'sprite-rows ball)))
+   3))

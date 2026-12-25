@@ -400,18 +400,34 @@ planes."
 ;;; until the whole program has been looked at: a parameter's is found from
 ;;; what it is called with. So these are worked out when they are asked for.
 
+;;; They are functions all the same: an argument that is more than a name
+;;; is worked out, for whatever that does.
+
+(defun sprite-type-of (node)
+  "The type of the sprite that NODE, a call of one of these, is given, or
+NIL if it isn't known to be one."
+  (let ((type (prune (node-type (first (primitive-arguments node))))))
+    (and (consp type) (eq (first type) :sprite) type)))
+
 (defun sprite-teller (function)
   (lambda (node)
-    (let ((type (prune (node-type (first (primitive-arguments node))))))
-      (if (and (consp type) (eq (first type) :sprite))
+    (let ((type (sprite-type-of node)))
+      (if (and type
+               (typep (first (primitive-arguments node))
+                      '(or literal address reference)))
           (values (funcall function type) t)
           (values nil nil)))))
 
-(defun sprite-kind-unknown (node)
-  (refuse 'not-constant (node-form node)
-          "What kind of sprite this is isn't known: it is ~A. Say its type, ~
-           as in (declare (type (sprite 8) name))."
-          (type-words (node-type (first (primitive-arguments node))))))
+(defun sprite-generator (function)
+  (lambda (node)
+    (let ((type (sprite-type-of node)))
+      (unless type
+        (refuse 'not-constant (node-form node)
+                "What kind of sprite this is isn't known: it is ~A. Say its ~
+                 type, as in (declare (type (sprite 8) name))."
+                (type-words (node-type (first (primitive-arguments node))))))
+      (gen-effect (first (primitive-arguments node)))
+      (load-constant (funcall function type) (node-size node)))))
 
 (defmacro define-sprite-tellers (&body rows)
   "Each of ROWS is (name type function): a primitive that tells something
@@ -421,7 +437,7 @@ of a sprite, of TYPE, which FUNCTION reads from the sprite's own type."
              collect `(define-primitive ,name (1)
                         :typer (lambda (node) (setf (node-type node) ,type))
                         :teller (sprite-teller ,function)
-                        :generator #'sprite-kind-unknown
+                        :generator (sprite-generator ,function)
                         :pure-p t))))
 
 (define-sprite-tellers
