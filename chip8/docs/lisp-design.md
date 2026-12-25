@@ -401,6 +401,19 @@ gone.
 The work is done when a function is copied, which is seldom, and a call
 pays only for reading one byte.
 
+### The registers during a copy
+
+**Decided.** Memory is moved through the registers, sixteen bytes at a time,
+and a copy can come at any call, when the registers hold the caller's values
+and the arguments. So the code that copies a function saves all sixteen
+registers to a fixed place in memory first, and puts them back when it is
+done. That is paid only when a function is copied. A call to a function that
+is in place pays nothing, and no register is kept back from the program.
+
+`I` can't be saved, because the machine has no instruction that reads it.
+The compiler takes `I` to be lost across any call that might copy a function
+down, and sets it again before it is next used.
+
 **Decided.** Hints are optional, and change when code is copied, never what
 a program means. A program without them is correct, and may pause to copy at
 a bad moment. Three are foreseen:
@@ -428,9 +441,10 @@ same work unasked, and a hint to group functions gives back the control.
   rewrite those bytes where it now sets and clears flags. A call would then
   be one `CALL` to those two bytes: two bytes at each call in place of
   about eight, and no register or `I` used to make it.
-- How the copy is written. Memory is moved through the registers, sixteen
-  bytes at a time, and the registers are in use by the program. Reading the
-  flag uses a register and `I` as well.
+- Reading a flag at a call uses a register and `I`, which a jump in its
+  place would not.
+- How the copying code is told what to copy, and from where to where, in the
+  fewest bytes for each function.
 - How much is always in place, and so how much room is left to share.
 - Whether the first 512 bytes, below where a program starts, can hold code.
 
