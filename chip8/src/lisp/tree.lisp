@@ -65,6 +65,7 @@
   inline-p
   library-p
   converted-p
+  start-p         ; whether it is where the program begins, and not written
   place           ; where it was written
   ;; filled in by the later passes
   calls           ; (FN tail-p node), every call in the body
@@ -83,26 +84,70 @@
   form            ; what was written, for a refusal to show
   (type (make-tvar)))
 
+(defgeneric map-children (function node)
+  (:documentation "Put, in place of each node that is a part of NODE, what
+FUNCTION makes of it, and give back NODE. This is every part, whether or
+not it can run: NODE-CHILDREN gives those that can."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun child-mapper (accessor kind)
+    "The form that puts, in place of the nodes in the slot read by ACCESSOR
+  of NODE, what FUNCTION makes of them. KIND says how the slot holds them."
+    (ecase kind
+      (:node `(setf (,accessor node) (funcall function (,accessor node))))
+      (:nodes `(setf (,accessor node) (mapcar function (,accessor node))))
+      ;; Nodes, among labels that are not.
+      (:items `(setf (,accessor node)
+                     (mapcar (lambda (item)
+                               (if (node-p item) (funcall function item) item))
+                             (,accessor node))))
+      ;; Variables, each of which starts as a node.
+      (:vars `(dolist (var (,accessor node))
+                (when (var-init var)
+                  (setf (var-init var) (funcall function (var-init var)))))))))
+
 (defmacro define-nodes (&body nodes)
+  "Each of NODES is (name slot ...), a kind of node. A slot is a name, or
+(name kind) if nodes are kept in it: KIND is :NODE for one, :NODES for a
+list, :ITEMS for a list with labels among them, and :VARS for variables
+that each start as a node. The parts of a node are said here and nowhere
+else."
   `(progn
      ,@(loop for (name . slots) in nodes
-             collect `(defstruct (,name (:include node)) ,@slots))))
+             for conc = (format nil "~A-" name)
+             collect `(defstruct (,name (:include node))
+                        ,@(mapcar (lambda (slot) (if (consp slot) (first slot) slot))
+                                  slots))
+             collect `(defmethod map-children (function (node ,name))
+                        (declare (ignorable function))
+                        ,@(loop for slot in slots
+                                when (consp slot)
+                                  collect (child-mapper
+                                           (intern (format nil "~A~A" conc (first slot)))
+                                           (second slot)))
+                        node))))
 
 (define-nodes
   (literal value)               ; an integer; T is 1 and NIL is 0
   (address label)               ; where something in the ROM is
   (reference var)
-  (assignment var value)
-  (conditional test then else)
-  (binding vars body)           ; LET: each VAR has its INIT; BODY is a node
-  (series forms)                ; PROGN
-  (tags items)                  ; TAGBODY: labels and nodes
+  (assignment var (value :node))
+  (conditional (test :node) (then :node) (else :node))
+  (binding (vars :vars) (body :node)) ; LET: each VAR has its INIT
+  (series (forms :nodes))       ; PROGN
+  (tags (items :items))         ; TAGBODY: labels and nodes
   (jump label releases)         ; GO, after freeing what RELEASES own
-  (call fn arguments tail-p)    ; a call to a function by name
-  (primitive name arguments data) ; something the compiler knows how to do
+  (call fn (arguments :nodes) tail-p) ; a call to a function by name
+  (primitive name (arguments :nodes) data) ; something the compiler knows how to do
   (moved var implicit-p)        ; (MOVE x); IMPLICIT-P if it was not written
   (assembly forms variables)    ; ASM
   (release var))                ; free what VAR owns; put in by the checker
+
+(defun all-children (node)
+  "Every node that is a part of NODE, in order."
+  (let ((children '()))
+    (map-children (lambda (child) (push child children) child) node)
+    (nreverse children)))
 
 (defun node-size (node) (type-size (node-type node)))
 
