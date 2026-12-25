@@ -145,6 +145,8 @@
     if (program) {
       if (!Number(now.speed)) globalThis.chip8Speed(program.speed);
       for (const [quirk, on] of Object.entries(program.quirks ?? {})) globalThis.chip8Quirk(quirk, on);
+      // Its own colors for its screen, if the list has them.
+      globalThis.chip8Colors(...(program.colors ?? []));
     }
     // Only the names above are fetched, whatever the address says.
     if (!query.has('file') && (program || roms.includes(now.rom))) {
@@ -189,6 +191,7 @@
       document.getElementById('about').textContent = '';
       // The old program's note goes too, unless LOAD put its complaint there.
       if (load(bytes, name.replace(/\.[^.]*$/, ''))) say('');
+      globalThis.chip8Colors();
       choosePlatform(now.platform);
     }
     // A file chosen on the gallery page waits here: a file can't be in an

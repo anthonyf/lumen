@@ -13,7 +13,9 @@ also sets the speed that suits it and that platform's quirks;
 chip8Quirk(name, on), for a program that needs one changed, with a name
 from CHIP8::*QUIRK-NAMES*; chip8Speed(instructionsPerFrame);
 chip8Show(name, on), with \"debugger\" or \"keypad\", which shows or hides
-it; and chip8Shown(name), which says whether it is shown."
+it; chip8Shown(name), which says whether it is shown; and
+chip8Colors(dark, first, second, both), each as \"#rrggbb\", for the
+program's screen, or with nothing for the emulator's own colors."
   (let* ((session (make-instance 'chip8:session))
          (game (make-instance 'chip8/game:emulator :session session))
          (window (js:global)))
@@ -34,6 +36,10 @@ it; and chip8Shown(name), which says whether it is shown."
                                (chip8/game:emulator-debugging-p game))
                               ((equal name "keypad")
                                (chip8/game:emulator-keypad-p game))))))
+    (js:set window "chip8Colors"
+            (js:to-js (lambda (&rest colors)
+                        (chip8/game:set-colors
+                         game (and (= 4 (length colors)) colors)))))
     (js:set window "chip8Load"
             (js:to-js (lambda (bytes &optional title &rest ignore)
                         (declare (ignore ignore))

@@ -102,6 +102,13 @@ the quirks, that it was written for. On a desktop, give `xo-chip` as the
 machine; three of them (Skyward, Super NeatBoy and Super Octo Track XO) want
 a quirk changed, which `programs.json` there says and `chip8:set-quirk` does.
 
+Each has four colors of its own for its screen, which `programs.json` says
+too: for a pixel that is dark, lit in the first plane, lit in the second, and
+lit in both. The page draws the program in them, and the pictures on the
+first page are in them. On a desktop, give them as `:colors`, a list of four
+like `"#c7f0d8"`. A program that isn't in the list is drawn in the
+emulator's green.
+
 XO-CHIP programs can set a sound pattern and pitch, and are heard with them:
 the pattern's 128 bits go round at 4000 a second, faster or slower by the
 pitch. A program that sets none beeps. A new pattern is played from its
