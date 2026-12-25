@@ -31,6 +31,26 @@ has free lists by size. What is to be thought through:
 - **How it is written.** `gethash`, `(setf gethash)` and `remhash` as in
   Common Lisp, if they can mean the same.
 
+## A repository of its own
+
+XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
+Lumen is a game engine: neither has to do with the other's purpose.
+Everything under `chip8/` is to move to a repository of its own.
+
+What the move has to settle:
+
+- **How it reaches Lumen.** The machine, the assembler and the compiler
+  (`chip8`, `chip8/lisp`) use nothing of Lumen. The window, the browser
+  page and the gallery (`chip8/game`, `chip8/desktop`, `chip8/web`) are
+  built on it, so the new repository needs Lumen from outside: as a git
+  submodule, or fetched when it is built.
+- **The history.** Whether the commits that touched `chip8/` go with it.
+- **The checks and the page.** The tests run from Lumen's workflow, and the
+  gallery is published from Lumen's Pages: both move, and the address of
+  the page changes.
+- **What stays.** Lumen's `setup.lisp` and its workflows stop naming
+  `chip8`.
+
 ## Later
 
 - **An editor in the browser** that compiles XO-Lisp and plays the ROM in
