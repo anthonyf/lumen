@@ -128,6 +128,48 @@ environment on the heap. What is to be thought through to build it:
   in a field of a structure called with that structure, one that owns a
   list and frees it, and each refusal with its message.
 
+## Types as values
+
+A type kept in a variable or given to a function, as it can be in Common
+Lisp, where `(unsigned-byte 16)` is a list like any other:
+
+```lisp
+(declaim (inline widen))
+(defun widen (x type)
+  (coerce x type))
+
+(defun main ()
+  (let ((type '(unsigned-byte 16)))
+    (make-array 4 :element-type type)
+    (widen 200 type)))
+```
+
+Today the type that `coerce` and `make-array` take has to be written out,
+quoted, where the call is, because the compiler reads it to know what
+code to write. That is why the compiler converts those two itself, where
+it would rather have them be functions like any other.
+
+Common Lisp works a type out when the program runs. Here it would still
+have to be known when the program is compiled: the size of everything is
+fixed then, and nothing of a type is kept in the ROM. What is to be
+thought through:
+
+- **What can hold a type.** A constant, a variable that is given one
+  quoted type and never another, and a parameter of an inline function,
+  which is put in place where the type is known. A parameter of a
+  function that is called has no one type to know.
+- **What it is refused for.** A type that is worked out, chosen by an
+  `if`, kept in a structure or a list, or given to a function that is
+  not inline, with a message that says where the type stopped being
+  known.
+- **What it costs.** Nothing in the ROM: a variable that only holds a
+  type takes no memory, and the code is what it is today.
+- **What it frees.** With the type an argument like any other, `coerce`
+  and `make-array` need no converting of their own for it. The size an
+  array is made with is the same question, for a number.
+- **Tests** of each: a type in a constant, in a variable and through an
+  inline function, and each refusal.
+
 ## A repository of its own
 
 XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
