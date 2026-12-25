@@ -1191,6 +1191,49 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
      (let ((ys (cdr xs))) (car ys) xs))
    xo-lisp:borrow-conflict xs))
 
+(define-heap-tests
+  ("return gives a variable bound round the loop, when the loop is the let's value"
+   ((defun build (n)
+      (let ((acc nil) (i 0))
+        (loop (when (= i n) (return acc))
+              (push i acc)
+              (incf i))))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (k 3) (let ((xs (build 3))) (incf total (car xs))))
+        total)))
+   6 12)
+  ("a block that is its let's value gives the variable wherever it returns it"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((ys (let ((xs (list 1 2)))
+                   (block b
+                     (when (= i 0) (return-from b xs))
+                     (setf (car xs) 9)
+                     xs))))
+         (incf total (car ys))))
+     total)
+   19 8))
+
+(define-refusal-tests
+  ("part of a list kept in a variable that outlasts it"
+   (let ((p nil))
+     (let ((xs (list 1 2))) (setq p (cdr xs)) 0)
+     (car p))
+   xo-lisp:borrow-outlives xs)
+  ("part of a list returned from a block the list ends in"
+   (let ((n 0))
+     (let ((p (block b
+                (let ((xs (list 5 6)))
+                  (when (= n 0) (return-from b (cdr xs)))
+                  nil))))
+       (car p)))
+   xo-lisp:borrow-outlives xs)
+  ("a parameter that is lent can't be given something new to own"
+   ((defun f (xs) (setq xs (list 9)) (car xs))
+    (defun main () (let ((a (list 1))) (+ (f a) (car a)))))
+   xo-lisp:borrow-conflict xs))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
