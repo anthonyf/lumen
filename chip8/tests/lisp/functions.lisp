@@ -107,6 +107,24 @@
       (funcall f xs))
     (defun main () (measure #'length '(1 2 3))))
    3)
+  ("a program that gives = another meaning still calls the right function"
+   ((defun = (a b) nil)
+    (defun square (n) (* n n))
+    (defun next (n) (+ n 1))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (+ (call-it #'square 3) (call-it #'next 3))))
+   13)
+  ("an inline function gives back the function it was given"
+   ((defun square (n) (* n n))
+    (declaim (inline pass))
+    (defun pass (x) x)
+    (defun main ()
+      (let ((f (pass #'square)))
+        (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+        (funcall f 4))))
+   16)
   ("a function that calls through a value, and is never called"
    ((defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
@@ -189,6 +207,22 @@
     (defun sum (a b) (+ a b))
     (defun main () (let ((s (make-shape :area #'sum))) 0)))
    xo-lisp:type-mismatch)
+  ("a function that gives back itself has a type with no end"
+   ((defun self () #'self)
+    (defun main () (self) 0))
+   xo-lisp:type-mismatch nil "itself as a part")
+  ("a function given itself has a type with no end"
+   ((defun same (x) x)
+    (defun main () (same #'same) 0))
+   xo-lisp:type-mismatch nil "itself as a part")
+  ("two functions that give back each other have types with no end"
+   ((defun one () #'other)
+    (defun other () #'one)
+    (defun main () (one) 0))
+   xo-lisp:type-mismatch nil "itself as a part")
+  ("a list of itself has a type with no end"
+   (let ((xs nil)) (setq xs (list xs)) 0)
+   xo-lisp:type-mismatch nil "itself as a part")
   ("a call through a value with too many arguments"
    ((defun square (n) (* n n))
     (defun main ()
