@@ -24,9 +24,10 @@ Beside the screen are the registers, the top of the stack, the sprite that I
 points at, and the program around PC. Each row of the program is two bytes,
 shown also as two rows of pixels, so sprites stand out from instructions.
 
-The program listing follows PC until you scroll it: with the wheel, by
-dragging it, or with Up, Down, Page Up and Page Down. It goes back to PC when
-you pause, continue, step or reset.
+The program listing stays still while PC moves down it, and moves only when
+PC leaves it. Scrolling it pauses the program: with the wheel, by dragging
+it, or with Up, Down, Page Up and Page Down. It goes back to PC, if PC is no
+longer on it, when you continue, step or reset.
 
 In a REPL, load `setup.lisp`, then `(asdf:load-system "chip8/desktop")` and
 call `(chip8/desktop:run "chip8/roms/2-ibm-logo.ch8" :platform :xo-chip

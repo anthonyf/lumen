@@ -26,7 +26,8 @@
            #:load-program #:start-over #:toggle-pause #:step-once #:advance
            #:change-platform
            #:status #:hex #:register-lines #:sprite-rows #:program-rows
-           #:scroll-program #:follow-program #:session-view #:session-needs #:switch-platform
+           #:scroll-program #:follow-program #:session-view #:session-scrolled-p
+           #:session-needs #:switch-platform
            #:+program-start+))
 (in-package #:chip8)
 
