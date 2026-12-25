@@ -810,3 +810,52 @@
       x)
     (defun main () (+ (run 4 :on-done #'note) *n*)))
    8))
+
+(define-refusal-tests
+  ("a lambda held to what it was declared to give, passed on where none is"
+   ((declaim (inline inner outer))
+    (defun inner (g n)
+      (declare (type (function ((unsigned-byte 8))) g))
+      (funcall g n)
+      0)
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (inner f n))
+    (defun main () (outer (lambda (x) 1000) 3)))
+   xo-lisp:type-mismatch)
+  ("a lambda held to what it was declared to give, passed on twice"
+   ((declaim (inline inmost inner outer))
+    (defun inmost (h n)
+      (declare (type (function ((unsigned-byte 8))) h))
+      (funcall h n)
+      0)
+    (defun inner (g n)
+      (declare (type (function ((unsigned-byte 8))) g))
+      (inmost g n))
+    (defun outer (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (inner f n))
+    (defun main () (outer (lambda (x) 1000) 3)))
+   xo-lisp:type-mismatch)
+  ("a function parameter declared twice, to give two things"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f)
+               (type (function ((unsigned-byte 8)) (unsigned-byte 16)) f))
+      (funcall f n))
+    (defun main () (call-it (lambda (x) 1000) 3)))
+   xo-lisp:type-mismatch)
+  ("a macro that takes the name of a structure's reader given as a function"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defmacro pt-x (p) (list 'quote p))
+    (defun main () (funcall #'pt-x nil)))
+   xo-lisp:unknown-function pt-x))
+
+(define-test "a form that comes back to itself is refused, and reported"
+  (let* ((form (list 'unknown-thing 1))
+         (refusals (progn
+                     (setf (cdr (last form)) form)
+                     (xo-lisp:check-program (list (list 'defun 'main '() form))))))
+    (values (and refusals (every (lambda (refusal) (typep refusal 'xo-lisp:malformed-form))
+                                 refusals))
+            (let ((*print-circle* t)) (format nil "~{~A~^; ~}" refusals)))))

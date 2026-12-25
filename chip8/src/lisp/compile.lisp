@@ -65,6 +65,8 @@ kept, and NIL is the value."
 
 (define-definer ("DEFMACRO" :least 2 :named-p t) (form library-p)
   (with-parts (name lambda-list &rest body) ((rest form) form)
+    ;; It is no longer what a DEFSTRUCT made, if it was.
+    (remhash name (program-readers *program*))
     (setf (gethash name (program-macros *program*))
           (let ((whole (gensym "FORM")))
             (compile nil `(lambda (,whole)

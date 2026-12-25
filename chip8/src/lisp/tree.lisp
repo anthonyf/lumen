@@ -17,6 +17,9 @@
   (setters (make-hash-table :test #'eq))      ; name -> function of (place value)
   (readers (make-hash-table :test #'eq))      ; names a DEFSTRUCT made, which
                                               ; are functions, though macros here
+  (inherited (make-hash-table :test #'eq))    ; a function type declared to give
+                                              ; nothing -> what the function it
+                                              ; is of was declared to give before
   (data '())                                  ; (label . bytes), last first
   (routines (make-hash-table :test #'equal))  ; routines made for this program
   (taken '())                                 ; (FN . number): functions kept as values

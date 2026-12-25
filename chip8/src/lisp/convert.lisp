@@ -550,6 +550,9 @@ held to it where it is put in place."
                   (refuse 'type-mismatch form
                           "~A is given a function here, and is declared to be ~A."
                           name (type-words type) :found (type-words type)))
+                ;; Said twice, it has to be the same both times.
+                (when (assoc name types)
+                  (unify (cdr (assoc name types)) type declaration))
                 (push (cons name type) types)
                 ;; A function put in place has no types of its own to
                 ;; hold: each call of it is held, where it is made.
@@ -623,12 +626,20 @@ the function in place."
                    (if own
                        ;; One declared here to give nothing may be one
                        ;; that was declared to give something.
-                       (let ((own (resolve own)) (other (resolve other)))
-                         (if (and (consp own) (eq (first own) :function)
-                                  (eq (third own) :void)
-                                  (consp other) (eq (first other) :function))
-                             (unify own (list :function (second other) :void) form)
-                             (unify own other form)))
+                       (let ((mine (resolve own)) (theirs (resolve other)))
+                         (if (and (consp mine) (eq (first mine) :function)
+                                  (eq (third mine) :void)
+                                  (consp theirs) (eq (first theirs) :function))
+                             (unify own (list :function (second theirs) :void) form)
+                             (unify own other form))
+                         ;; What it was declared to give before, it still
+                         ;; has to give, though that is not used here.
+                         (let ((before (result-held other))
+                               (table (program-inherited *program*)))
+                           (when (and before (consp mine) (eq (third mine) :void))
+                             (if (gethash own table)
+                                 (unify (gethash own table) before form)
+                                 (setf (gethash own table) before)))))
                        (progn (setf own other)
                               (push (cons (var-name parameter) own) types)))))))
     (declare-variables (loop for declaration in (fn-declarations fn)
@@ -1089,6 +1100,18 @@ language."
              (lambda (x) (~(~A~) x))."
             name name :about name)))
 
+(defun result-held (declared)
+  "What a function of the type DECLARED has to give: what the type says,
+or, if that is nothing, what it was declared to give where it came from.
+NIL if nothing."
+  (let ((type (resolve declared)))
+    (and (consp type) (eq (first type) :function)
+         (if (eq (third type) :void)
+             ;; It is kept by the type as it was declared, which is the
+             ;; one thing that is passed along.
+             (values (gethash declared (program-inherited *program*)))
+             (third type)))))
+
 (defun check-value-wanted (name declared context form)
   "Refuse FORM if the value is wanted of NAME, which is DECLARED to give
 none."
@@ -1143,7 +1166,7 @@ refused unless that is a function."
                           "~A is declared to take ~D argument~:P, and is ~
                            given ~D here."
                           function (length (second declared)) (length arguments)))
-                (let* ((wanted (not (eq (third declared) :void)))
+                (let* ((wanted (result-held declared))
                        (node (convert
                               (cons target
                                     (loop for argument in arguments
@@ -1153,7 +1176,7 @@ refused unless that is a function."
                                                       (list *held* type argument))))
                               (if wanted :value :effect))))
                   (when wanted
-                    (unify (third declared) (node-type node) form))
+                    (unify wanted (node-type node) form))
                   node)))
           (with-parts (parameters &rest body) ((rest target) form)
             (unless (= (length parameters) (length arguments))
@@ -1194,11 +1217,11 @@ refused unless that is a function."
                               ;; give, whether or not that is wanted here.
                               (convert-body forms
                                             (cond ((not declared) context)
-                                                  ((eq (third declared) :void) :effect)
-                                                  (t :value))
+                                                  ((result-held declared) :value)
+                                                  (t :effect))
                                             form))))
-                  (when (and declared (not (eq (third declared) :void)))
-                    (unify (third declared) (node-type node) form))
+                  (when (and declared (result-held declared))
+                    (unify (result-held declared) (node-type node) form))
                   (if new
                       (make-binding :vars new :body node :form form
                                     :type (node-type node))
