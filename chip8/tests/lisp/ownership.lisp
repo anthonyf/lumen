@@ -595,16 +595,19 @@
     (defun main () (g 0)))
    xo-lisp:borrow-outlives xs)
   ("a go back to a tag, with a borrower still pointing into the list it leaves"
+   ;; The LET ends with the block, so only the check at the GO refuses this.
    ((defun g ()
       (let ((q nil) (n 0))
-        (tagbody
-         top
-           (let ((xs (list n 4)))
-             (when q (setq n (+ n (car q))))
-             (setq q (cdr xs))
-             (setq n (+ n 1))
-             (when (< n 9) (go top))))
-        n))
+        (block b
+          (tagbody
+           top
+             (return-from b
+               (let ((xs (list n 4)))
+                 (when q (setq n (+ n (car q))))
+                 (setq q (cdr xs))
+                 (setq n (+ n 1))
+                 (when (< n 9) (go top))
+                 n))))))
     (defun main () (g)))
    xo-lisp:borrow-outlives xs))
 
