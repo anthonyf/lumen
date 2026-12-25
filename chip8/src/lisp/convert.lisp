@@ -1051,9 +1051,9 @@ when the ROM is made, and one that can't is none the worse."
 
 (defparameter *functions-written-as-macros*
   '("1+" "1-" "CADR" "CDDR" "CONSP" "ENDP" "EVENP" "FIRST" "LIST" "MINUSP"
-    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP" "ARRAY-LENGTH")
-  "What the compiler has as a macro or a form of its own and Common Lisp
-has as a function: each works out each of its arguments, once.")
+    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP")
+  "What the compiler has as a macro and Common Lisp has as a function: each
+works out each of its arguments, once.")
 
 (defun called-as-function-p (name)
   "Whether NAME is a function, to be given as one: not a macro, nor a form

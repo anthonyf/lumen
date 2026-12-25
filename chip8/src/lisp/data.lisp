@@ -317,10 +317,18 @@ where %POINT last pointed."
 
 (define-setter aref (array index) (value) `(%set-aref ,array ,index ,value))
 
-(define-special "ARRAY-LENGTH" (form context)
-  (with-parts (array) ((rest form) form)
-    (let ((count (third (array-of (convert array)))))
-      (constant count (make-integer-tvar count) form))))
+;;; How long an array is, is in its type: nothing is worked out when the
+;;; program runs, and the array itself is not looked at.
+(define-primitive "ARRAY-LENGTH" (1)
+  :typer (lambda (node)
+           (let ((count (third (array-of (first (primitive-arguments node))))))
+             (setf (node-type node) (make-integer-tvar count))))
+  :teller (lambda (node)
+            (values (third (array-of (first (primitive-arguments node)))) t))
+  :generator (lambda (node)
+               (refuse 'not-constant (node-form node)
+                       "How long this array is isn't known here."))
+  :pure-p t)
 
 (defmethod free-forms-of ((kind (eql :array)) type name)
   (let ((size (block-size (array-bytes type))))

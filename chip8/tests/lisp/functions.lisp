@@ -762,6 +762,12 @@
         (+ (call-it #'1+ 3) (call-it #'first xs) (call-it #'second xs)
            (if (call-it #'zerop 0) 100 0)))))
    115)
+  ("ARRAY-LENGTH given as a function"
+   ((defvar *cells* (make-array 12 :element-type '(unsigned-byte 8)))
+    (declaim (inline call-it))
+    (defun call-it (f a) (funcall f a))
+    (defun main () (call-it #'array-length *cells*)))
+   12)
   ("a function the compiler has as a macro, under a declared type"
    ((declaim (inline call-it))
     (defun call-it (f n)
