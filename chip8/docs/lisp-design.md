@@ -428,8 +428,30 @@ three instructions:
 with whatever registers hold the position in place of `v2` and `v3`. The
 planes are chosen the same way, from `sprite-planes`.
 
-**Proposed.** How a sprite type is written where it has to be: `(sprite 6)`
-for six rows, `(sprite :large)`, and a second number for two planes.
+**Decided.** A sprite type is written as Common Lisp writes a type with
+parts, such as `(unsigned-byte 8)`: the name, then what it is made of in
+order, with the last left off when it is the usual one.
+
+| Type | Sprite |
+| --- | --- |
+| `(sprite 6)` | six rows, one plane |
+| `(sprite 6 2)` | six rows, two planes |
+| `(sprite 16)` | the large kind, 16 by 16, one plane |
+| `(sprite 16 2)` | the large kind, two planes |
+
+The first part is the number of rows, from 1 to 16. An ordinary sprite has
+15 at most, so 16 can only be the large kind and no other word is needed for
+it. The second part is the number of planes, 1 if left off.
+
+A type can be given a name with `deftype`, as in Common Lisp:
+
+```lisp
+(deftype ball-sprite () '(sprite 6))
+```
+
+A sprite type seldom has to be written at all. `defsprite` gives each sprite
+its type, and the types of variables and parameters are worked out from
+there.
 
 **Decided.** The sprites that one variable or one array can hold are all of
 one kind, and a program that mixes kinds in one is refused. The number of
