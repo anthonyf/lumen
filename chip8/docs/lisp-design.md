@@ -381,25 +381,34 @@ the time a copy takes, and nothing worse.
 
 ### Knowing that a function is in place
 
-**Decided.** Each function that shares its address has a flag, one byte in
-low memory, that says its bytes are in place.
+**Decided.** Each function that shares its address has a slot: two bytes in
+low memory, always in place, that hold a `JP`. Every call to the function is
+a `CALL` to its slot.
 
-The start of a function can't be looked at to tell. If `b` is copied over the
-back half of `a`, the first bytes of `a` are as they were and the rest is
-gone.
+- **When the function is in place**, its slot jumps to it. A jump pushes
+  nothing, so the function returns to whoever called the slot.
+- **When it isn't**, its slot jumps to the code that copies it down. That
+  code copies the function, rewrites the slots, and jumps to the function,
+  which returns to the caller as before.
+- **Copying a function down** rewrites its own slot to jump to it, and the
+  slot of every function it lies over, wholly or in part, to jump to the
+  copying code again. The compiler knows which those are, so the list is
+  fixed when the program is compiled and nothing is searched for as it runs.
+- **A function that is always in place** has no slot, and is called with a
+  plain `CALL` to itself.
 
-- **A call** reads the flag of the function it calls. If it is set the call
-  goes on. If not, the function is copied down first. That is three or four
-  instructions at each call.
-- **Copying a function down** sets its flag, and clears the flag of every
-  function it lies over, wholly or in part. The compiler knows which those
-  are, so the list is fixed when the program is compiled and nothing is
-  searched for as it runs.
-- **A function that is always in place** has no flag, and is called with a
-  plain `CALL`.
+The slot is needed because the start of a function can't be looked at to
+tell whether it is there. If `b` is copied over the back half of `a`, the
+first bytes of `a` are as they were and the rest is gone.
 
-The work is done when a function is copied, which is seldom, and a call
-pays only for reading one byte.
+A call is two bytes, the same as a call to a function that is always in
+place, and uses no register and not `I`. What it costs is one more jump at
+each call, and two bytes for each function. The work is done when a function
+is copied, which is seldom.
+
+**Considered and set aside.** A flag in place of the slot: one byte for each
+function, read at each call. It takes about eight bytes at every call, and a
+register and `I` to read it.
 
 ### The registers during a copy
 
@@ -435,14 +444,6 @@ same work unasked, and a hint to group functions gives back the control.
 **Open.**
 
 - How the hints are written.
-- Whether the flag can be a jump instead. Each shared function would have
-  two bytes in low memory holding a `JP`, to the function when it is in
-  place and to the code that copies it when it isn't, and copying would
-  rewrite those bytes where it now sets and clears flags. A call would then
-  be one `CALL` to those two bytes: two bytes at each call in place of
-  about eight, and no register or `I` used to make it.
-- Reading a flag at a call uses a register and `I`, which a jump in its
-  place would not.
 - How the copying code is told what to copy, and from where to where, in the
   fewest bytes for each function.
 - How much is always in place, and so how much room is left to share.
