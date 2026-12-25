@@ -129,6 +129,41 @@ string before the forms is taken for documentation and dropped."
           (fn-optional fn) (nreverse (fn-optional fn))
           (fn-key fn) (nreverse (fn-key fn)))))
 
+(defun at-rest-p (form)
+  "Whether FORM is the same whenever it is worked out: a name or a number,
+or the MOVE of a name."
+  (or (atom form)
+      (and (named-p (first form) "MOVE") (consp (rest form)) (atom (second form))
+           (null (cddr form)))))
+
+(defun in-written-order (given build)
+  "GIVEN is names and values in pairs, as written. BUILD makes a form of
+such a list, and may put the values in another order. If any value has to
+be worked out, they are all worked out first, in the order written."
+  (if (loop for (nil value) on given by #'cddr always (at-rest-p value))
+      (funcall build given)
+      (let ((names (loop for nil on given by #'cddr collect (gensym "KEY"))))
+        `(let ,(loop for (nil value) on given by #'cddr
+                     for name in names
+                     collect (list name value))
+           ;; MOVE gives on what was moved here, and is nothing to a number
+           ;; or a borrow.
+           ,(funcall build (loop for (key nil) on given by #'cddr
+                                 for name in names
+                                 append (list key `(move ,name))))))))
+
+(defvar *expansions* 0 "How many macros deep the form being converted is.")
+
+(defun call-converter (function form &rest arguments)
+  "Call FUNCTION, which takes FORM apart. If FORM doesn't have the parts it
+wants, that is a mistake in the program and not in the compiler."
+  (handler-case (apply function form arguments)
+    #+sbcl
+    (sb-kernel::defmacro-lambda-list-bind-error (condition)
+      (declare (ignore condition))
+      (refuse 'malformed-form form "~A is not written with the parts it takes."
+              (first form)))))
+
 (defun match-arguments (fn arguments form)
   "The argument forms of a call to FN, one for each parameter in order,
 with what was left out filled in."
@@ -278,15 +313,17 @@ wanted."
         ((gethash head (program-functions program))
          (convert-call (gethash head (program-functions program)) form context))
         ((gethash head (program-macros program))
-         (convert (expand (gethash head (program-macros program)) form) context))
+         (let ((*expansions* (1+ *expansions*)))
+           (convert (expand (gethash head (program-macros program)) form) context)))
         ((gethash name *specials*)
-         (funcall (gethash name *specials*) form context))
+         (call-converter (gethash name *specials*) form context))
         ((gethash name *macros*)
          (convert (expand (gethash name *macros*) form) context))
         ((gethash name *primitives*)
          (convert-primitive (gethash name *primitives*) form))
         ((known (program-macros program) head)
-         (convert (expand (known (program-macros program) head) form) context))
+         (let ((*expansions* (1+ *expansions*)))
+           (convert (expand (known (program-macros program) head) form) context)))
         ((known (program-functions program) head)
          (convert-call (known (program-functions program) head) form context))
         (t (refuse 'unknown-function form "There is no function ~A." head
@@ -294,6 +331,9 @@ wanted."
 
 (defun expand (expander form)
   "What the macro EXPANDER makes of FORM."
+  (when (> *expansions* 200)
+    (refuse 'malformed-form form
+            "The macro ~A goes on expanding for ever." (first form)))
   (handler-case (funcall expander form)
     (xo-lisp-error (condition) (error condition))
     (error (condition)
@@ -303,6 +343,17 @@ wanted."
 ;;; --- Calls --------------------------------------------------------------
 
 (defun convert-call (fn form context)
+  ;; Arguments given by name are worked out in the order they are written.
+  (let* ((positional (+ (length (fn-required fn)) (length (fn-optional fn))))
+         (given (and (fn-key fn) (nthcdr positional (rest form)))))
+    (when (and given (evenp (length given))
+               (notevery #'at-rest-p (loop for (nil value) on given by #'cddr collect value)))
+      (return-from convert-call
+        (convert (in-written-order
+                  given
+                  (lambda (given)
+                    (append (ldiff form (nthcdr positional (rest form))) given)))
+                 context))))
   (let ((arguments (match-arguments fn (rest form) form)))
     (if (and (fn-inline-p fn) (not (member fn *inlining*)))
         (inline-call fn arguments form context)

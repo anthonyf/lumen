@@ -1062,6 +1062,61 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
             (error (condition) (report name nil (princ-to-string condition))))))
       *tests*)
 
+(define-run-tests
+  ("an argument is kept while a later one makes a call, in a call that is not the last thing"
+   ((defun f (a b) (- a b))
+    (defun main () (+ 0 (f 10 (f 5 2)))))
+   7)
+  ("a variable given to a call whose later argument makes a call"
+   ((defun id (a) a)
+    (defun sub (a b) (- a b))
+    (defun main () (let ((x 10) (y 3)) (+ 0 (sub x (id y))))))
+   7)
+  ("calls in the first and the last of three arguments"
+   ((defun g (q) (+ q 1))
+    (defun sub3 (a b c) (- a b c))
+    (defun main () (let ((x 20)) (let ((r (sub3 (g x) x (g 2)))) r))))
+   254)
+  ("arguments given by name are worked out in the order written"
+   ((defvar *c* 0)
+    (defun next () (incf *c*) *c*)
+    (defun f (&key (x 0) (y 0)) (+ (* 10 x) y))
+    (defun main () (+ 0 (f :y (next) :x (next)))))
+   21)
+  ("so are the fields of a structure"
+   ((defvar *c* 0)
+    (defun next () (incf *c*) *c*)
+    (defstruct pt (x 0 :type (unsigned-byte 8)) (y 0 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((p (make-pt :y (next) :x (next))))
+        (+ (* 10 (pt-x p)) (pt-y p)))))
+   21)
+  ("a list given by name to a parameter that keeps it"
+   ((defun keep (&key (n 0) (xs nil)) (declare (owned xs)) (+ n (car xs)))
+    (defun main () (+ 0 (keep :xs (list 5 6) :n (+ 1 1)))))
+   7))
+
+(define-screen-tests
+  ("scrolling down"
+   (progn (draw-pixel 0 0) (scroll-down 2) 0)
+   "........"
+   "........"
+   "#......."))
+
+(define-refusal-tests
+  ("coerce with no type"                (coerce 1) xo-lisp:malformed-form)
+  ("quote with nothing"                 (quote) xo-lisp:malformed-form)
+  ("make-array with no size"            (make-array) xo-lisp:malformed-form)
+  ("make-array with a name it hasn't"   (let ((a (make-array 4 :foo 1))) (aref a 0)) xo-lisp:malformed-form)
+  ("move of two things"                 (let ((x 1)) (move x x)) xo-lisp:malformed-form)
+  ("a structure with no name"           ((defstruct) (defun main () 0)) xo-lisp:malformed-form)
+  ("a variable with no name"            ((defvar) (defun main () 0)) xo-lisp:malformed-form)
+  ("a type with no body"                ((deftype small) (defun main () 0)) xo-lisp:malformed-form)
+  ("a sprite whose row is not a string" ((defsprite s 5) (defun main () 0)) xo-lisp:malformed-form)
+  ("a macro that expands to itself"
+   ((defmacro m () '(m)) (defun main () (m)))
+   xo-lisp:malformed-form))
+
 (push (lambda ()
         (let ((name "more global variables than there is memory for"))
           (handler-case

@@ -285,9 +285,11 @@ use."
                     (not (steady-p argument later))
                     ;; For a tail call everything is worked out first, since
                     ;; the places it goes to may be the caller's own. For
-                    ;; any other, only what a later call could write over.
+                    ;; any other, what is followed by something else that is
+                    ;; worked out: that may make a call, or a routine, which
+                    ;; would write over a parameter already in its place.
                     (or (call-tail-p node)
-                        (some (lambda (each) (contains-p #'call-p each)) later))))
+                        (notevery #'simple-p later))))
               fn)
            (setf (call-arguments node) arguments)
            (wrap node temporaries))))
