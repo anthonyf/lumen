@@ -18,7 +18,7 @@
            #:machine-v #:machine-i #:machine-pc #:machine-sp
            #:machine-delay #:machine-sound #:machine-fault #:machine-screen
            #:machine-stack #:machine-width #:machine-height #:machine-plane
-           #:machine-pattern #:machine-pitch #:machine-flags
+           #:machine-pattern #:machine-own-sound #:machine-pitch #:machine-flags
            #:pixel #:screen-rows
            ;; session.lisp
            #:session #:session-machine #:session-rom #:session-title
@@ -140,8 +140,9 @@
   (pc +program-start+ :type fixnum)
   (sp 0 :type fixnum)                   ; how many addresses are on the stack
   (delay 0 :type fixnum)
-  (sound 0 :type fixnum)                ; it beeps while this is above 1
+  (sound 0 :type fixnum)                ; there is sound while this counts down
   (pattern (make-octets 16) :type octets) ; XO-CHIP's sound, as 128 bits
+  (own-sound nil)                       ; whether the program has given one
   (pitch 64 :type fixnum)
   (flags (make-octets 16) :type octets) ; FX75/85; these outlast a reset
   (awaited-key nil)                     ; FX0A saw this key go down
@@ -163,6 +164,7 @@ fonts back."
   (fill (machine-screen machine) 0)
   (fill (machine-keys machine) 0)
   (fill (machine-pattern machine) 0)
+  (setf (machine-own-sound machine) nil)
   (setf (machine-width machine) 64
         (machine-height machine) 32
         (machine-plane machine) 1
@@ -597,7 +599,8 @@ and the platforms that have it if not all do.")
    (setf (machine-plane machine) (logand x 3)))
   ("F002" "AUDIO"              "take the 16 bytes at I as the sound"
    :on (:xo-chip)
-   (dotimes (r 16) (setf (aref (machine-pattern machine) r) (mem (+ i r)))))
+   (dotimes (r 16) (setf (aref (machine-pattern machine) r) (mem (+ i r))))
+   (setf (machine-own-sound machine) t))
   ("FX3A" "PITCH Vx"           "set the pitch of the sound = Vx"
    :on (:xo-chip)
    (setf (machine-pitch machine) vx)))

@@ -88,11 +88,21 @@ you keep them."
   ((width :initarg :width) (height :initarg :height)
    (sprites :initform 0 :accessor sprites)
    (beeps :initform 0 :accessor beeps)
-   (stops :initform 0 :accessor stops)))
+   (stops :initform 0 :accessor stops)
+   (freed :initform 0 :accessor freed)
+   (tuned :initform '() :accessor tuned) ; the pitches set while playing
+   (deaf :initform nil :accessor deaf)  ; as a page is before it is tapped
+   (played :initform nil :accessor played))) ; the last: (sound pitch loop)
 (defmethod lumen:make-sound ((b fake-backend) samples) samples)
-(defmethod lumen:play-sound ((b fake-backend) sound &key volume pitch)
-  (declare (ignore volume pitch))
-  (incf (beeps b)))
+(defmethod lumen:play-sound ((b fake-backend) sound &key volume pitch loop)
+  (declare (ignore volume))
+  (unless (deaf b)
+    (setf (played b) (list sound pitch loop))
+    (incf (beeps b))))
+(defmethod lumen:tune-sound ((b fake-backend) sound pitch)
+  (push pitch (tuned b)))
+(defmethod lumen:free-sound ((b fake-backend) sound)
+  (incf (freed b)))
 (defmethod lumen:stop-sound ((b fake-backend) sound)
   (incf (stops b)))
 (defmethod lumen:begin-frame ((b fake-backend))
@@ -671,8 +681,92 @@ you keep them."
         (chip8:start-over session)
         (lumen:frame game backend lumen:+step+)
         (lumen:frame game backend lumen:+step+)
-        (check "starting again stops the beep and lets the program set it anew"
-               (and (= 3 (beeps backend)) (= 2 (stops backend))))
+        (check "a program that starts again and sets its beep anew is heard without a break"
+               (and (= 2 (beeps backend)) (= 1 (stops backend))))
+        (check "the beep goes round until it is stopped, at its own pitch"
+               (destructuring-bind (sound pitch loop) (played backend)
+                 (and loop (= 1 pitch)
+                      ;; 220 turns of 440 hertz: the end meets the beginning
+                      (= (length sound) (/ lumen:+sample-rate+ 2)))))
+        ;; I = 20E; AUDIO; V0 = 3C; ST = V0; V1 = 70; PITCH V1; loop; then
+        ;; a pattern of one bit on, 127 off, and with it one of nothing.
+        (chip8:load-program session
+                            (concatenate 'vector
+                                         #(#xA2 #x0E #xF0 #x02 #x60 #x3C #xF0 #x18
+                                           #x61 #x70 #xF1 #x3A #x12 #x0C #x80 #x00)
+                                         (make-array 30 :initial-element 0))
+                            "OWN")
+        (chip8:change-platform session :xo-chip)
+        (setf (chip8:session-paused-p session) nil)
+        (let ((beeps (beeps backend)))
+          (loop repeat 3 do (lumen:frame game backend lumen:+step+))
+          (check "a program's own sound is its pattern, played by its pitch"
+                 (destructuring-bind (sound pitch loop) (played backend)
+                   (and (= (1+ beeps) (beeps backend))
+                        loop
+                        (= pitch 2)     ; 48 above 64: an octave up
+                        ;; five turns of 128 bits at 4000 a second
+                        (= 3528 (length sound))
+                        ;; the first bit lasts 22050/4000 samples, then off
+                        (every #'plusp (subseq sound 0 5))
+                        (every #'minusp (subseq sound 6 700))
+                        (plusp (aref sound 706))))))
+        ;; I = 20E; AUDIO; V0 = 3C; ST = V0; V1 = 40; PITCH V1; then a
+        ;; pitch of 70 and back to the loop that waits.
+        (chip8:load-program session
+                            (concatenate 'vector
+                                         #(#xA2 #x12 #xF0 #x02 #x60 #x3C #xF0 #x18
+                                           #x61 #x40 #xF1 #x3A #x61 #x70 #xF1 #x3A
+                                           #x12 #x10 #x80 #x00)
+                                         (make-array 16 :initial-element 0))
+                            "PITCH")
+        (setf (chip8:session-paused-p session) nil
+              (chip8:session-speed session) 6) ; as far as the first PITCH
+        (lumen:frame game backend lumen:+step+)
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (setf (tuned backend) '())
+          (lumen:frame game backend lumen:+step+)
+          (check "a new pitch alone changes the sound where it plays, without starting it again"
+                 (and (= beeps (beeps backend))
+                      (= stops (stops backend))
+                      (equal '(2f0) (tuned backend)))))
+        ;; The same, with I at the pattern of nothing.
+        (chip8:load-program session
+                            (concatenate 'vector
+                                         #(#xA2 #x10 #xF0 #x02 #x60 #x3C #xF0 #x18
+                                           #x12 #x08)
+                                         (make-array 30 :initial-element 0))
+                            "QUIET")
+        (setf (chip8:session-paused-p session) nil)
+        (let ((beeps (beeps backend)))
+          (loop repeat 3 do (lumen:frame game backend lumen:+step+))
+          (check "a pattern of nothing is silence, not the beep"
+                 (= beeps (beeps backend))))
+        ;; A page plays nothing until it is tapped.
+        (chip8:load-program session #(#x60 #xF0 #xF0 #x18 #x12 #x04) "EARLY")
+        (setf (chip8:session-paused-p session) nil
+              (deaf backend) t)
+        (let ((beeps (beeps backend))
+              (stops (stops backend)))
+          (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+          (setf (deaf backend) nil)
+          (loop repeat 5 do (lumen:frame game backend lumen:+step+))
+          (check "a sound that couldn't start is started once it can, and once"
+                 (and (= (1+ beeps) (beeps backend))
+                      (= stops (stops backend)))))
+        ;; A program that plays a tune by changing its pattern: here, the
+        ;; emulator is asked for more sounds than it keeps.
+        (let ((sounds (chip8/game::emulator-sounds game)))
+          (dotimes (n (* 2 chip8/game::*sounds-kept*))
+            (setf (gethash n (chip8/game::new-sounds game backend)) n))
+          (check "sounds are given back once there are too many to keep"
+                 (and (<= (hash-table-count sounds) chip8/game::*sounds-kept*)
+                      (>= (freed backend) chip8/game::*sounds-kept*))))
+        (chip8:change-platform session :chip-8)
+        (chip8:load-program session #(#x60 #x3C #xF0 #x18 #x12 #x04) "BEEP")
+        (setf (chip8:session-paused-p session) nil)
+        (lumen:frame game backend lumen:+step+)
         ;; LD V0, #3C; LD ST, V0; then an instruction that there isn't.
         (chip8:load-program session #(#x60 #x3C #xF0 #x18 #xFF #xFF) "FAULT")
         (let ((beeps (beeps backend))
