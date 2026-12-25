@@ -2,6 +2,8 @@
 ;;;; come out.
 (in-package #:xo-lisp)
 
+(defvar *library* '() "The definitions that come with the language.")
+
 (defstruct compiled
   bytes            ; the ROM, as chip8:load-rom takes it
   assembly         ; the assembler forms it was made from
@@ -13,10 +15,6 @@
 
 (defvar *pending-inline* '() "Names declaimed inline before they are defined.")
 (defvar *global-inits* '() "(VAR . form) for each global, last first.")
-
-(defvar *definers* (make-hash-table :test #'equal)
-  "The other forms that define: name -> function of the form and whether it
-is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
 
 (defun define-all (forms &key library)
   (dolist (form forms) (define-toplevel form library)))
@@ -88,10 +86,6 @@ is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
                  "Only definitions can be written outside a function, and ~A ~
                   is not one." head)))))
 
-(defmacro define-definer (name (form library-p) &body body)
-  `(setf (gethash ,name *definers*)
-         (lambda (,form ,library-p) (declare (ignorable ,library-p)) ,@body)))
-
 (defun constant-form-value (form whole)
   "The number that FORM comes to, worked out here and now."
   (labels ((substitute-constants (form)
@@ -155,13 +149,14 @@ is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
       (visit node))
     found))
 
-(defun convert-reachable (fn)
+(defun convert-reachable (fn &optional (seen (list nil)))
   "Convert FN and every function it might call."
-  (unless (fn-converted-p fn)
-    (convert-function fn))
-  (dolist (callee (raw-calls (fn-body fn)))
-    (unless (fn-converted-p callee)
-      (convert-reachable callee))))
+  (unless (member fn (rest seen))
+    (push fn (rest seen))
+    (unless (fn-converted-p fn)
+      (convert-function fn))
+    (dolist (callee (raw-calls (fn-body fn)))
+      (convert-reachable callee seen))))
 
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
@@ -243,12 +238,13 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
                         (refuse 'unknown-name nil
                                 "There is no function ~A for the program to begin in."
                                 main))))
-      ;; Everything the program wrote is converted, so that a mistake in it
-      ;; is found whether or not it is called.
-      (dolist (fn functions)
-        (unless (or (fn-library-p fn) (fn-inline-p fn))
-          (convert-function fn)))
+      ;; The global variables first, so that their types are known to the
+      ;; functions that use them. Then everything the program wrote, so that
+      ;; a mistake in it is found whether or not it is called.
       (let ((start (make-start main-fn)))
+        (dolist (fn functions)
+          (unless (or (fn-library-p fn) (fn-inline-p fn))
+            (convert-function fn)))
         (convert-reachable start)
         (let ((converted (cons start (remove-if-not #'fn-body functions))))
           (let ((*fn-kinds* (make-hash-table :test #'eq))
@@ -263,6 +259,10 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
               (assign-slots fn))
             (assign-bases fns)
             (assign-places fns (reverse (program-global-order *program*)))
+            (setf (program-planes-p *program*)
+                  (or (program-planes-p *program*)
+                      (some (lambda (fn) (contains-p #'second-plane-p (fn-body fn)))
+                            fns)))
             (dolist (fn fns)
               (let ((*fn* fn) (*definition* (fn-name fn)) (*place* (fn-place fn)))
                 (emit-label (fn-label fn))

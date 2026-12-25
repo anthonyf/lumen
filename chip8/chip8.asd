@@ -29,8 +29,11 @@ through the assembler. The design is in docs/lisp-design.md."
                (:file "codegen")
                (:file "heap")
                (:file "ownership")
+               (:file "asm")
+               (:file "data")
                (:file "later")
-               (:file "compile"))
+               (:file "compile")
+               (:file "library"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/lisp/tests"))))
 
 (asdf:defsystem "chip8/lisp/tests"

@@ -190,6 +190,8 @@ of the form and the context.")
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
   pure-p          ; whether it only works a value out
+  teller          ; function of the node, which gives its value and whether
+                  ; that is known, whatever is known of its arguments
   hold-all-p      ; whether every argument must be at rest before it starts
   takes           ; what it does with each argument that is a pointer:
                   ; :BORROW, :TAKE, which keeps it, or :MUTATE; the last
@@ -204,6 +206,14 @@ of the form and the context.")
          (make-primitive-info :name ,name :least ,least :most ,most ,@options)))
 
 (defun primitive-info (name) (gethash name *primitives*))
+
+(defvar *definers* (make-hash-table :test #'equal)
+  "The other forms that define: name -> function of the form and whether it
+is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
+
+(defmacro define-definer (name (form library-p) &body body)
+  `(setf (gethash ,name *definers*)
+         (lambda (,form ,library-p) (declare (ignorable ,library-p)) ,@body)))
 
 ;;; --- Conversion ---------------------------------------------------------
 

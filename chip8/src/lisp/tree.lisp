@@ -17,6 +17,7 @@
   (setters (make-hash-table :test #'eq))      ; name -> function of (place value)
   (data '())                                  ; (label . bytes), last first
   (routines (make-hash-table :test #'equal))  ; routines made for this program
+  (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
 (defvar *program*)
@@ -99,7 +100,7 @@
   (tags items)                  ; TAGBODY: labels and nodes
   (jump label releases)         ; GO, after freeing what RELEASES own
   (call fn arguments tail-p)    ; a call to a function by name
-  (primitive name arguments)    ; something the compiler knows how to do
+  (primitive name arguments data) ; something the compiler knows how to do
   (moved var)                   ; (MOVE x)
   (assembly forms variables)    ; ASM
   (release var))                ; free what VAR owns; put in by the checker
