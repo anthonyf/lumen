@@ -210,7 +210,8 @@ name, and write the functions that call them. Gives back those."
            (guarded
              (write-dispatcher type fn usable)
              (setf (fn-converted-p fn) nil)
-             (convert-function fn)
+             ;; One that gives nothing may call what gives something.
+             (convert-function fn (if (eq (third type) :void) :effect :value))
              (dolist (callee (raw-calls (fn-body fn)))
                (convert-reachable callee seen)))))
     (loop with before = *refusals*

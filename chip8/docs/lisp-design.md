@@ -1889,8 +1889,14 @@ These were settled in the building, and none has been agreed:
     last thing it can, if what the type gives back is not a pointer.
   - The functions of one type have to agree on what they give back: all
     something new, or all part of what they were lent.
-  - A type that gives nothing back can't hold a function that gives a
-    value.
+  - A type that gives nothing back holds a function that gives a value
+    too, as a parameter declared so does: the value is never looked at,
+    and if it is something the function made, it is freed. Such functions
+    need not agree on what they give. The value of a call through that
+    type can't be used. Which a function is kept as is settled where it
+    is first put or called, so a variable that is called for its value
+    can't then be put where nothing is given back; a variable that isn't
+    can.
   - A program can keep 255 functions as values.
   - A function that calls through a value of a type the program keeps
     nothing of is refused only if the program can come to call it.

@@ -18,13 +18,34 @@
 (defstruct (tvar (:constructor %make-tvar))
   link        ; what it has turned out to be, another type
   kind        ; NIL: anything. :INT: some integer. :NIL: the constant NIL.
+              ; :GIVES: what a function that is kept as a value gives back.
   (low 0)     ; for :INT, the least and the greatest it has to hold
-  (high 0))
+  (high 0)
+  gives)      ; for :GIVES, what each function it may be gives back itself
 
 (defun make-tvar () (%make-tvar))
 (defun make-integer-tvar (&optional (low 0) (high low))
   (%make-tvar :kind :int :low low :high high))
 (defun make-nil-tvar () (%make-tvar :kind :nil))
+
+;;; What a function gives back, where it is kept as a value, is one of two
+;;; things: what the function gives back, or nothing, if it is kept where a
+;;; function that gives nothing is wanted. Its value is then never looked
+;;; at. Which of the two is settled by where the function is first put.
+(defun make-gives-tvar (gives) (%make-tvar :kind :gives :gives (list gives)))
+(defun gives-tvar-p (type) (and (tvar-p type) (eq (tvar-kind type) :gives)))
+
+(defun settle-gives (type form)
+  "If TYPE is of a function that could yet be kept as one that gives
+nothing, it is one that gives what it gives, from here on. If it may be
+one of several functions, they have to give the same."
+  (let ((type (prune type)))
+    (when (and (consp type) (eq (first type) :function))
+      (let ((gives (prune (third type))))
+        (when (gives-tvar-p gives)
+          (dolist (other (rest (tvar-gives gives)))
+            (unify (first (tvar-gives gives)) other form))
+          (setf (tvar-link gives) (first (tvar-gives gives))))))))
 
 (defun prune (type)
   "TYPE, or what it has turned out to be."
@@ -51,6 +72,7 @@ least that will do: a byte for a number, a boolean for NIL."
                  (ecase (tvar-kind type)
                    ((nil) :u8)
                    (:nil :boolean)
+                   (:gives (resolve (first (tvar-gives type))))
                    (:int (let ((low (tvar-low type)) (high (tvar-high type)))
                            (or (loop for (name nil least greatest) in *integers*
                                      when (<= least low high greatest)
@@ -103,6 +125,7 @@ Nothing is settled by asking."
            (ecase (tvar-kind type)
              ((nil) "a type not yet known")
              (:nil "NIL")
+             (:gives (type-words (first (tvar-gives type))))
              (:int (if (= (tvar-low type) (tvar-high type) 0)
                        "an integer"
                        (format nil "an integer that holds ~D~@[ to ~D~]"
@@ -133,6 +156,10 @@ Nothing is settled by asking."
   "Whether VARIABLE, a type not yet known, is part of TYPE."
   (let ((type (prune type)))
     (cond ((eq type variable) t)
+          ;; What a kept function gives back may come to be what the
+          ;; function itself gives.
+          ((gives-tvar-p type)
+           (some (lambda (each) (within-type-p variable each)) (tvar-gives type)))
           ((atom type) nil)
           (t (case (first type)
                ((:list :array) (within-type-p variable (second type)))
@@ -153,6 +180,8 @@ function that takes or gives a function of its own type. It has no end."
   "Make WANTED and FOUND one type, or refuse the program at FORM."
   (let ((a (prune wanted)) (b (prune found)))
     (cond ((eq a b))
+          ((gives-tvar-p a) (bind-gives a b form nil))
+          ((gives-tvar-p b) (bind-gives b a form t))
           ((tvar-p a) (check-not-within a b form) (bind-tvar a b form wanted found))
           ((tvar-p b) (check-not-within b a form) (bind-tvar b a form wanted found))
           ((and (consp a) (consp b) (eq (first a) (first b)))
@@ -169,6 +198,23 @@ function that takes or gives a function of its own type. It has no end."
               (mapc (lambda (x y) (unify x y form)) (second a) (second b))
               (unify (third a) (third b) form))))
           (t (type-clash form a b)))))
+
+(defun bind-gives (variable type form found-p)
+  "VARIABLE, what a function kept as a value gives back, meets TYPE.
+FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
+  (cond ((eq type :void) (setf (tvar-link variable) :void))
+        ;; One or another of two functions: both give nothing, or both
+        ;; what is wanted of them, when that is known.
+        ((gives-tvar-p type)
+         (setf (tvar-gives type) (append (tvar-gives type) (tvar-gives variable))
+               (tvar-link variable) type))
+        ((and (tvar-p type) (null (tvar-kind type)))
+         (dolist (gives (tvar-gives variable))
+           (check-not-within type gives form))
+         (setf (tvar-link type) variable))
+        (t (dolist (gives (tvar-gives variable))
+             (if found-p (unify type gives form) (unify gives type form)))
+           (setf (tvar-link variable) (first (tvar-gives variable))))))
 
 (defun bind-tvar (variable type form wanted found)
   "VARIABLE, which is not yet settled, turns out to be TYPE."
