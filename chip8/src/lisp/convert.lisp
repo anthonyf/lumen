@@ -684,8 +684,9 @@ the function in place."
   (let ((name (fn-name fn)))
     (if (consp name) (second name) name)))
 
-(defun convert-function (fn)
-  "Convert the body of FN, which is compiled as a function of its own."
+(defun convert-function (fn &optional (context :value))
+  "Convert the body of FN, which is compiled as a function of its own. In
+the context :EFFECT nothing comes of what its body gives."
   (unless (fn-converted-p fn)
     (setf (fn-converted-p fn) t)
     (let ((*fn* fn)
@@ -695,9 +696,10 @@ the function in place."
                           (fn-parameters fn)))
           (*outside* '())
           (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
-      (let ((body (convert-block (block-name fn) (fn-source fn) :value
+      (let ((body (convert-block (block-name fn) (fn-source fn) context
                                  (fn-name fn) :whole-p t)))
-        (unify (fn-result fn) (node-type body) (node-form body))
+        (unless (eq context :effect)
+          (unify (fn-result fn) (node-type body) (node-form body)))
         (setf (fn-body fn) body)))))
 
 (defun convert-primitive (info form)
@@ -982,9 +984,13 @@ function it is put in place in do not."
     (when (> (cdr entry) 255)
       (refuse 'too-many form "A program can keep 255 functions as values."
               :limit 255 :count (cdr entry)))
-    (constant (cdr entry)
-              (list :function (mapcar #'var-type (fn-parameters fn)) (fn-result fn))
-              form)))
+    ;; Kept where a function that gives nothing is wanted, it gives
+    ;; nothing: so what it gives is settled by where this is put.
+    (let ((gives (make-gives-tvar (fn-result fn))))
+      (push (cons fn gives) (program-given *program*))
+      (constant (cdr entry)
+                (list :function (mapcar #'var-type (fn-parameters fn)) gives)
+                form))))
 
 (defun dispatcher (type form)
   "The function that calls whichever function of TYPE it is given."
@@ -1015,7 +1021,8 @@ function it is put in place in do not."
 (defun call-value (function arguments form context)
   "The call of what FUNCTION comes to, a function kept as a value."
   (let* ((called (convert function))
-         (type (settled-type (node-type called))))
+         (type (progn (settle-gives (node-type called) form)
+                      (settled-type (node-type called)))))
     (unless (and (consp type) (eq (first type) :function))
       (refuse 'type-mismatch form
               "What is called here is ~A, and has to be known to be a function ~
@@ -1050,14 +1057,22 @@ which a form of one is known.")
       (cons (first (third form)) (chosen-among (fourth form)))
       (list (first form))))
 
+(defun kept-for-nothing-p (fn)
+  "Whether FN is kept somewhere as a function that gives nothing, though it
+gives something."
+  (loop for (each . gives) in (program-given *program*)
+          thereis (and (eq each fn) (eq (prune gives) :void))))
+
 (defun kept-of-type (type)
-  "The functions of TYPE the program keeps as values, each with its number."
+  "The functions of TYPE the program keeps as values, each with its number.
+Of a type that gives nothing, those too that give something and are kept
+as if they gave none."
   (loop for (each . number) in (reverse (program-taken *program*))
-        when (equal type
-                    (settled-type
-                     (list :function
-                           (mapcar #'var-type (fn-parameters each))
-                           (fn-result each))))
+        for takes = (mapcar #'var-type (fn-parameters each))
+        when (or (equal type (settled-type (list :function takes (fn-result each))))
+                 (and (eq (third type) :void)
+                      (kept-for-nothing-p each)
+                      (equal type (settled-type (list :function takes :void)))))
           collect (cons each number)))
 
 (defun write-dispatcher (type fn usable)
