@@ -1462,6 +1462,32 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
     (defun main () (+ (even-p 4) (even-p 3))))
    1))
 
+(define-run-tests
+  ("a function that calls itself with what it was lent the other way round"
+   ((defun f (p q n) (if (= n 0) p (f q p (- n 1))))
+    (defun main ()
+      (let ((a (list 1)) (b (list 2)))
+        (+ (car (f a b 0)) (* 10 (car (f a b 1)))))))
+   21))
+
+(define-refusal-tests
+  ("and what it gives back may be part of either"
+   ((defun f (p q n) (if (= n 0) p (f q p (- n 1))))
+    (defun main ()
+      (let ((a (list 1)) (r nil))
+        (let ((b (list 2)))
+          (setq r (f a b 1)))
+        (car r))))
+   xo-lisp:borrow-outlives b)
+  ("functions that end by calling each other and give back a pointer, the other first"
+   ((defun g (p n) (if (= n 9) nil (f (cdr p) n)))
+    (defun f (p n) (if (= n 0) p (g p (- n 1))))
+    (defun main ()
+      (let ((q nil))
+        (let ((xs (list 1 2 3))) (setq q (g xs 0)))
+        (if q (car q) 0))))
+   xo-lisp:borrow-outlives))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
