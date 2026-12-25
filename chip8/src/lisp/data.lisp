@@ -210,7 +210,7 @@ where %POINT last pointed."
 (defun array-bytes (type)
   (* (third type) (type-size (second type))))
 
-(define-special "MAKE-ARRAY" (form context)
+(define-special-function "MAKE-ARRAY" (form context)
   (with-parts (size &key (initial-element 0) element-type) ((rest form) form)
     (let ((size (if (and (consp size) (named-p (first size) "QUOTE"))
                     (second size)

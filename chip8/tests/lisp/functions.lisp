@@ -859,3 +859,19 @@
     (values (and refusals (every (lambda (refusal) (typep refusal 'xo-lisp:malformed-form))
                                  refusals))
             (let ((*print-circle* t)) (format nil "~{~A~^; ~}" refusals)))))
+
+(define-test "what is said to be a function, though the compiler has it otherwise, is one it has"
+  (let ((stray (loop for name being the hash-keys of xo-lisp::*functions*
+                     unless (or (gethash name xo-lisp::*specials*)
+                                (gethash name xo-lisp::*macros*))
+                       collect name)))
+    (values (null stray) (format nil "~{~A~^ ~}" stray))))
+
+(define-run-tests
+  ("COERCE given as a function"
+   ((declaim (inline call-it))
+    (defun call-it (f n) (funcall f n '(unsigned-byte 16)))
+    (defun main ()
+      (let ((wide (call-it #'coerce 200)))
+        (if (= 400 (+ wide wide)) 1 0))))
+   1))

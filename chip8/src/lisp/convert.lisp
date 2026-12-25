@@ -215,6 +215,18 @@ of the form and the context.")
   `(setf (gethash ,name *specials*)
          (lambda (,form ,context) (declare (ignorable ,context)) ,@body)))
 
+(defvar *functions* (make-hash-table :test #'equal)
+  "The names among *SPECIALS* and *MACROS* that are functions all the same:
+each works out each of its arguments, once, and can be given as a function.
+The rest are forms of the language and macros, which can't be.")
+
+(defmacro define-special-function (name (form context) &body body)
+  "A function of the language that the compiler has to convert itself: it
+takes something that has to be known when the program is compiled, a type
+or a size, or puts a function in place."
+  `(progn (setf (gethash ,name *functions*) t)
+          (define-special ,name (,form ,context) ,@body)))
+
 (defvar *macros* (make-hash-table :test #'equal)
   "The macros that come with the language: name -> function of the form.")
 
@@ -224,6 +236,12 @@ of the form and the context.")
     `(setf (gethash ,(string name) *macros*)
            (lambda (,form)
              (with-parts ,lambda-list ((rest ,form) ,form) ,@body)))))
+
+(defmacro define-function-macro (name lambda-list &body body)
+  "A function of the language that is written as a macro: what it becomes
+works out each of its arguments, once."
+  `(progn (setf (gethash ,(string name) *functions*) t)
+          (define-macro ,name ,lambda-list ,@body)))
 
 (defstruct primitive-info
   name
@@ -1069,13 +1087,6 @@ when the ROM is made, and one that can't is none the worse."
                    (call (first kept)))))
       (setf (fn-source fn) (list (choose kept))))))
 
-(defparameter *functions-written-as-macros*
-  '("1+" "1-" "CADR" "CDDR" "CONSP" "ENDP" "EVENP" "FIRST" "LIST" "MINUSP"
-    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP"
-    "FUNCALL" "COERCE" "MAKE-ARRAY")
-  "What the compiler has as a macro or a form of its own and Common Lisp
-has as a function: each works out each of its arguments, once.")
-
 (defun called-as-function-p (name)
   "Whether NAME is a function, to be given as one: not a macro, nor a form
 of the language, which Common Lisp doesn't take as functions either."
@@ -1084,7 +1095,7 @@ of the language, which Common Lisp doesn't take as functions either."
     (cond ((gethash name (program-functions program)) t)
           ((gethash name (program-macros program))
            (and (gethash name (program-readers program)) t))
-          ((member string *functions-written-as-macros* :test #'string=) t)
+          ((gethash string *functions*) t)
           ((or (gethash string *specials*) (gethash string *macros*)) nil)
           ((gethash string *primitives*) t)
           ((known (program-macros program) name) nil)
@@ -1131,7 +1142,7 @@ refused unless that is a function."
               argument (type-words type) :found "a function"))
     argument))
 
-(define-special "FUNCALL" (form context)
+(define-special-function "FUNCALL" (form context)
   (unless (rest form)
     (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
   (with-parts (function &rest arguments) ((rest form) form)
@@ -1281,7 +1292,7 @@ refused unless that is a function."
       (make-moved :var (reference-var reference) :form form
                   :type (node-type reference)))))
 
-(define-special "COERCE" (form context)
+(define-special-function "COERCE" (form context)
   (with-parts (value type) ((rest form) form)
     (unless (and (consp type) (named-p (first type) "QUOTE"))
       (refuse 'malformed-form form "COERCE takes a type that is quoted."))
