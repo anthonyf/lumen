@@ -169,6 +169,11 @@
     // take it. Elsewhere in the row, a button or the shut panel's may have
     // the focus: then only the keys that press it are its own, and the rest
     // are the game's.
+    // A click that shuts the panel leaves the keys to the game, as a click
+    // on a button does: or Space would open it again.
+    document.querySelector('summary').addEventListener('click', (event) => {
+      if (event.detail && document.querySelector('details').open) event.currentTarget.blur();
+    });
     document.getElementById('bar').addEventListener('keydown', (event) => {
       const panel = document.querySelector('details');
       const inPanel = panel.open && panel.contains(event.target);
