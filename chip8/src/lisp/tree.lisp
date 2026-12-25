@@ -116,6 +116,9 @@
 
 (defvar *fn* nil "The function whose body is being converted.")
 (defvar *vars* '() "The variables in scope, innermost first: (name . VAR).")
+(defvar *outside* '()
+  "The variables of the functions this one is being put in place in, which
+are not in scope by name, but which a function it was given may use.")
 (defvar *tags* '() "The tags in scope: (name . label).")
 (defvar *blocks* '()
   "The blocks in scope: (name result-VAR label used-p VARS-outside).")
