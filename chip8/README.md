@@ -71,13 +71,17 @@ picture, call `(chip8/tests:record)` and look at the difference.
       '((ld v0 10)              ; x
         (ld v1 12)              ; y
         (ld i ball)             ; a label, before it is there
-        loop                    ; a symbol by itself is a label
-        (drw v0 v1 4)
         (ld v2 6)
+        (drw v0 v1 4)           ; show the ball
+        wait                    ; a symbol by itself is a label
         (sknp v2)               ; skip the next unless key 6 is down
+        (jp move)
+        (jp wait)
+        move
+        (drw v0 v1 4)           ; drawn again where it is, it is gone
         (add v0 1)
-        (drw v0 v1 4)           ; draw again, which takes it away
-        (jp loop)
+        (drw v0 v1 4)           ; and it is shown one to the right
+        (jp wait)
         ball
         (bytes #b01100000 #b11110000 #b11110000 #b01100000))))
 
