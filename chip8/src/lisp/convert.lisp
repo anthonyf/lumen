@@ -273,13 +273,44 @@ one is that taken from FROM: as (- x) is (- 0 x)."
 
 (defun primitive-info (name) (gethash name *primitives*))
 
-(defvar *definers* (make-hash-table :test #'equal)
-  "The other forms that define: name -> function of the form and whether it
-is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
+(defstruct definer
+  name            ; the word, as a string
+  function        ; of the form, and whether it is the library's
+  (least 0)       ; how many parts the form has at least, after the word
+  named-p         ; whether the first of them is a symbol that names it
+  kind)           ; what tells one definition from another of the same
+                  ; name: the word, unless this says otherwise. A DEFVAR
+                  ; and a DEFCONSTANT of one name are the same "VALUE".
+                  ; :WHOLE is for a form that has no name: a DECLAIM.
 
-(defmacro define-definer (name (form library-p) &body body)
-  `(setf (gethash ,name *definers*)
-         (lambda (,form ,library-p) (declare (ignorable ,library-p)) ,@body)))
+(defvar *definers* (make-hash-table :test #'equal)
+  "The forms that define, each of which puts itself here: name -> DEFINER.")
+
+(defmacro define-definer (name-and-options (form library-p) &body body)
+  "What the form that begins with the word NAME does, outside a function.
+NAME-AND-OPTIONS is the name, or (name . options), the options being the
+slots of DEFINER."
+  (destructuring-bind (name &rest options)
+      (if (listp name-and-options) name-and-options (list name-and-options))
+    `(setf (gethash ,name *definers*)
+           (make-definer :name ,name
+                         :function (lambda (,form ,library-p)
+                                     (declare (ignorable ,library-p))
+                                     ,@body)
+                         ,@options))))
+
+(defun definer (word)
+  "The DEFINER of the symbol WORD, if it is a word that defines."
+  (and (symbolp word) (gethash (symbol-name word) *definers*)))
+
+(defun define-with (definer form library-p)
+  "Do what DEFINER does with FORM, if FORM has the parts it takes."
+  (unless (and (>= (length (rest form)) (definer-least definer))
+               (or (not (definer-named-p definer))
+                   (and (second form) (symbolp (second form)))))
+    (refuse 'malformed-form form "~A is not written with the parts it takes."
+            (first form)))
+  (call-converter (definer-function definer) form library-p))
 
 ;;; --- Conversion ---------------------------------------------------------
 
