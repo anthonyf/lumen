@@ -863,11 +863,14 @@ when the ROM is made, and one that can't is none the worse."
                            (eq :mutable (var-ownership (nth i (fn-parameters (car entry))))))
                          kept)
                (setf (var-ownership argument) :mutable)))
+    ;; IF and = are written with names of their own, which the program
+    ;; can't have given another meaning.
     (labels ((call (entry)
                `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments)))
              (choose (kept)
                (if (rest kept)
-                   `(if (= ,(var-name which) ,(cdr (first kept)))
+                   `(,(make-symbol "IF") (,(make-symbol "=") ,(var-name which)
+                                          ,(cdr (first kept)))
                         ,(call (first kept))
                         ,(choose (rest kept)))
                    (call (first kept)))))
