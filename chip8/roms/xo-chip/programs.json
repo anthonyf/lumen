@@ -176,7 +176,7 @@
    "sprites-clip": true
   },
   "desc": "Jump, fall, tidy up leaves. A template program for Octojam 7.",
-  "howto": "Keys 7 and 9 walk left and right, wrapping round the edge of the screen."
+  "howto": "Hold key 6 to leave the title. Key 6 jumps, and keys 7 and 9 walk left and right, wrapping round the edge of the screen. Key 1 starts the game over."
  },
  {
   "id": "superOctoTrackXO",
