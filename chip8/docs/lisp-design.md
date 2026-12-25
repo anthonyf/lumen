@@ -962,6 +962,20 @@ None of them is a core form. A hint that can't be kept, such as a group too
 big to fit, is refused when the program is compiled, and the compiler says
 why.
 
+**Decided.** The hints copy code down, so they count when addresses are
+shared. Nothing may be copied over code that something is still to return
+to, however the copying was asked for:
+
+- **`(preload f)` counts as a call to `f`** where it is written. The function
+  that preloads is still running, so `f` is not given an address that lies
+  over it, or over anything waiting on it.
+- **A call or a preload of one function of a `together` group counts as one
+  of every function in the group**, since all of them are copied down. None
+  of them is given an address that lies over anything that can be active
+  when any of them is called or preloaded.
+
+A group that can't be placed under these rules is refused, as above.
+
 **Considered and set aside.** Overlays that the program declares: code
 wrapped in a form that names its overlay, with one overlay loaded at a time.
 That is simpler to compile, but it makes the program plan its own split and
@@ -1193,9 +1207,13 @@ difference, and nothing builds up on either stack:
   address of a `RET` that is always in place, and jumps. When the function
   returns it lands on that `RET`, which goes back to whoever called the
   first.
-- **A tail call the other way** is made as a `CALL`, followed by a return of
-  the first function's own kind. It holds one place on the machine's stack
-  while the call lasts.
+- **A tail call the other way** needs a `CALL`, so that the function called
+  has something to return to, and then a return of the memory kind. Those
+  can't be in the first function, whose code may be copied over once it has
+  made a tail call. They are four bytes that are always in place, one set
+  for each function that is called this way: a `CALL` to it, and a jump to
+  the code that returns through memory. The first function jumps to them.
+  One place on the machine's stack is held while the call lasts.
 - **For calls through a value**, all the functions of one type are called
   the same way. If any of them keeps its return address in memory, the call
   is made that way, and one that doesn't is entered through such
