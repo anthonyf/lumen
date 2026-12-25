@@ -17,8 +17,9 @@
            #:read-program #:compile-rom #:check-program
            #:defprogram #:build-rom #:unknown-function
            ;; words of the language that Common Lisp doesn't have
-           #:move #:asm #:owned #:mutable #:resident #:together #:preload
-           #:defsprite #:defsound #:deffont #:sprite #:long
+           #:move #:asm #:owned #:mutable #:defsprite #:sprite #:long
+           ;; and those of the design that the compiler doesn't take yet
+           #:resident #:together #:preload #:defsound #:deffont
            ;; what a program is refused with
            #:xo-lisp-error #:refusal-form #:refusal-definition #:refusal-place
            #:refusal-about #:refusal-message #:refusal-within
