@@ -115,11 +115,7 @@
     (defun main () (car (make))))
    xo-lisp:borrow-outlives xs)
   ("what prog1 keeps of a variable is only lent"
-   ((defvar *saved* nil)
-    (defun make ()
-      (let ((xs (list 1 2)))
-        (setq *saved* (let ((ys (list 3))) ys))
-        (prog1 xs (car xs))))
+   ((defun make () (let ((xs (list 1 2))) (prog1 xs (car xs))))
     (defun main () (car (make))))
    xo-lisp:borrow-outlives))
 
@@ -129,3 +125,115 @@
      (block b (return-from b xs))
      (car xs))
    1 8))
+
+;;; A variable given on as the value of its scope. Each is done three times
+;;; over, so that what leaked would show in how far the heap grew.
+
+(define-heap-tests
+  ("a let given on to a variable is freed with that variable"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((ys (let ((xs (list 3 4))) xs))) (incf total (second ys))))
+     total)
+   12 8)
+  ("so is what reverse makes"
+   (let ((q (list 1 2 3)) (total 0))
+     (dotimes (i 3) (let ((r (reverse q))) (incf total (car r))))
+     total)
+   9 24)
+  ("and nreverse"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((q (list 1 2 3)))
+         (let ((r (nreverse (move q)))) (incf total (car r)))))
+     total)
+   9 12)
+  ("and mapcar"
+   (let ((q (list 1 2 3)) (total 0))
+     (dotimes (i 3)
+       (let ((r (mapcar (lambda (x) (+ x 1)) q))) (incf total (car r))))
+     total)
+   6 24)
+  ("and an inline function of one's own"
+   ((declaim (inline make))
+    (defun make () (let ((xs (list 4 5))) xs))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (let ((z (make))) (incf total (car z))))
+        total)))
+   12 8)
+  ("a let given on by setq"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((p nil))
+         (setq p (let ((xs (list 1 2))) xs))
+         (incf total (car p))))
+     total)
+   3 8)
+  ("a let given on from one side of an if"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((ys (if (= i 0) (let ((xs (list 1))) xs) (list 2))))
+         (incf total (car ys))))
+     total)
+   5 4)
+  ("what reverse makes given back by a function"
+   ((defun backwards (q) (let ((r (reverse q))) r))
+    (defun main ()
+      (let ((q (list 1 2 3)) (total 0))
+        (dotimes (i 3) (let ((r (backwards q))) (incf total (car r))))
+        total)))
+   9 24)
+  ("a let whose value nothing wants frees it"
+   (let ((total 0))
+     (dotimes (i 3) (let ((xs (list 3 4))) xs) (incf total))
+     total)
+   3 8)
+  ("so does an inline function called for what it does"
+   ((declaim (inline eat))
+    (defun eat (xs) (declare (owned xs)) (setf (car xs) 1) xs)
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (eat (list 4 5)) (incf total))
+        total)))
+   3 8)
+  ("an owned parameter is the value of a function that also returns early"
+   ((defun same (xs n)
+      (declare (owned xs))
+      (when (= n 9) (return-from same nil))
+      xs)
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (let ((a (same (list 1 2) i))) (incf total (car a))))
+        total)))
+   3 8)
+  ("an owned parameter is returned early, and changed if it is not"
+   ((defun two (xs n)
+      (declare (owned xs))
+      (when (= n 0) (return-from two xs))
+      (setf (car xs) 2)
+      xs)
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3) (let ((a (two (list 1) i))) (incf total (car a))))
+        total)))
+   5 4)
+  ("a variable is the value of a block that is its let's value"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((ys (let ((xs (list 1 2)))
+                   (block b (when (= i 9) (return-from b nil)) xs))))
+         (incf total (car ys))))
+     total)
+   3 8)
+  ("a number that is the value of its let is only a number"
+   (let ((total 0))
+     (dotimes (i 3) (let ((n 5)) (incf total (let ((m (+ n i))) m))))
+     total)
+   18 0))
+
+(define-refusal-tests
+  ("a variable is not given on while another still borrows from it"
+   (let ((xs (list 1 2)))
+     (let ((ys (cdr xs))) (car ys) xs))
+   xo-lisp:borrow-conflict xs))

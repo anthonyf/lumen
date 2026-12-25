@@ -406,7 +406,8 @@ the function in place."
                       (*blocks* '())
                       (*function-values* functions)
                       (*inlining* (cons fn *inlining*)))
-                  (convert-block (block-name fn) (fn-source fn) context form))))
+                  (convert-block (block-name fn) (fn-source fn) context form
+                                 :whole-p t))))
       (if vars
           (make-binding :vars vars :body body :form form :type (node-type body))
           body))))
@@ -426,7 +427,7 @@ the function in place."
                           (fn-parameters fn)))
           (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
       (let ((body (convert-block (block-name fn) (fn-source fn) :value
-                                 (fn-name fn))))
+                                 (fn-name fn) :whole-p t)))
         (unify (fn-result fn) (node-type body) (node-form body))
         (setf (fn-body fn) body)))))
 
@@ -589,14 +590,16 @@ the function in place."
 (define-special "BLOCK" (form context)
   (convert-block (second form) (cddr form) context form))
 
-(defun convert-block (name forms context form)
-  "FORMS as a block called NAME, which RETURN-FROM can leave."
+(defun convert-block (name forms context form &key whole-p)
+  "FORMS as a block called NAME, which RETURN-FROM can leave. WHOLE-P says
+that it is the whole body of a function, so that the variables in scope,
+which are its parameters, end where the block does."
   (multiple-value-bind (declarations forms) (parse-body forms)
     (when declarations
       (declare-variables declarations (mapcar #'cdr *vars*) form))
     (let* ((var (make-var :name (make-symbol "RESULT") :kind :local :fn *fn*))
            (label (make-label "END"))
-           (record (list name var label nil *vars*))
+           (record (list name var label nil (if whole-p '() *vars*)))
            (body (let ((*blocks* (cons record *blocks*)))
                    (convert-body forms context form))))
       (cond ((not (fourth record)) body)
