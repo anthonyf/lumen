@@ -1,6 +1,8 @@
 ;;;; Forms that are not written as they should be, and programs too big.
 (in-package #:xo-lisp/tests)
 
+(tests-of "malformed")
+
 (define-refusal-tests
   ("coerce with no type"                (coerce 1) xo-lisp:malformed-form)
   ("quote with nothing"                 (quote) xo-lisp:malformed-form)

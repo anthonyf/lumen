@@ -2,6 +2,8 @@
 ;;;; in the editor.
 (in-package #:xo-lisp/tests)
 
+(tests-of "programs")
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
@@ -28,7 +30,8 @@
            (dotimes (i 60) (turn))
            (if *alive* (- (count-segments) *score*) 99))")
        :main "TEST-MAIN")
-    (let* ((lit (lit (chip8:screen-rows machine)))
+    ;; All of it is drawn on the first plane.
+    (let* ((lit (loop for row in (chip8:screen-rows machine) sum (count #\# row)))
            (segments (+ value (aref (chip8:machine-memory machine)
                                     (variable-address compiled "*SCORE*")))))
       ;; Each segment is a square of 16 pixels, and so is the food.
@@ -119,9 +122,10 @@ it failed."
                     (load (compile-file-pathname good)))
                   (probe-file rom)))
          (check "and the ROM runs"
-           (let ((machine (chip8:make-machine :platform :xo-chip)))
-             (note-bytes "the ROM a file writes when it is loaded" (read-bytes rom))
-             (chip8:load-rom machine (read-bytes rom))
+           (let ((machine (chip8:make-machine :platform :xo-chip))
+                 (bytes (read-bytes rom)))
+             (note-bytes "the ROM a file writes when it is loaded" bytes)
+             (chip8:load-rom machine bytes)
              (loop repeat 10000 until (chip8:machine-fault machine)
                    do (chip8:step-machine machine))
              (= 42 (aref (chip8:machine-v machine) 0))))
