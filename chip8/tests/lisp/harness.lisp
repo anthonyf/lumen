@@ -27,14 +27,22 @@
   (unless ok (incf *failures*))
   (format t "~:[FAIL~;  ok~] ~A~@[~%       ~A~]~%" ok name (and (not ok) detail)))
 
+(defun add-test (name function)
+  "Make FUNCTION the test called NAME, in place of one of that name."
+  (let ((found (assoc name *tests* :test #'string=)))
+    (if found
+        (setf (cdr found) function)
+        (push (cons name function) *tests*))
+    name))
+
 (defmacro define-test (name &body body)
   "A test called NAME. BODY gives back whether it passed and, if it didn't,
 what to say. An error in it is a failure."
-  `(push (cons ,name (lambda () ,@body)) *tests*))
+  `(add-test ,name (lambda () ,@body)))
 
 (defmacro define-checks (name &body body)
   "Several checks under the heading NAME: BODY reports each with CHECK."
-  `(push (cons ,name (lambda () ,@body :reported)) *tests*))
+  `(add-test ,name (lambda () ,@body :reported)))
 
 (defmacro check (name form)
   "One of the checks of a DEFINE-CHECKS: FORM is true if it passed."
@@ -70,8 +78,10 @@ what to say. An error in it is a failure."
       (push (list *test* (length bytes) (sum-of bytes)) *roms*))))
 
 (defun recorded-roms ()
-  (with-open-file (stream (roms-path) :if-does-not-exist nil)
-    (and stream (with-standard-io-syntax (read stream)))))
+  "What the file holds, or nothing if there is no file or it can't be read."
+  (ignore-errors
+   (with-open-file (stream (roms-path) :if-does-not-exist nil)
+     (and stream (with-standard-io-syntax (read stream))))))
 
 (defun check-roms ()
   "Compare what this run compiled with what was recorded."
@@ -83,7 +93,11 @@ what to say. An error in it is a failure."
                                       (format nil "~A: ~D bytes, and it was ~D~:[~;, of other bytes~]"
                                               name length (second was)
                                               (= length (second was)))
-                                      (format nil "~A: not recorded" name)))))
+                                      (format nil "~A: not recorded" name))))
+         (gone (loop for (name) in recorded
+                     unless (assoc name *roms* :test #'string=)
+                       collect (format nil "~A: recorded, and no test compiles it" name)))
+         (changed (append changed gone)))
     (report "every program compiles to the bytes that were recorded"
             (null changed)
             (format nil "~D differ~:[~;s~]. If that was meant, ~
@@ -106,6 +120,9 @@ what to say. An error in it is a failure."
   "Run the tests, and write down what every program compiled to."
   (let ((*standard-output* (make-broadcast-stream)))
     (run-all))
+  (when (plusp *failures*)
+    (error "~D test~:P failed, so nothing was recorded. Run the tests to see ~
+            which." *failures*))
   (with-open-file (stream (roms-path) :direction :output :if-exists :supersede)
     (with-standard-io-syntax
       (format stream ";;;; What each test's program compiles to: (test bytes sum). Written by~%~
