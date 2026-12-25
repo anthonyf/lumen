@@ -480,12 +480,20 @@ you keep them."
                (and (equal (chip8:screen-rows machine)
                            (uiop:read-file-lines (expected-path "2-ibm-logo")))
                     (> (sprites backend) 100)))
-        (dolist (key '(:space :backspace :enter))
+        (dolist (key '(:p :backspace :enter))
           (lumen:note-key backend key t)
           (lumen:frame game backend lumen:+step+))
-        (check "Space pauses, Backspace starts again, Enter runs one instruction"
+        (check "P pauses, Backspace starts again, Enter runs one instruction"
                (and (chip8:session-paused-p session)
                     (= #x202 (chip8:machine-pc machine))))
+        (lumen:note-key backend :space t)
+        (lumen:frame game backend lumen:+step+)
+        (check "Space is the keypad's 6, and doesn't pause"
+               (and (chip8:key-down-p machine 6)
+                    (chip8:session-paused-p session)))
+        (lumen:note-key backend :space nil)
+        (lumen:frame game backend lumen:+step+)
+        (check "until it is let go" (not (chip8:key-down-p machine 6)))
         ;; The 2 key is the second of the top row of the keypad.
         (multiple-value-bind (x y) (lumen:from-view (lumen:game-batch game) 100 195)
           (lumen:note-pointer backend x y :down))
@@ -523,8 +531,15 @@ you keep them."
                      (= (+ start 6) (first-address)))
               (lumen:note-key backend :up t)
               (lumen:frame game backend lumen:+step+)
+              (check "Up is the keypad's 5, as W is, and leaves the listing"
+                     (and (chip8:key-down-p machine 5)
+                          (= (+ start 6) (first-address))))
               (lumen:note-key backend :up nil)
-              (check "Up moves it back a row" (= (+ start 4) (first-address)))
+              (lumen:note-scroll backend -1)
+              (lumen:frame game backend lumen:+step+)
+              (check "the wheel moves it back a row"
+                     (and (not (chip8:key-down-p machine 5))
+                          (= (+ start 4) (first-address))))
               (point 200 :down)
               ;; The last move and the lift come between two updates.
               (multiple-value-bind (x y)
