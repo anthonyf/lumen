@@ -40,12 +40,46 @@ none."
   (cond ((not (owned-type-p (var-type var))) nil)
         ((eq (var-kind var) :global) :owner)
         (t (multiple-value-bind (class found) (gethash var *classes*)
-             (if found
-                 class
-                 (progn
-                   ;; While it is worked out, it borrows nothing.
-                   (setf (gethash var *classes*) (list :borrow))
-                   (setf (gethash var *classes*) (compute-class var))))))))
+             (cond (found class)
+                   (*working* (working-class var))
+                   (t (settle-classes var)
+                      (gethash var *classes*)))))))
+
+;;; What a variable borrows from can depend on what another does, and that
+;;; on the first: a cursor and the one behind it, each given the other. So
+;;; the classes of all the variables one depends on are worked out together,
+;;; again and again until none of them changes. They only ever grow.
+
+(defvar *working* nil
+  "While classes are being worked out, VAR -> its class as far as is known.")
+(defvar *visited* nil "The variables looked at in this round of it.")
+(defvar *changed* nil "Whether this round changed any class.")
+
+(defun same-class-p (a b)
+  (or (eq a b)
+      (and (consp a) (consp b)
+           (null (set-exclusive-or (rest a) (rest b))))))
+
+(defun working-class (var)
+  "VAR's class in this round: worked out, unless that is under way, when
+it is what the round before made it."
+  (multiple-value-bind (known found) (gethash var *working*)
+    (cond ((member var *visited*) (if found known (list :borrow)))
+          (t (push var *visited*)
+             (let ((class (compute-class var)))
+               (unless (and found (same-class-p class known))
+                 (setf *changed* t
+                       (gethash var *working*) class))
+               class)))))
+
+(defun settle-classes (var)
+  "Work out the class of VAR and of every variable it depends on."
+  (let ((*working* (make-hash-table :test #'eq)))
+    (loop (let ((*visited* '()) (*changed* nil))
+            (working-class var)
+            (unless *changed* (return))))
+    (maphash (lambda (each class) (setf (gethash each *classes*) class))
+             *working*)))
 
 (defun compute-class (var)
   (let ((parameter-p (eq (var-kind var) :parameter)))
@@ -209,13 +243,29 @@ or from a place where the state was MOVED and SURELY."
 ;;; could be meant. That is put in before anything is checked, since what a
 ;;; variable is given decides whether it owns.
 
+(defvar *ending-with* nil
+  "A LET -> the variables of the LETs round it that end where it does,
+since it is their last form.")
+
+(defun note-last (node vars)
+  "NODE is the last thing in the scope of VARS. Note that of each LET that
+is, in its turn, the last thing in NODE."
+  (typecase node
+    (series (note-last (first (last (series-forms node))) vars))
+    (conditional (note-last (conditional-then node) vars)
+                 (note-last (conditional-else node) vars))
+    (binding (setf (gethash node *ending-with*)
+                   (union vars (gethash node *ending-with*)))
+             (note-last (binding-body node) vars))))
+
 (defun give-values (fn)
   "Move, in FN's body, each variable that is the value of the scope it ends
 with: of its LET, or of FN if it is a parameter."
   (setf (fn-body fn) (give-last (fn-body fn) (fn-parameters fn)))
   (walk (lambda (node)
           (when (binding-p node)
-            (give-last node (binding-vars node))))
+            (give-last node (binding-vars node))
+            (note-last (binding-body node) (binding-vars node))))
         (fn-body fn)))
 
 (defun check-outlived (owners scope form)
@@ -239,7 +289,11 @@ about to be freed."
 (defun finish-binding (node owners)
   "NODE is a binding whose body has been checked. Free what OWNERS own when
 it ends, and refuse a value that borrows from them."
-  (check-outlived owners *scope* (node-form node))
+  ;; A borrower whose own scope ends here too is done with.
+  (let ((done (gethash node *ending-with*)))
+    (check-outlived owners
+                    (remove-if (lambda (entry) (member (second entry) done)) *scope*)
+                    (node-form node)))
   (let* ((body (binding-body node))
          (kind (kind-of body))
          (roots (and (consp kind) (rest kind))))
@@ -561,11 +615,12 @@ new arguments, and the variables made to own what was fresh."
 gives back."
   (unless (nth-value 1 (gethash fn *fn-kinds*))
     (setf (gethash fn *fn-kinds*) :working)
-    (give-values fn)
     (let* ((*fn* fn)
+           (*ending-with* (make-hash-table :test #'eq))
+           (*working* nil)
            (*definition* (fn-name fn))
            (*place* (fn-place fn))
-           (*sources* (collect-sources (fn-body fn)))
+           (*sources* (progn (give-values fn) (collect-sources (fn-body fn))))
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
