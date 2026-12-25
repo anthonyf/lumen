@@ -17,18 +17,21 @@ The second word is the machine to be: `chip-8` if it's left out,
 `super-chip` or `xo-chip`.
 
 The keypad is on `1234`, `QWER`, `ASDF` and `ZXCV`, and can be clicked or
-tapped. Space pauses and continues, Enter runs one instruction, Backspace
-starts the program again, and Esc quits. L shows and hides the debugger, and
-K the keypad: with neither, the game has the whole window.
+tapped. As in Octo, Space is the keypad's 6 as well, and the arrows are its 5,
+7, 8 and 9, where W, A, S and D are: programs written with Octo say "press
+space" and "use the arrows". P pauses and continues, Enter runs one
+instruction, Backspace starts the program again, and Esc quits. L shows and
+hides the debugger, and K the keypad: with neither, the game has the whole
+window.
 
 Beside the screen are the registers, the top of the stack, the sprite that I
 points at, and the program around PC. Each row of the program is two bytes,
 shown also as two rows of pixels, so sprites stand out from instructions.
 
-The program listing stays still while PC moves down it, and moves only when
-PC leaves it. Scrolling it pauses the program: with the wheel, by dragging
-it, or with Up, Down, Page Up and Page Down. It goes back to PC, if PC is no
-longer on it, when you continue, step or reset.
+The program listing stays still while PC moves down it, and moves only when PC
+leaves it. Scrolling it pauses the program: with the wheel, by dragging it, or
+with Page Up and Page Down. It goes back to PC, if PC is no longer on it, when
+you continue, step or reset.
 
 In a REPL, load `setup.lisp`, then `(asdf:load-system "chip8/desktop")` and
 call `(chip8/desktop:run "chip8/roms/2-ibm-logo.ch8" :platform :xo-chip
