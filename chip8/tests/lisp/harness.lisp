@@ -206,8 +206,11 @@ another run going on in this Lisp doesn't change them."
   ;; and never saved, or one of a file that is no more. So the tests are
   ;; all loaded again, into none.
   (with-run
-    (setf *tests* '())
-    (asdf:load-system "chip8/lisp/tests" :force t)
+    ;; Into a list of this call's own, put in place once it is whole, so
+    ;; that a run meanwhile, or a file that fails to load, sees the old.
+    (setf *tests* (let ((*tests* '()))
+                    (asdf:load-system "chip8/lisp/tests" :force t)
+                    *tests*))
     (let ((*standard-output* (make-broadcast-stream)))
       (run-all))
     (when (plusp *failures*)
