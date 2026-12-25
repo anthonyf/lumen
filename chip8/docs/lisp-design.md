@@ -119,12 +119,19 @@ It needs no core form: a call to `(lambda (x) body)` with an argument is a
   is taken is still compiled once as a function, for the calls through the
   value.
 
-**Proposed.** It is written as in Common Lisp, before the function:
+**Decided.** It is written as in Common Lisp, before the function:
 
 ```lisp
 (declaim (inline half))
 (defun half (n) (ash n -1))
 ```
+
+**Considered and set aside.** A defining form of its own, such as
+`definline`, which every other definer would then need a twin of. A
+declaration inside the function, which in Common Lisp means something else:
+that calls made in the body are to be inline. And a form around one call, as
+`tail` is, to make that call alone inline, which could be added later
+beside `declaim` if the room a program takes calls for it.
 
 **Proposed.** The compiler may make a function inline unasked where that can
 only save room, as for a function called from one place.
