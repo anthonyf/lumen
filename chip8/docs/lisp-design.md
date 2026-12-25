@@ -835,8 +835,34 @@ bytes.
 
 **Proposed.** It begins after the constants and the code kept in high memory.
 
-**Open.** What happens when memory runs out. The heap and the stack growing
-into each other can't be ruled out when the program is compiled.
+### Running out of memory
+
+The heap and the stack growing into each other can't be ruled out when the
+program is compiled. It is the one thing in this design that can fail as a
+program runs.
+
+**Decided.** When it happens the program halts, and says so.
+
+- **It is checked in two places**: where a new block is taken from the
+  pointer that moves up, and where the stack is pushed. Taking a block from
+  a free list needs no check.
+- **The program stops in a routine that is always in place**, which uses
+  neither the heap nor the stack. It clears the screen, draws a code for
+  what went wrong in the machine's own font, which takes no room in the ROM,
+  and then jumps to itself for ever, so that what it drew stays on the
+  screen.
+- **The code says which ran out**: the heap, with the size of the block
+  that was wanted, or the stack.
+
+**Decided.** To find out why:
+
+- The emulator's debugger can be set to stop when that routine is reached,
+  with the program as it was at that moment.
+- The compiler writes a map of the program: the address of every function
+  and of every constant. With it, the return addresses on the machine's
+  stack say which function was allocating, and what called it.
+
+**Open.** The codes, and where on the screen they are drawn.
 
 ## The machine functions
 
