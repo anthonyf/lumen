@@ -433,7 +433,7 @@ once. A program with more can have a second table with its own two bytes to
 call through.
 
 `V0` is taken at the moment of such a call, so it can't carry an argument to
-a function called through a value.
+a function called through a value. See "Arguments and results".
 
 ### The registers during a copy
 
@@ -604,11 +604,27 @@ tail calls. The mark goes on the call.
   in a high register, clear of the low ones that memory moves through.
 - **`I`** is never taken to hold what it held before a call.
 
-**Open.**
+### Arguments and results
 
-- How arguments are passed: in the registers the called function was given
-  for them, or in fixed ones. A call through a value needs the same registers
-  for every function it might reach, and `V0` is taken by the call itself.
+**Decided.**
+
+- **A function called only by name** takes each argument where its parameter
+  lives. The compiler has already chosen that place, so the caller works the
+  argument out straight into it, and most often nothing is moved.
+- **A function whose value is taken** takes its arguments in registers that
+  are the same for all such functions, because a call through a value can't
+  know which function it will reach. They begin at `V2`: `V0` holds the
+  offset for the jump, and `V0` and `V1` are the working pair. The pointer
+  to what a closure captured comes first, as an argument that isn't written,
+  and the written arguments follow. Such a function is called the same way
+  by name. It can leave its parameters where they came, unless it makes a
+  call through a value itself and still needs them after.
+- **Arguments that don't fit in registers** go to the fixed memory of the
+  function that is called, or onto the stack if it is recursive.
+- **For a tail call** the arguments are put in the places of the function
+  that is jumped to, before the jump.
+- **A result** comes back in `V0`, or in `V0` and `V1` if it is of 16 bits.
+  Every value is a number or a pointer, so every result fits.
 
 ### The stack
 
