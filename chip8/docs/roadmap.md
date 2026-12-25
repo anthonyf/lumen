@@ -92,8 +92,16 @@ environment on the heap. What is to be thought through to build it:
   plain function put there is made a closure without being asked: a
   pointer to a block of one byte, in the data and never freed, with
   nothing captured. A closure can't go where a plain function is wanted.
-  To be settled: how the two types are written, and how letting go of a
-  closure tells a block in the data from one on the heap.
+  A closure is called with the pointer to its block as an argument the
+  caller doesn't write, and a plain function takes no such argument. So
+  that one call serves both, the pointer is passed in a place of its own
+  that no written parameter uses: a plain function never reads it, and
+  needs no second entry. If no such place can be kept, the compiler
+  writes a few bytes for each plain function made a closure, which drop
+  the pointer and jump to it.
+  To be settled: which of those two it is, how the two types are written,
+  and how letting go of a closure tells a block in the data from one on
+  the heap.
 - **How it is called.** A call through a value picks among the functions
   of one type. A closure's function takes the pointer to its block as one
   more argument, which the caller doesn't write.
