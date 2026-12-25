@@ -216,6 +216,16 @@
           (lambda (event) (note-key backend (key-name (js:get event "code")) nil)))
       (on window "blur"
           (lambda (event) (declare (ignore event)) (release-all backend)))
+      ;; A hidden page gets no frames, so nothing would stop a sound that
+      ;; goes round. Sound waits until the page is seen again.
+      (on (js:global "document") "visibilitychange"
+          (lambda (event)
+            (declare (ignore event))
+            (let ((audio (backend-audio backend)))
+              (when audio
+                (if (eq t (js:get (js:global "document") "hidden"))
+                    (js:call audio "suspend")
+                    (js:call audio "resume"))))))
       (on canvas "pointerdown"
           (lambda (event)
             ;; Keep getting moves if the pointer slides off the canvas.
@@ -312,7 +322,7 @@
 (defstruct web-sound
   samples
   buffer
-  ;; For each time it is playing: (the browser's source . when it ends).
+  ;; For each time it is playing: a list of the browser's source.
   (playing '()))
 
 (defun load-sound (backend sound)
@@ -355,33 +365,51 @@
       (load-sound backend sound))
     sound))
 
-(defmethod play-sound ((backend web-backend) sound &key (volume 1f0) (pitch 1f0))
+(defmethod play-sound ((backend web-backend) sound
+                       &key (volume 1f0) (pitch 1f0) loop)
   (let ((audio (backend-audio backend)))
     ;; While sound is off, starting one would only save it up for later.
     (when (and sound audio (equal "running" (js:get audio "state")))
       (let ((source (js:call audio "createBufferSource"))
             (gain (js:call audio "createGain")))
         (js:set source "buffer" (web-sound-buffer sound))
+        (when loop (js:set source "loop" t))
         (js:set (js:get source "playbackRate") "value" pitch)
         (js:set (js:get gain "gain") "value" volume)
         (js:call source "connect" gain)
         (js:call gain "connect" (js:get audio "destination"))
         (js:call source "start")
-        ;; Remember it for STOP-SOUND, and forget those that have ended.
-        (let ((now (js:get audio "currentTime")))
-          (setf (web-sound-playing sound)
-                (cons (cons source
-                            (+ now (/ (length (web-sound-samples sound))
-                                      (* pitch +sample-rate+))))
-                      (remove-if (lambda (playing) (< (cdr playing) now))
-                                 (web-sound-playing sound))))))))
-  nil)
+        ;; Remember it for STOP-SOUND, until the browser says that it has
+        ;; ended. When that is can't be worked out here: TUNE-SOUND may
+        ;; make it sooner or later.
+        (let ((playing (list source)))
+          (push playing (web-sound-playing sound))
+          (js:set source "onended"
+                  (js:to-js (lambda (&rest ignore)
+                              (declare (ignore ignore))
+                              (setf (web-sound-playing sound)
+                                    (remove playing (web-sound-playing sound)))
+                              nil))))
+        t))))
 
 (defmethod stop-sound ((backend web-backend) sound)
   (when sound
     (dolist (playing (web-sound-playing sound))
       (js:call (car playing) "stop"))
     (setf (web-sound-playing sound) '()))
+  nil)
+
+(defmethod tune-sound ((backend web-backend) sound pitch)
+  (when sound
+    (dolist (playing (web-sound-playing sound))
+      (js:set (js:get (car playing) "playbackRate") "value" pitch)))
+  nil)
+
+(defmethod free-sound ((backend web-backend) sound)
+  (when sound
+    (stop-sound backend sound)
+    (setf (backend-sounds backend) (remove sound (backend-sounds backend))
+          (web-sound-buffer sound) nil))
   nil)
 
 (defmethod quit ((backend web-backend))
