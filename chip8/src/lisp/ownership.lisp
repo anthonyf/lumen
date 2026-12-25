@@ -56,7 +56,16 @@ none."
                                   (gethash var *sources*))
                           (cons :borrow roots))
             (let ((kind (kind-of source)))
-              (cond ((eq kind :fresh) (return :owner))
+              (cond ((and (eq kind :fresh) parameter-p)
+                     (refuse 'borrow-conflict (node-form source)
+                             "~A is lent to this function, so it can't be ~
+                              given something new to own: what it was lent ~
+                              is the caller's. Bind a variable of the ~
+                              function's own, or say (declare (owned ~A)) if ~
+                              the function is meant to keep it."
+                             (var-name var) (var-name var)
+                             :about (var-name var)))
+                    ((eq kind :fresh) (return :owner))
                     ((consp kind) (setf roots (union roots (rest kind)))))))))))
 
 (defun fn-kind (fn)
@@ -234,7 +243,14 @@ that value is one of them, it is moved."
     (binding
      (let ((value (block-value node)))
        (if value
-           (setf (assignment-value value) (give-last (assignment-value value) ending))
+           ;; The value of a block is its last form, and whatever is
+           ;; returned from it: each of them leaves the scope.
+           (walk (lambda (each)
+                   (when (and (assignment-p each)
+                              (eq (assignment-var each) (assignment-var value)))
+                     (setf (assignment-value each)
+                           (give-last (assignment-value each) ending))))
+                 node)
            (setf (binding-body node) (give-last (binding-body node) ending))))
      node)
     (t node)))
@@ -248,9 +264,28 @@ with: of its LET, or of FN if it is a parameter."
             (give-last node (binding-vars node))))
         (fn-body fn)))
 
+(defun check-outlived (owners scope form)
+  "Refuse if a variable in SCOPE borrows from one of OWNERS, which are
+about to be freed."
+  (dolist (entry scope)
+    (when (eq (first entry) :borrow)
+      (let* ((borrower (second entry))
+             (owner (find-if (lambda (root) (member root owners))
+                             (rest (var-class borrower)))))
+        (when owner
+          (refuse 'borrow-outlives form
+                  "~:[What this gives~;~:*~A still holds~] part of what ~A ~
+                   owns, which is freed here. ~A has to last as long as ~
+                   that is used."
+                  ;; A variable the compiler made has no name to show.
+                  (and (symbol-package (var-name borrower)) (var-name borrower))
+                  (var-name owner) (var-name owner)
+                  :borrower (var-name borrower) :about (var-name owner)))))))
+
 (defun finish-binding (node owners)
   "NODE is a binding whose body has been checked. Free what OWNERS own when
 it ends, and refuse a value that borrows from them."
+  (check-outlived owners *scope* (node-form node))
   (let* ((body (binding-body node))
          (kind (kind-of body))
          (roots (and (consp kind) (rest kind))))
@@ -536,6 +571,7 @@ new arguments, and the variables made to own what was fresh."
          (owners (loop for entry in inside
                        when (eq (first entry) :owner) collect (second entry)))
          (releases (releases owners)))
+    (check-outlived owners outside (node-form node))
     (when (listp *moved*)
       (let ((moved (remove-if (lambda (entry) (member (car entry) owners)) *moved*))
             (surely (set-difference *surely* owners)))

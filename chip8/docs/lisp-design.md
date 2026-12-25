@@ -712,8 +712,9 @@ variable that ends there, what it owns is given on, as in Rust: `(let ((xs
 (list 1 2))) xs)` gives the list to whoever takes the value. The variable is
 gone when its scope ends, so nothing else could be meant. This holds for the
 last form, for both sides of an `if` that is the last form, and for `(return
-x)` of a variable bound inside the block being left, or of a parameter when
-the block is the function's own. A variable that something else still
+x)` where the variable ends with the block being left: it is bound inside
+the block, or it is a parameter and the block is the function's own, or the
+block is itself the last form of the variable's `let`, as a `loop` often is. A variable that something else still
 borrows from is not given on: the borrower's `let` has to end first.
 
 ```lisp
