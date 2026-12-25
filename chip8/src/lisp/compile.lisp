@@ -1,0 +1,295 @@
+;;;; The whole compiler: a list of forms goes in, and the bytes of a ROM
+;;;; come out.
+(in-package #:xo-lisp)
+
+(defstruct compiled
+  bytes            ; the ROM, as chip8:load-rom takes it
+  assembly         ; the assembler forms it was made from
+  labels           ; (label . address), in order
+  functions        ; (name . address), for the map
+  result)          ; the type of what MAIN gives back
+
+;;; --- Definitions --------------------------------------------------------
+
+(defvar *pending-inline* '() "Names declaimed inline before they are defined.")
+(defvar *global-inits* '() "(VAR . form) for each global, last first.")
+
+(defvar *definers* (make-hash-table :test #'equal)
+  "The other forms that define: name -> function of the form and whether it
+is the library's. DEFSTRUCT, DEFSPRITE and the like put themselves here.")
+
+(defun define-all (forms &key library)
+  (dolist (form forms) (define-toplevel form library)))
+
+(defun define-toplevel (form library-p)
+  (unless (and (consp form) (proper-list-p form) (symbolp (first form)))
+    (refuse 'malformed-form form "This is not a definition."))
+  (let ((head (first form))
+        (*definition* nil))
+    (cond
+      ((gethash head (program-macros *program*))
+       (define-toplevel (expand (gethash head (program-macros *program*)) form)
+                        library-p))
+      ((named-p head "PROGN") (define-all (rest form) :library library-p))
+      ((named-p head "IN-PACKAGE"))
+      ((named-p head "DEFUN") (define-function form library-p))
+      ((named-p head "DEFMACRO")
+       (destructuring-bind (name lambda-list &rest body) (rest form)
+         (setf (gethash name (program-macros *program*))
+               (let ((whole (gensym "FORM")))
+                 (compile nil `(lambda (,whole)
+                                 (destructuring-bind ,lambda-list (rest ,whole)
+                                   ,@body)))))))
+      ((named-p head "DEFVAR" "DEFPARAMETER")
+       (destructuring-bind (name &optional init documentation) (rest form)
+         (declare (ignore documentation))
+         (unless (and name (symbolp name))
+           (refuse 'malformed-form form "~S can't be a variable." name))
+         (let ((var (make-var :name name :kind :global :assigned-p t)))
+           (setf (gethash name (program-globals *program*)) var)
+           (push var (program-global-order *program*))
+           (push (cons var init) *global-inits*))))
+      ((named-p head "DEFCONSTANT")
+       (destructuring-bind (name value &optional documentation) (rest form)
+         (declare (ignore documentation))
+         (let ((value (constant-form-value value form)))
+           (setf (gethash name (program-constants *program*))
+                 (lambda (form)
+                   (constant value (make-integer-tvar value) form))))))
+      ((named-p head "DECLAIM")
+       (dolist (declaration (rest form))
+         (cond ((named-p (first declaration) "INLINE")
+                (dolist (name (rest declaration))
+                  (let ((fn (gethash name (program-functions *program*))))
+                    (if fn
+                        (setf (fn-inline-p fn) t)
+                        (push name *pending-inline*)))))
+               ((named-p (first declaration) "TYPE")
+                (let ((type (parse-type (second declaration) form)))
+                  (dolist (name (cddr declaration))
+                    (let ((var (gethash name (program-globals *program*))))
+                      (unless var
+                        (refuse 'unknown-name form "There is no variable ~A." name))
+                      (unify type (var-type var) form)))))
+               ((named-p (first declaration) "RESIDENT" "TOGETHER" "OPTIMIZE"
+                         "NOTINLINE"))
+               (t (refuse 'malformed-form form "There is no declaration ~A."
+                          (first declaration))))))
+      ((named-p head "DEFTYPE")
+       (destructuring-bind (name lambda-list &rest body) (rest form)
+         (setf (gethash name (program-types *program*))
+               (let ((arguments (gensym "ARGUMENTS")))
+                 (compile nil `(lambda (,arguments)
+                                 (destructuring-bind ,lambda-list ,arguments
+                                   ,@body)))))))
+      ((gethash (symbol-name head) *definers*)
+       (funcall (gethash (symbol-name head) *definers*) form library-p))
+      (t (refuse 'malformed-form form
+                 "Only definitions can be written outside a function, and ~A ~
+                  is not one." head)))))
+
+(defmacro define-definer (name (form library-p) &body body)
+  `(setf (gethash ,name *definers*)
+         (lambda (,form ,library-p) (declare (ignorable ,library-p)) ,@body)))
+
+(defun constant-form-value (form whole)
+  "The number that FORM comes to, worked out here and now."
+  (labels ((substitute-constants (form)
+             (cond ((and (symbolp form) form
+                         (known (program-constants *program*) form))
+                    (let ((node (funcall (known (program-constants *program*) form)
+                                         form)))
+                      (if (literal-p node) (literal-value node) form)))
+                   ((consp form) (mapcar #'substitute-constants form))
+                   (t form))))
+    (let ((value (handler-case (eval (substitute-constants form))
+                   (error () nil))))
+      (unless (integerp value)
+        (refuse 'not-constant whole
+                "~S is not a number that is known when the program is compiled."
+                form))
+      value)))
+
+(defun define-function (form library-p)
+  (unless (>= (length form) 3)
+    (refuse 'malformed-form form "DEFUN takes a name, parameters and a body."))
+  (destructuring-bind (name lambda-list &rest body) (rest form)
+    (unless (or (and name (symbolp name))
+                (and (consp name) (named-p (first name) "SETF") (symbolp (second name))))
+      (refuse 'malformed-form form "~S can't be the name of a function." name))
+    (let* ((key (if (consp name) (list 'setf (second name)) name))
+           (*definition* name))
+      (when (gethash key (program-functions *program*))
+        (refuse 'malformed-form form "~A is defined twice." name))
+      (multiple-value-bind (declarations source) (parse-body body)
+        (let ((fn (make-fn :name name :lambda-list lambda-list
+                           :declarations declarations :source source
+                           :library-p library-p :place *place*
+                           :inline-p (and (member name *pending-inline* :test #'equal) t))))
+          (setf (fn-label fn) (make-label "F"))
+          (parse-lambda-list fn form)
+          (declare-variables declarations (fn-parameters fn) form)
+          (setf (gethash key (program-functions *program*)) fn)
+          (push fn (program-function-order *program*)))))))
+
+;;; --- The passes ---------------------------------------------------------
+
+(defun raw-calls (node)
+  "Every function that NODE might call, whatever is known of its tests."
+  (let ((found '()))
+    (labels ((visit (node)
+               (etypecase node
+                 ((or literal address reference jump moved release assembly))
+                 (assignment (visit (assignment-value node)))
+                 (conditional (visit (conditional-test node))
+                  (visit (conditional-then node))
+                  (visit (conditional-else node)))
+                 (binding (dolist (var (binding-vars node)) (visit (var-init var)))
+                  (visit (binding-body node)))
+                 (series (mapc #'visit (series-forms node)))
+                 (tags (dolist (item (tags-items node))
+                         (when (node-p item) (visit item))))
+                 (call (pushnew (call-fn node) found)
+                  (mapc #'visit (call-arguments node)))
+                 (primitive (mapc #'visit (primitive-arguments node))))))
+      (visit node))
+    found))
+
+(defun convert-reachable (fn)
+  "Convert FN and every function it might call."
+  (unless (fn-converted-p fn)
+    (convert-function fn))
+  (dolist (callee (raw-calls (fn-body fn)))
+    (unless (fn-converted-p callee)
+      (convert-reachable callee))))
+
+(defun reachable (start)
+  "START and every function it can come to call, callers before callees
+where that can be."
+  (let ((seen '()))
+    (labels ((visit (fn)
+               (unless (member fn seen)
+                 (push fn seen)
+                 (loop for (callee) in (reverse (fn-calls fn)) do (visit callee)))))
+      (visit start))
+    (nreverse seen)))
+
+(defun make-start (main)
+  "The function that the program begins in: it sets the global variables,
+and calls MAIN."
+  (let* ((start (make-fn :name "the start of the program" :converted-p t
+                         :label (make-label "START")))
+         (*fn* start) (*vars* '()) (*tags* '()) (*blocks* '())
+         (*inlining* '())
+         (inits (loop for (var . init) in (reverse *global-inits*)
+                      collect (let* ((*definition* (var-name var))
+                                     (node (convert init)))
+                                (unify (var-type var) (node-type node) init)
+                                (make-assignment :var var :value node :form init
+                                                 :type (var-type var)))))
+         (call (make-call :fn main :arguments '() :form (list (fn-name main))
+                          :type (fn-result main))))
+    (when (fn-parameters main)
+      (refuse 'malformed-form (fn-name main) "MAIN takes no arguments."))
+    (setf (fn-body start)
+          (make-series :forms (append inits (list call)) :type (fn-result main)))
+    start))
+
+(defun resolve-labels (forms addresses)
+  "FORMS with each (:HIGH label) and (:LOW label) made a number. ADDRESSES
+is the table of them, or NIL to put nought for all."
+  (labels ((fix (thing)
+             (cond ((and (consp thing) (member (first thing) '(:high :low)))
+                    (let ((address (if addresses
+                                       (cdr (assoc (second thing) addresses))
+                                       0)))
+                      (byte-of address (first thing))))
+                   ((consp thing) (mapcar #'fix thing))
+                   (t thing))))
+    (mapcar #'fix forms)))
+
+(defun assemble-forms (forms)
+  (handler-case
+      (multiple-value-bind (bytes labels)
+          (chip8:assemble (resolve-labels forms nil) :platform :xo-chip)
+        (declare (ignore bytes))
+        (chip8:assemble (resolve-labels forms labels) :platform :xo-chip))
+    (chip8:assembly-error (condition)
+      (refuse 'bad-assembly (chip8:assembly-error-form condition)
+              "The assembler refused this: ~A"
+              (chip8:assembly-error-reason condition)
+              :cause condition))))
+
+(defconstant +code-end+ #x1000 "Nothing at or after here can be jumped to.")
+
+(defun compile-program (forms &key (main "MAIN"))
+  "Compile FORMS, a list of definitions, to a ROM for XO-CHIP. The program
+begins in the function called MAIN, which takes no arguments, and ends when
+it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
+  (let ((*program* (make-program))
+        (*pending-inline* '())
+        (*global-inits* '())
+        (*code* '())
+        (*used* '())
+        (*definition* nil))
+    (define-all *library* :library t)
+    (define-all forms)
+    (let* ((functions (reverse (program-function-order *program*)))
+           (main-fn (or (find-if (lambda (fn)
+                                   (and (symbolp (fn-name fn))
+                                        (not (fn-library-p fn))
+                                        (string= main (symbol-name (fn-name fn)))))
+                                 functions)
+                        (refuse 'unknown-name nil
+                                "There is no function ~A for the program to begin in."
+                                main))))
+      ;; Everything the program wrote is converted, so that a mistake in it
+      ;; is found whether or not it is called.
+      (dolist (fn functions)
+        (unless (or (fn-library-p fn) (fn-inline-p fn))
+          (convert-function fn)))
+      (let ((start (make-start main-fn)))
+        (convert-reachable start)
+        (let ((converted (cons start (remove-if-not #'fn-body functions))))
+          (dolist (fn converted) (check-ownership fn))
+          (dolist (fn converted) (mark-tails fn))
+          (check-recursion converted)
+          (let ((fns (reachable start)))
+            (dolist (fn fns)
+              (setf (fn-body fn) (normalize (fn-body fn) fn))
+              (assign-slots fn))
+            (assign-bases fns)
+            (assign-places fns (reverse (program-global-order *program*)))
+            (dolist (fn fns)
+              (let ((*fn* fn) (*definition* (fn-name fn)) (*place* (fn-place fn)))
+                (emit-label (fn-label fn))
+                (cond ((fn-start-p fn)
+                       (gen-prelude)
+                       (gen (fn-body fn))
+                       (emit 'exit))
+                      (t (gen-tail (fn-body fn))))))
+            (check-depth start fns)
+            (dolist (name (reverse *used*))
+              (dolist (form (third (gethash name *routines*)))
+                (push form *code*)))
+            (emit-label '%code-end)
+            (loop for (label . bytes) in (reverse (program-data *program*))
+                  do (emit-label label)
+                     (push (cons 'bytes bytes) *code*))
+            (emit-label '%heap-start)
+            (let ((assembly (reverse *code*)))
+              (multiple-value-bind (bytes labels) (assemble-forms assembly)
+                (let ((end (cdr (assoc '%code-end labels))))
+                  (when (> end +code-end+)
+                    (refuse 'too-big nil
+                            "The code is ~D bytes, and ~D is all that can be ~
+                             jumped to. Code kept in high memory and copied ~
+                             down is not built yet."
+                            (- end chip8:+program-start+)
+                            (- +code-end+ chip8:+program-start+))))
+                (make-compiled
+                 :bytes bytes :assembly assembly :labels labels
+                 :functions (loop for fn in fns
+                                  collect (cons (fn-name fn)
+                                                (cdr (assoc (fn-label fn) labels))))
+                 :result (resolve (fn-result main-fn)))))))))))

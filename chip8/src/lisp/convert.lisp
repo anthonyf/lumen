@@ -1,0 +1,559 @@
+;;;; From forms to the tree: macros are expanded, names looked up, inline
+;;;; functions put in place, and types worked out as it goes.
+(in-package #:xo-lisp)
+
+;;; --- Types as they are written ------------------------------------------
+
+(defun parse-type (spec form)
+  "The type that SPEC writes, as Common Lisp would: (unsigned-byte 8), LIST."
+  (flet ((bad () (refuse 'malformed-form form "~S is not a type." spec)))
+    (cond ((null spec) (bad))
+          ((symbolp spec)
+           (cond ((named-p spec "BOOLEAN") :boolean)
+                 ((named-p spec "LIST") (list :list (make-tvar)))
+                 ((known (program-structs *program*) spec)
+                  (list :struct (struct-info-name
+                                 (known (program-structs *program*) spec))))
+                 ((known (program-types *program*) spec)
+                  (parse-type (funcall (known (program-types *program*) spec) '())
+                              form))
+                 (t (bad))))
+          ((not (proper-list-p spec)) (bad))
+          ((named-p (first spec) "UNSIGNED-BYTE" "SIGNED-BYTE")
+           (let ((signed (named-p (first spec) "SIGNED-BYTE")))
+             (case (second spec)
+               (8 (if signed :s8 :u8))
+               (16 (if signed :s16 :u16))
+               (t (bad)))))
+          ((named-p (first spec) "LIST")
+           (list :list (parse-type (second spec) form)))
+          ((named-p (first spec) "ARRAY" "SIMPLE-ARRAY" "VECTOR")
+           (let ((size (if (consp (third spec)) (first (third spec)) (third spec))))
+             (unless (typep size '(integer 1 65535)) (bad))
+             (list :array (parse-type (second spec) form) size)))
+          ((named-p (first spec) "SPRITE")
+           (destructuring-bind (rows &optional (planes 1)) (rest spec)
+             (unless (and (typep rows '(integer 1 16)) (member planes '(1 2)))
+               (bad))
+             (list :sprite rows planes)))
+          ((named-p (first spec) "FUNCTION")
+           (list :function
+                 (mapcar (lambda (argument) (parse-type argument form)) (second spec))
+                 (if (cddr spec) (parse-type (third spec) form) :void)))
+          ((and (symbolp (first spec)) (known (program-types *program*) (first spec)))
+           (parse-type (funcall (known (program-types *program*) (first spec))
+                                (rest spec))
+                       form))
+          (t (bad)))))
+
+(defun type-spec-p (spec)
+  "Whether SPEC could be a type: for (declare (TYPE variable ...))."
+  (or (consp spec)
+      (named-p spec "BOOLEAN" "LIST")
+      (known (program-structs *program*) spec)
+      (known (program-types *program*) spec)))
+
+;;; --- Bodies and declarations --------------------------------------------
+
+(defun parse-body (body)
+  "The declarations at the start of BODY, and the forms after them. A
+string before the forms is taken for documentation and dropped."
+  (let ((declarations '()))
+    (loop
+      (cond ((and (stringp (first body)) (rest body)) (pop body))
+            ((and (consp (first body)) (named-p (first (first body)) "DECLARE"))
+             (setf declarations (append declarations (rest (pop body)))))
+            (t (return))))
+    (values declarations body)))
+
+(defun declare-variables (declarations vars form)
+  "Tell VARS what DECLARATIONS say of them."
+  (dolist (declaration declarations)
+    (unless (and (consp declaration) (proper-list-p declaration))
+      (refuse 'malformed-form form "~S is not a declaration." declaration))
+    (flet ((each (names function)
+             (dolist (name names)
+               (let ((var (find name vars :key #'var-name)))
+                 (unless var
+                   (refuse 'unknown-name declaration
+                           "~A is declared here, and is not a variable of this form."
+                           name))
+                 (funcall function var)))))
+      (let ((word (first declaration)))
+        (cond ((named-p word "TYPE")
+               (let ((type (parse-type (second declaration) declaration)))
+                 (each (cddr declaration)
+                       (lambda (var) (unify type (var-type var) declaration)))))
+              ((named-p word "OWNED")
+               (each (rest declaration)
+                     (lambda (var) (setf (var-ownership var) :owned))))
+              ((named-p word "MUTABLE")
+               (each (rest declaration)
+                     (lambda (var) (setf (var-ownership var) :mutable))))
+              ((named-p word "IGNORE" "IGNORABLE"))
+              ((type-spec-p word)
+               (let ((type (parse-type word declaration)))
+                 (each (rest declaration)
+                       (lambda (var) (unify type (var-type var) declaration)))))
+              (t (refuse 'malformed-form declaration
+                         "There is no declaration ~A." word)))))))
+
+;;; --- Parameters ---------------------------------------------------------
+
+(defun parse-lambda-list (fn form)
+  "Make FN's parameters from its lambda list."
+  (let ((state :required))
+    (dolist (item (fn-lambda-list fn))
+      (flet ((parameter (name)
+               (unless (and name (symbolp name) (not (keywordp name)))
+                 (refuse 'malformed-form form "~S can't be a parameter." name))
+               (make-var :name name :kind :parameter :fn fn)))
+        (cond ((named-p item "&OPTIONAL") (setf state :optional))
+              ((named-p item "&KEY") (setf state :key))
+              ((named-p item "&REST" "&BODY")
+               (refuse 'malformed-form form
+                       "A function can't take &REST: write a macro, which can."))
+              ((eq state :required)
+               (push (parameter item) (fn-required fn)))
+              (t
+               (destructuring-bind (name &optional default &rest more)
+                   (if (consp item) item (list item))
+                 (when more
+                   (refuse 'malformed-form form
+                           "A parameter has a name and a value for when it is ~
+                            left out, and no more: ~S" item))
+                 (if (eq state :optional)
+                     (push (list (parameter name) default) (fn-optional fn))
+                     (push (list (parameter name) default) (fn-key fn))))))))
+    (setf (fn-required fn) (nreverse (fn-required fn))
+          (fn-optional fn) (nreverse (fn-optional fn))
+          (fn-key fn) (nreverse (fn-key fn)))))
+
+(defun match-arguments (fn arguments form)
+  "The argument forms of a call to FN, one for each parameter in order,
+with what was left out filled in."
+  (let ((result '())
+        (required (length (fn-required fn))))
+    (when (< (length arguments) required)
+      (refuse 'malformed-form form "~A takes ~D argument~:P, and is given ~D."
+              (fn-name fn) required (length arguments)))
+    (dotimes (i required) (push (pop arguments) result))
+    (dolist (optional (fn-optional fn))
+      (push (if arguments (pop arguments) (second optional)) result))
+    (cond ((fn-key fn)
+           (unless (evenp (length arguments))
+             (refuse 'malformed-form form "A name here has no value after it."))
+           (loop for (name nil) on arguments by #'cddr
+                 unless (and (keywordp name)
+                             (find (symbol-name name) (fn-key fn)
+                                   :key (lambda (key) (symbol-name (var-name (first key))))
+                                   :test #'string=))
+                   do (refuse 'malformed-form form "~A has no parameter ~S."
+                              (fn-name fn) name))
+           (dolist (key (fn-key fn))
+             (let ((given (loop for (name value) on arguments by #'cddr
+                                when (string= (symbol-name name)
+                                              (symbol-name (var-name (first key))))
+                                  return (list value))))
+               (push (if given (first given) (second key)) result))))
+          (arguments
+           (refuse 'malformed-form form "~A takes ~D argument~:P, and is given ~D."
+                   (fn-name fn) (+ required (length (fn-optional fn)))
+                   (+ (length result) (length arguments)))))
+    (nreverse result)))
+
+;;; --- The tables of what the compiler knows ------------------------------
+
+(defvar *specials* (make-hash-table :test #'equal)
+  "The forms that are converted by a function of their own: name -> function
+of the form and the context.")
+
+(defmacro define-special (name (form context) &body body)
+  `(setf (gethash ,name *specials*)
+         (lambda (,form ,context) (declare (ignorable ,context)) ,@body)))
+
+(defvar *macros* (make-hash-table :test #'equal)
+  "The macros that come with the language: name -> function of the form.")
+
+(defmacro define-macro (name lambda-list &body body)
+  "A macro of the language, written as DEFMACRO writes one."
+  (let ((form (gensym "FORM")))
+    `(setf (gethash ,(string name) *macros*)
+           (lambda (,form)
+             (destructuring-bind ,lambda-list (rest ,form) ,@body)))))
+
+(defstruct primitive-info
+  name
+  least most      ; how few arguments, and how many: MOST is NIL for any number
+  typer           ; function of the node: unifies, and sets the node's type
+  folder          ; function of the arguments' values, or NIL if it can't be worked out
+  generator       ; function of the node, in codegen.lisp
+  tester          ; function of the node, a label and a sense, or NIL
+  pure-p)         ; whether it only works a value out
+
+(defvar *primitives* (make-hash-table :test #'equal))
+
+(defmacro define-primitive (name (least &optional (most least)) &rest options)
+  `(setf (gethash ,name *primitives*)
+         (make-primitive-info :name ,name :least ,least :most ,most ,@options)))
+
+(defun primitive-info (name) (gethash name *primitives*))
+
+;;; --- Conversion ---------------------------------------------------------
+
+(defun convert (form &optional (context :value))
+  "The node for FORM. CONTEXT is :VALUE, or :EFFECT where the value is not
+wanted."
+  (cond ((integerp form) (constant form (make-integer-tvar form) form))
+        ((null form) (nil-node form))
+        ((eq form t) (constant 1 :boolean form))
+        ((characterp form) (constant (character-number form form) :u8 form))
+        ((keywordp form)
+         (refuse 'malformed-form form "A keyword has no value here."))
+        ((symbolp form) (convert-variable form))
+        ((stringp form) (convert-string form))
+        ((atom form) (refuse 'malformed-form form "This can't be compiled."))
+        ((not (proper-list-p form))
+         (refuse 'malformed-form form "A form has to be a list that ends."))
+        ((consp (first form))
+         (if (named-p (first (first form)) "LAMBDA")
+             ;; A call to a LAMBDA written in place is a LET.
+             (destructuring-bind (parameters &rest body) (rest (first form))
+               (unless (= (length parameters) (length (rest form)))
+                 (refuse 'malformed-form form
+                         "The LAMBDA takes ~D argument~:P, and is given ~D."
+                         (length parameters) (length (rest form))))
+               (convert `(let ,(mapcar #'list parameters (rest form)) ,@body)
+                        context))
+             (refuse 'malformed-form form "~S is not a function." (first form))))
+        (t (convert-compound form context))))
+
+(defun convert-body (forms context &optional form)
+  "FORMS in turn, as one node. The value is the last one's."
+  (cond ((null forms) (nil-node form))
+        ((null (rest forms)) (convert (first forms) context))
+        (t (let ((nodes (loop for (each . more) on forms
+                              collect (convert each (if more :effect context)))))
+             (make-series :forms nodes :form form
+                            :type (node-type (first (last nodes))))))))
+
+(defun convert-variable (name)
+  (let ((local (cdr (assoc name *vars*))))
+    (cond (local (make-reference :var local :type (var-type local) :form name))
+          ((gethash name (program-globals *program*))
+           (let ((var (gethash name (program-globals *program*))))
+             (make-reference :var var :type (var-type var) :form name)))
+          ((known (program-constants *program*) name)
+           (funcall (known (program-constants *program*) name) name))
+          ((known (program-globals *program*) name)
+           (let ((var (known (program-globals *program*) name)))
+             (make-reference :var var :type (var-type var) :form name)))
+          (t (refuse 'unknown-name name "There is no variable ~A." name)))))
+
+(defun convert-compound (form context)
+  (let* ((head (first form))
+         (program *program*))
+    (unless (symbolp head)
+      (refuse 'malformed-form form "~S is not a function." head))
+    (let ((name (symbol-name head)))
+      (cond
+        ;; What the program defined comes before what the language has.
+        ((gethash head (program-functions program))
+         (convert-call (gethash head (program-functions program)) form context))
+        ((gethash head (program-macros program))
+         (convert (expand (gethash head (program-macros program)) form) context))
+        ((gethash name *specials*)
+         (funcall (gethash name *specials*) form context))
+        ((gethash name *macros*)
+         (convert (expand (gethash name *macros*) form) context))
+        ((gethash name *primitives*)
+         (convert-primitive (gethash name *primitives*) form))
+        ((known (program-macros program) head)
+         (convert (expand (known (program-macros program) head) form) context))
+        ((known (program-functions program) head)
+         (convert-call (known (program-functions program) head) form context))
+        (t (refuse 'unknown-name form "There is no function ~A." head))))))
+
+(defun expand (expander form)
+  "What the macro EXPANDER makes of FORM."
+  (handler-case (funcall expander form)
+    (xo-lisp-error (condition) (error condition))
+    (error (condition)
+      (refuse 'malformed-form form "The macro ~A can't take this: ~A"
+              (first form) condition))))
+
+;;; --- Calls --------------------------------------------------------------
+
+(defun convert-call (fn form context)
+  (let ((arguments (match-arguments fn (rest form) form)))
+    (if (and (fn-inline-p fn) (not (member fn *inlining*)))
+        (inline-call fn arguments form context)
+        (let ((nodes (mapcar #'convert arguments)))
+          (loop for node in nodes
+                for parameter in (fn-parameters fn)
+                do (unify (var-type parameter) (node-type node) (node-form node)))
+          (make-call :fn fn :arguments nodes :form form :type (fn-result fn))))))
+
+(defun inline-call (fn arguments form context)
+  "The body of FN in place of a call to it: a LET of its parameters."
+  (let* ((nodes (mapcar #'convert arguments))
+         (vars (loop for parameter in (fn-parameters fn)
+                     for node in nodes
+                     collect (make-var :name (var-name parameter) :kind :local
+                                       :fn *fn* :init node))))
+    (declare-variables (fn-declarations fn) vars form)
+    (loop for var in vars
+          do (unify (var-type var) (node-type (var-init var))
+                    (node-form (var-init var))))
+    (let ((body (let ((*vars* (mapcar (lambda (var) (cons (var-name var) var)) vars))
+                      (*tags* '())
+                      (*blocks* '())
+                      (*inlining* (cons fn *inlining*)))
+                  (convert-block (block-name fn) (fn-source fn) context form))))
+      (if vars
+          (make-binding :vars vars :body body :form form :type (node-type body))
+          body))))
+
+(defun block-name (fn)
+  (let ((name (fn-name fn)))
+    (if (consp name) (second name) name)))
+
+(defun convert-function (fn)
+  "Convert the body of FN, which is compiled as a function of its own."
+  (unless (fn-converted-p fn)
+    (setf (fn-converted-p fn) t)
+    (let ((*fn* fn)
+          (*definition* (fn-name fn))
+          (*place* (fn-place fn))
+          (*vars* (mapcar (lambda (var) (cons (var-name var) var))
+                          (fn-parameters fn)))
+          (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
+      (let ((body (convert-block (block-name fn) (fn-source fn) :value
+                                 (fn-name fn))))
+        (unify (fn-result fn) (node-type body) (node-form body))
+        (setf (fn-body fn) body)))))
+
+(defun convert-primitive (info form)
+  (let* ((name (primitive-info-name info))
+         (arguments (rest form))
+         (count (length arguments)))
+    ;; (+ a b c) is (+ (+ a b) c), and so on.
+    (cond ((and (member name '("+" "*" "LOGAND" "LOGIOR" "LOGXOR") :test #'string=)
+                (/= count 2))
+           (return-from convert-primitive
+             (case count
+               (0 (convert (if (member name '("*" "LOGAND") :test #'string=)
+                               (if (string= name "*") 1 -1)
+                               0)))
+               (1 (convert (first arguments)))
+               (t (convert (reduce (lambda (a b) (list (first form) a b))
+                                   arguments))))))
+          ((and (string= name "-") (= count 1))
+           (return-from convert-primitive
+             (convert (list (first form) 0 (first arguments)))))
+          ((and (string= name "-") (> count 2))
+           (return-from convert-primitive
+             (convert (reduce (lambda (a b) (list (first form) a b)) arguments)))))
+    (unless (and (>= count (primitive-info-least info))
+                 (or (null (primitive-info-most info))
+                     (<= count (primitive-info-most info))))
+      (refuse 'malformed-form form "~A takes ~D argument~:P~@[ to ~D~], and is given ~D."
+              (first form) (primitive-info-least info)
+              (and (primitive-info-most info)
+                   (/= (primitive-info-most info) (primitive-info-least info))
+                   (primitive-info-most info))
+              count))
+    (let ((node (make-primitive :name name :form form
+                                :arguments (mapcar #'convert arguments))))
+      (funcall (primitive-info-typer info) node)
+      ;; What is made of numbers written out is worked out here, as a
+      ;; number of whatever size it comes to: (+ 250 10) is 260.
+      (if (and (primitive-info-folder info)
+               (primitive-arguments node)
+               (every #'written-number-p (primitive-arguments node))
+               (integer-type-p-or-unsettled (node-type node)))
+          (multiple-value-bind (value known)
+              (funcall (primitive-info-folder info) node
+                       (mapcar #'literal-value (primitive-arguments node)))
+            (if (and known (integerp value))
+                (constant value (make-integer-tvar value) form)
+                node))
+          node))))
+
+(defun written-number-p (node)
+  "Whether NODE is a number as it was written, of no settled size."
+  (and (literal-p node)
+       (let ((type (prune (node-type node))))
+         (and (tvar-p type) (eq :int (tvar-kind type))))))
+
+(defun integer-type-p-or-unsettled (type)
+  (let ((type (prune type)))
+    (and (tvar-p type) (eq :int (tvar-kind type)))))
+
+;;; --- The core forms -----------------------------------------------------
+
+(define-special "QUOTE" (form context)
+  (destructuring-bind (thing) (rest form)
+    (cond ((or (integerp thing) (null thing) (eq thing t)) (convert thing))
+          (t (convert-quoted thing form)))))
+
+(define-special "PROGN" (form context)
+  (convert-body (rest form) context form))
+
+(define-special "IF" (form context)
+  (unless (<= 2 (length (rest form)) 3)
+    (refuse 'malformed-form form "IF takes a test, a form, and perhaps another."))
+  (destructuring-bind (test then &optional else) (rest form)
+    (let ((test (convert test))
+          (then (convert then context))
+          (else (convert else context)))
+      (cond ((eq context :effect)
+             (make-conditional :test test :then then :else else :form form
+                               :type :void))
+            (t (unify (node-type then) (node-type else) form)
+               (make-conditional :test test :then then :else else :form form
+                                 :type (node-type then)))))))
+
+(define-special "LET" (form context)
+  (unless (and (rest form) (proper-list-p (second form)))
+    (refuse 'malformed-form form "LET takes a list of variables, then forms."))
+  (multiple-value-bind (declarations body) (parse-body (cddr form))
+    (let ((vars (loop for item in (second form)
+                      collect (destructuring-bind (name &optional init &rest more)
+                                  (if (consp item) item (list item))
+                                (when (or more (not (symbolp name)) (null name)
+                                          (keywordp name) (eq name t))
+                                  (refuse 'malformed-form form
+                                          "~S is not a variable and its value." item))
+                                (make-var :name name :kind :local :fn *fn*
+                                          :init (convert init))))))
+      (declare-variables declarations vars form)
+      (dolist (var vars)
+        (unify (var-type var) (node-type (var-init var))
+               (node-form (var-init var))))
+      (let ((body (let ((*vars* (append (mapcar (lambda (var) (cons (var-name var) var))
+                                                (reverse vars))
+                                        *vars*)))
+                    (convert-body body context form))))
+        (if vars
+            (make-binding :vars vars :body body :form form :type (node-type body))
+            body)))))
+
+(define-special "SETQ" (form context)
+  (unless (evenp (length (rest form)))
+    (refuse 'malformed-form form "SETQ takes variables and values in pairs."))
+  (let ((nodes (loop for (name value) on (rest form) by #'cddr
+                     collect (let ((reference (convert-variable name)))
+                               (unless (reference-p reference)
+                                 (refuse 'malformed-form form
+                                         "~A is a constant, and can't be changed."
+                                         name))
+                               (let ((var (reference-var reference))
+                                     (value (convert value)))
+                                 (unify (var-type var) (node-type value) form)
+                                 (setf (var-assigned-p var) t)
+                                 (make-assignment :var var :value value :form form
+                                                  :type (var-type var)))))))
+    (cond ((null nodes) (nil-node form))
+          ((null (rest nodes)) (first nodes))
+          (t (make-series :forms nodes :form form
+                            :type (node-type (first (last nodes))))))))
+
+(defun tag-p (thing) (or (integerp thing) (and thing (symbolp thing))))
+
+(define-special "TAGBODY" (form context)
+  (let* ((new (loop for item in (rest form)
+                    when (tag-p item)
+                      collect (cons item (make-label "TAG"))))
+         (*tags* (append new *tags*)))
+    (make-tags :form form :type (make-nil-tvar)
+               :items (loop for item in (rest form)
+                            collect (if (tag-p item)
+                                        (cdr (assoc item new))
+                                        (convert item :effect))))))
+
+(define-special "GO" (form context)
+  (destructuring-bind (tag) (rest form)
+    (let ((found (assoc tag *tags*)))
+      (unless found
+        (refuse 'unknown-name form "There is no tag ~A to go to here." tag))
+      (make-jump :label (cdr found) :form form))))
+
+(define-special "THE" (form context)
+  (destructuring-bind (type value) (rest form)
+    (let ((node (convert value)))
+      (unify (parse-type type form) (node-type node) form)
+      node)))
+
+(define-special "DECLARE" (form context)
+  (refuse 'malformed-form form
+          "DECLARE goes at the start of a LET or of a function, and nowhere else."))
+
+(define-special "BLOCK" (form context)
+  (convert-block (second form) (cddr form) context form))
+
+(defun convert-block (name forms context form)
+  "FORMS as a block called NAME, which RETURN-FROM can leave."
+  (multiple-value-bind (declarations forms) (parse-body forms)
+    (when declarations
+      (declare-variables declarations (mapcar #'cdr *vars*) form))
+    (let* ((var (make-var :name (make-symbol "RESULT") :kind :local :fn *fn*))
+           (label (make-label "END"))
+           (record (list name var label nil))
+           (body (let ((*blocks* (cons record *blocks*)))
+                   (convert-body forms context form))))
+      (cond ((not (fourth record)) body)
+            (t
+             (setf (var-init var) (nil-node form)
+                   (var-assigned-p var) t)
+             (unify (var-type var) (node-type (var-init var)) form)
+             (let ((value-p (not (eq context :effect))))
+               (when value-p (unify (var-type var) (node-type body) form))
+               (make-binding
+                :vars (list var) :form form :type (var-type var)
+                :body (make-series
+                       :form form :type (var-type var)
+                       :forms (list (make-tags
+                                     :form form :type (make-nil-tvar)
+                                     :items (list (if value-p
+                                                      (make-assignment
+                                                       :var var :value body :form form
+                                                       :type (var-type var))
+                                                      body)
+                                                  label))
+                                    (make-reference :var var :form form
+                                                    :type (var-type var)))))))))))
+
+(define-special "RETURN-FROM" (form context)
+  (destructuring-bind (name &optional value) (rest form)
+    (let ((record (assoc name *blocks*)))
+      (unless record
+        (refuse 'unknown-name form "There is no block ~A to return from here." name))
+      (setf (fourth record) t)
+      (let ((value (convert value))
+            (var (second record)))
+        (unify (var-type var) (node-type value) form)
+        (make-series
+         :form form
+         :forms (list (make-assignment :var var :value value :form form
+                                       :type (var-type var))
+                      (make-jump :label (third record) :form form)))))))
+
+(define-special "MOVE" (form context)
+  (destructuring-bind (name) (rest form)
+    (let ((reference (and (symbolp name) (convert-variable name))))
+      (unless (reference-p reference)
+        (refuse 'malformed-form form "MOVE takes a variable."))
+      (make-moved :var (reference-var reference) :form form
+                  :type (node-type reference)))))
+
+(define-special "COERCE" (form context)
+  (destructuring-bind (value type) (rest form)
+    (unless (and (consp type) (named-p (first type) "QUOTE"))
+      (refuse 'malformed-form form "COERCE takes a type that is quoted."))
+    (let ((node (convert value))
+          (type (parse-type (second type) form)))
+      (unless (integer-type-p type)
+        (refuse 'malformed-form form "COERCE makes one kind of integer of another."))
+      (unify (make-integer-tvar) (node-type node) form)
+      (make-primitive :name "COERCE" :arguments (list node) :form form :type type))))
