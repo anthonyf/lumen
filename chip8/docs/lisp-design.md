@@ -1455,6 +1455,110 @@ registers, so like `wait` they are small functions and not inline.
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
 
+## Testing
+
+**Proposed**, all of this section.
+
+Every part of the language is tested, and the tests both make the code and
+run it: a program is compiled, assembled, loaded into the machine and run,
+and what it leaves is checked. Nothing needs a window. The machine in
+`src/machine.lisp` draws nothing and depends on nothing; the tests of the
+emulator already run programs on it that way, and these join them under
+`asdf:test-system`, on every push.
+
+### What a test can check
+
+| Kind | What it does | What it catches |
+| --- | --- | --- |
+| **Runs to a value** | runs a program to its end and reads its result | the meaning of every form |
+| **Draws a screen** | runs a program and compares the screen, as text | sprites, planes, fonts, scrolling |
+| **Is refused** | compiles a program that must not compile, and checks the reason | the borrow checker, types, `tail`, limits |
+| **Makes this code** | looks at the assembler forms that come out | what is promised about the code itself |
+| **Leaves memory as it was** | checks the heap and the stack after the run | leaks, and frees done twice |
+| **Expands to** | checks what a macro turns a form into | macros, apart from the compiler |
+
+**Runs to a value.** A test program ends by handing back a value, which is
+left in `V0`, or `V0` and `V1`, and then stops with `EXIT`. The test reads
+the registers. A run is given a limit of instructions, and reaching it is a
+failure, as is any fault of the machine: an instruction it doesn't know, a
+return with no call, a seventeenth call inside another.
+
+**Draws a screen.** The machine gives its screen as lines of text,
+`screen-rows`, with a character for each of the four colours. A test
+compares them with the lines expected, as the tests of the emulator do now.
+
+**Is refused.** Half of what the borrow checker does is to refuse, so half
+of its tests are programs that must not compile. Each checks which mistake
+was reported and which variable it named, not only that something failed:
+a use after a `move`, a change to what is borrowed, a `tail` that isn't one,
+a sprite of the wrong kind.
+
+**Makes this code.** Kept for what the design promises about the code and
+not only its result: a tail call is a `JP`, an `if` whose test is known
+leaves one branch, a call to an inline function has no `CALL`, `draw` of a
+six-row sprite is three instructions, a program of one plane has no `PLANE`.
+These check a property of the output, such as that no `CALL` is in it, and
+not the output byte for byte, which would break at every improvement of the
+compiler.
+
+**Leaves memory as it was.** After a run, everything allocated should be
+free again and the stack back at the top. Other tests of this kind: a
+recursion a thousand deep that must finish, and a program that must run out
+of memory and halt with the right code on the screen.
+
+### How tests are written
+
+As a table, with a macro that makes the tests from it, so that adding a
+test is adding a line:
+
+```lisp
+(define-run-tests
+  ("if takes the true branch"      (if 1 10 20)                        10)
+  ("0 is true, as in Common Lisp"  (if 0 10 20)                        10)
+  ("let binds"                     (let ((x 3)) (+ x 4))               7)
+  ("a closure captures"            (funcall (let ((n 5))
+                                              (lambda (x) (+ x n)))
+                                            2)                         7)
+  ("a 16-bit sum carries"          (+ 250 10)                          260))
+
+(define-refusal-tests
+  ("a moved variable can't be used"
+   (let ((xs (list 1 2)))
+     (keep (move xs))
+     (car xs))
+   :moved xs)
+  ("a borrowed list can't be cut"
+   (let ((xs (list 1 2 3)))
+     (let ((tail (cdr xs)))
+       (setf (cdr xs) nil)
+       (car tail)))
+   :borrowed xs))
+```
+
+### What is covered
+
+- **Each of the eleven core forms**, alone and with the others.
+- **Each rule of ownership**, by a program that keeps it and runs, and by
+  one that breaks it and is refused.
+- **Each type of number**, at its edges: wrapping, carrying from the low
+  byte to the high, comparing signed numbers either side of nought.
+- **Calls of every kind**: by name, through a value, tail calls, recursion,
+  loops of calls of both kinds, and a function that is copied down.
+- **Code beyond the reach of a jump**: a program too big for low memory,
+  whose functions are copied down over one another and still give the right
+  answer.
+- **Each function for the machine**, with keys pressed and time passed by
+  the test, which the machine allows without a window.
+- **A few whole programs**, small games, run for some frames and compared
+  by their screens.
+
+### What it needs
+
+- The machine as it is: `make-machine`, `load-rom`, `step-machine`,
+  `run-frame`, `set-key`, `screen-rows`, the registers and `machine-fault`.
+- A way for a test to read the heap and the stack of a program that has
+  run, which the map the compiler writes gives the addresses for.
+
 ## What exists
 
 - `chip8:assemble`, which this compiler will produce forms for.
