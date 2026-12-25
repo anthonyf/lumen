@@ -61,6 +61,13 @@ Any other word there is written as itself: I, DT, ST, K, [I] and so on.")
       (end-word (length assembly)))
     (nreverse words)))
 
+(defun proper-list-p (thing)
+  "Whether THING is a list that ends: (ld . 5) isn't."
+  (loop for rest = thing then (cdr rest)
+        for steps from 0 below 1000
+        do (cond ((null rest) (return t))
+                 ((atom rest) (return nil)))))
+
 (defun named-p (thing name)
   "Whether THING is a symbol called NAME, in any package and either case."
   (and (symbolp thing) (string-equal name (symbol-name thing))))
@@ -94,9 +101,9 @@ the addresses aren't known yet, when any label will do."
                      (:register (register-number operand))
                      (:number (and (integerp operand) operand))
                      (:address (address operand))
-                     (:long (and (consp operand)
+                     (:long (and (proper-list-p operand)
+                                 (= 2 (length operand))
                                  (named-p (first operand) "long")
-                                 (null (cddr operand))
                                  (address (second operand)))))))
         (cond ((null value) nil)
               ((null kind) 0)
@@ -132,20 +139,25 @@ or NIL if FORM isn't that instruction."
         when (named-p name (first words))
           collect (format nil "(~(~{~A~^ ~}~))" words)))
 
-(defun missing-labels (form entry labels)
-  "The labels that FORM, as the instruction ENTRY, names and LABELS lacks."
+(defun label-trouble (form entry labels)
+  "What is wrong with a label that FORM, as the instruction ENTRY, names:
+it isn't in LABELS, or it is too far for the instruction to reach."
   (loop for word in (rest (assembly-words (fourth entry)))
         for operand in (rest form)
         for name = (if (consp operand) (second operand) operand)
-        when (and (member (second (assoc word *operands* :test #'string=))
-                          '(:address :long))
-                  (symbolp name)
-                  (not (gethash (symbol-name name) labels)))
-          collect name))
+        for (kind nil most) = (rest (assoc word *operands* :test #'string=))
+        when (and (member kind '(:address :long)) (symbolp name))
+          do (let ((address (gethash (symbol-name name) labels)))
+               (cond ((null address)
+                      (return (format nil "there is no label ~A" name)))
+                     ((> address most)
+                      (return (format nil "~A is at #x~X, and this ~
+                                           instruction reaches #x~X at most"
+                                      name address most)))))))
 
 (defun instruction-bytes (form platform labels)
   "The bytes of the instruction FORM, as a list."
-  (unless (and (consp form) (symbolp (first form)))
+  (unless (and (consp form) (proper-list-p form) (symbolp (first form)))
     (assembly-error form "it is neither an instruction nor a label"))
   (flet ((entry-for (labels)
            (find-if (lambda (entry) (encode form entry labels)) *instructions*)))
@@ -162,8 +174,8 @@ or NIL if FORM isn't that instruction."
                  (assembly-error form "that instruction needs ~A"
                                  (platform-title (first (sixth other)))))
                 (unlabelled
-                 (assembly-error form "there is no label ~{~A~^, ~}"
-                                 (missing-labels form unlabelled labels)))
+                 (assembly-error form "~A"
+                                 (label-trouble form unlabelled labels)))
                 (shapes
                  (assembly-error form "no ~A takes these. It can be ~{~A~^, ~}"
                                  (first form) shapes))
@@ -175,7 +187,7 @@ or NIL if FORM isn't that instruction."
 
 (defun data-bytes (form)
   "The bytes of (bytes ...), as a list, or NIL if FORM isn't that."
-  (when (and (consp form) (named-p (first form) "bytes"))
+  (when (and (consp form) (proper-list-p form) (named-p (first form) "bytes"))
     (dolist (byte (rest form) (or (rest form) (assembly-error form "no bytes")))
       (unless (typep byte '(integer 0 255))
         (assembly-error form "~S is not a byte" byte)))))
