@@ -379,6 +379,28 @@ Nothing here fails when the program runs. A program whose code can't be
 fitted is refused when it is compiled. What a program can meet as it runs is
 the time a copy takes, and nothing worse.
 
+### Knowing that a function is in place
+
+**Decided.** Each function that shares its address has a flag, one byte in
+low memory, that says its bytes are in place.
+
+The start of a function can't be looked at to tell. If `b` is copied over the
+back half of `a`, the first bytes of `a` are as they were and the rest is
+gone.
+
+- **A call** reads the flag of the function it calls. If it is set the call
+  goes on. If not, the function is copied down first. That is three or four
+  instructions at each call.
+- **Copying a function down** sets its flag, and clears the flag of every
+  function it lies over, wholly or in part. The compiler knows which those
+  are, so the list is fixed when the program is compiled and nothing is
+  searched for as it runs.
+- **A function that is always in place** has no flag, and is called with a
+  plain `CALL`.
+
+The work is done when a function is copied, which is seldom, and a call
+pays only for reading one byte.
+
 **Decided.** Hints are optional, and change when code is copied, never what
 a program means. A program without them is correct, and may pause to copy at
 a bad moment. Three are foreseen:
@@ -400,12 +422,15 @@ same work unasked, and a hint to group functions gives back the control.
 **Open.**
 
 - How the hints are written.
-- How a call knows that a function is in place, when functions of different
-  sizes overlap. One way is a byte for each function that says it is loaded,
-  cleared when another is copied over any part of it; the compiler knows
-  which those are.
+- Whether the flag can be a jump instead. Each shared function would have
+  two bytes in low memory holding a `JP`, to the function when it is in
+  place and to the code that copies it when it isn't, and copying would
+  rewrite those bytes where it now sets and clears flags. A call would then
+  be one `CALL` to those two bytes: two bytes at each call in place of
+  about eight, and no register or `I` used to make it.
 - How the copy is written. Memory is moved through the registers, sixteen
-  bytes at a time, and the registers are in use by the program.
+  bytes at a time, and the registers are in use by the program. Reading the
+  flag uses a register and `I` as well.
 - How much is always in place, and so how much room is left to share.
 - Whether the first 512 bytes, below where a program starts, can hold code.
 
