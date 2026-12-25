@@ -1,0 +1,178 @@
+;;;; ASM: instructions written out, as the assembler takes them.
+;;;;
+;;;; V0, V1 and VF are free to use. A variable is written by its name where
+;;;; a register goes. Where an instruction takes a number, a form can be
+;;;; written, if it comes to a constant. (ld i thing) points I at a sprite
+;;;; or anything else that is an address. The value is what is left in V0,
+;;;; or in V0 and V1, and THE says what type that is.
+(in-package #:xo-lisp)
+
+(defparameter *asm-words* '("I" "DT" "ST" "K" "[I]" "F" "HF" "B" "R")
+  "What an instruction names that is not a register with a number.")
+
+(defparameter *asm-writers*
+  '("LD" "ADD" "SUB" "SUBN" "OR" "AND" "XOR" "SHR" "SHL" "RND")
+  "The instructions that change their first operand.")
+
+(defun asm-register-p (symbol)
+  (and (chip8::register-number symbol) t))
+
+(define-special "ASM" (form context)
+  (let ((labels (loop for item in (rest form)
+                      when (and item (symbolp item))
+                        collect (cons item (make-label "A")))))
+    (flet ((operand (thing instruction at)
+             (cond ((integerp thing) thing)
+                   ((symbolp thing)
+                    (cond ((assoc thing labels) (cdr (assoc thing labels)))
+                          ((asm-register-p thing) thing)
+                          ((or (assoc thing *vars*)
+                               (gethash thing (program-globals *program*)))
+                           (let ((var (or (cdr (assoc thing *vars*))
+                                          (gethash thing (program-globals *program*)))))
+                             (when (and (zerop at)
+                                        (apply #'named-p (first instruction) *asm-writers*))
+                               (setf (var-assigned-p var) t))
+                             (list :var var)))
+                          ((apply #'named-p thing *asm-words*) thing)
+                          ((known (program-constants *program*) thing)
+                           (list :node (convert thing)))
+                          (t thing)))
+                   ((and (consp thing) (named-p (first thing) "LONG"))
+                    (list (first thing)
+                          (or (cdr (assoc (second thing) labels)) (second thing))))
+                   (t (list :node (convert thing))))))
+      (make-assembly
+       :form form
+       :forms (loop for item in (rest form)
+                    collect (cond ((and item (symbolp item)) (cdr (assoc item labels)))
+                                  ((and (consp item) (proper-list-p item)
+                                        (symbolp (first item)))
+                                   (cons (first item)
+                                         (loop for thing in (rest item)
+                                               for at from 0
+                                               collect (operand thing item at))))
+                                  (t (refuse 'malformed-form form
+                                             "~S is not an instruction." item))))))))
+
+(defun asm-needs-register-p (instruction at)
+  "Whether the operand numbered AT of INSTRUCTION has to be a register."
+  (let ((word (first instruction)))
+    (or (zerop at)
+        (named-p word "SKP" "SKNP" "PITCH" "SHR" "SHL" "OR" "AND" "XOR"
+                 "SUB" "SUBN")
+        (and (named-p word "DRW") (< at 2))
+        (and (named-p word "LD") (symbolp (second instruction))
+             (apply #'named-p (second instruction) *asm-words*)))))
+
+(defun asm-needs-number-p (instruction at)
+  "Whether the operand numbered AT of INSTRUCTION is a number that the
+instruction holds in itself."
+  (let ((word (first instruction)))
+    (or (and (named-p word "RND") (= at 1))
+        (and (named-p word "DRW") (= at 2))
+        (named-p word "PLANE" "SCD" "SCU"))))
+
+(defun gen-assembly (node)
+  (let ((free (list +vc+ +vd+ +ve+))
+        (loaded '())                    ; (var . register), for variables in memory
+        (lent '())                      ; registers given to one instruction
+        (written '()))
+    (labels ((scratch (instruction)
+               (or (pop free)
+                   (refuse 'too-many (node-form node)
+                           "~S needs more registers to work in than there are: ~
+                            too many of the variables in this ASM are kept in ~
+                            memory."
+                           instruction :limit 3)))
+             (in-memory (var instruction at)
+               (let ((found (assoc var loaded)))
+                 (unless found
+                   (setf found (cons var (scratch instruction)))
+                   (push found loaded)
+                   (load-var var (cdr found)))
+                 (when (and (zerop at)
+                            (apply #'named-p (first instruction) *asm-writers*))
+                   (pushnew var written))
+                 (v (cdr found))))
+             (constant-operand (value instruction at)
+               (cond ((asm-needs-register-p instruction at)
+                      (let ((register (scratch instruction)))
+                        (emit 'ld (v register) (logand value 255))
+                        (push register lent)
+                        (v register)))
+                     (t (logand value 255))))
+             (operand (thing instruction at)
+               (cond ((and (consp thing) (eq (first thing) :var))
+                      (let* ((var (second thing))
+                             (alias (var-alias var)))
+                        (cond ((literal-p alias)
+                               (constant-operand (literal-value alias) instruction at))
+                              (alias (operand (list :node alias) instruction at))
+                              ((asm-needs-number-p instruction at)
+                               (refuse 'not-constant (node-form node)
+                                       "~A goes into the instruction itself ~
+                                        here, so it has to be a number that is ~
+                                        known when the program is compiled."
+                                       (var-name var) :about (var-name var)))
+                              ((/= 1 (var-slots var))
+                               (refuse 'malformed-form (node-form node)
+                                       "~A is not of 8 bits, so it can't stand ~
+                                        for a register."
+                                       (var-name var)))
+                              ((var-registers var) (v (first (var-registers var))))
+                              (t (in-memory var instruction at)))))
+                     ((and (consp thing) (eq (first thing) :node))
+                      (multiple-value-bind (value known) (constant-value (second thing))
+                        (unless known
+                          (refuse 'not-constant (node-form (second thing))
+                                  "A form inside ASM has to come to a number ~
+                                   that is known when the program is compiled."))
+                        (constant-operand value instruction at)))
+                     (t thing)))
+             (point-at (thing)
+               ;; (ld i thing): THING is an address.
+               (let* ((target (if (eq (first thing) :var)
+                                  (reference-to (second thing) (node-form node))
+                                  (second thing)))
+                      (label (constant-address target)))
+                 (cond (label (emit 'ld 'i (list 'long label)))
+                       (t (gen target)
+                          (point))))))
+      ;; Variables kept in memory are fetched before anything, so that the
+      ;; fetching doesn't disturb I between two instructions.
+      (dolist (instruction (assembly-forms node))
+        (when (consp instruction)
+          (loop for thing in (rest instruction)
+                for at from 0
+                do (when (and (consp thing) (eq (first thing) :var)
+                              (not (var-alias (second thing)))
+                              (= 1 (var-slots (second thing)))
+                              (not (var-registers (second thing)))
+                              (not (asm-needs-number-p instruction at)))
+                     (in-memory (second thing) instruction at)))))
+      (dolist (instruction (assembly-forms node))
+        (cond ((symbolp instruction) (emit-label instruction))
+              ((and (named-p (first instruction) "LD")
+                    (named-p (second instruction) "I")
+                    (consp (third instruction))
+                    (member (first (third instruction)) '(:var :node))
+                    (/= 1 (node-size (if (eq :var (first (third instruction)))
+                                         (reference-to (second (third instruction)) nil)
+                                         (second (third instruction))))))
+               (point-at (third instruction)))
+              (t (let ((operands (loop for thing in (rest instruction)
+                                       for at from 0
+                                       collect (operand thing instruction at))))
+                   (when (named-p (first instruction) "CALL")
+                     (pushnew "%ASM-CALL" (fn-uses *fn*) :test #'string=))
+                   (push (cons (first instruction) operands) *code*)
+                   (setf free (append lent free)
+                         lent '())))))
+      (dolist (var written)
+        (let ((register (cdr (assoc var loaded))))
+          (emit 'ld 'i (var-address var))
+          (emit 'save (v register) (v register)))))))
+
+;; A CALL written in ASM is counted as one call deep.
+(define-routine "%ASM-CALL" ())

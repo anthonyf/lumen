@@ -45,6 +45,8 @@ caller's own variable."
            (values nil nil))))
     (primitive
      (let ((info (primitive-info (primitive-name node))))
+       (when (primitive-info-teller info)
+         (return-from constant-value (funcall (primitive-info-teller info) node)))
        (if (primitive-info-folder info)
            (let ((values (loop for argument in (primitive-arguments node)
                                collect (multiple-value-bind (value known)

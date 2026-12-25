@@ -47,9 +47,12 @@ returned, and the machine."
     (setf *compiled* compiled)
     (chip8:load-rom machine (xo-lisp:compiled-bytes compiled))
     (dolist (key keys) (chip8:set-key machine key t))
-    (loop repeat *most-instructions*
+    (loop for count from 1 to *most-instructions*
           until (chip8:machine-fault machine)
           do (chip8:step-machine machine)
+             ;; The timers count down as they would at 1800 instructions a
+             ;; second.
+             (when (zerop (mod count 30)) (chip8:tick-timers machine))
              (when (eql halted (chip8:machine-pc machine))
                (error 'out-of-memory)))
     (let ((fault (chip8:machine-fault machine)))
@@ -84,10 +87,11 @@ returned, and the machine."
 run, and what MAIN returns is compared with EXPECTED. PROGRAM is one form,
 or a list of definitions with a MAIN among them."
   `(progn
-     ,@(loop for (name program expected) in tests
+     ,@(loop for (name program expected . options) in tests
              collect `(push (lambda ()
                               (handler-case
-                                  (let ((value (run-program (as-program ',program))))
+                                  (let ((value (run-program (as-program ',program)
+                                                            ,@options)))
                                     (report ,name (eql value ,expected)
                                             (format nil "It gave ~S, and ~S was expected."
                                                     value ,expected)))
@@ -657,6 +661,289 @@ was freed was used again."
   ("a list of numbers given a list"
    (let ((xs (list 1 2))) (push (list 1) xs) 0)
    xo-lisp:type-mismatch))
+
+(defmacro define-screen-tests (&body tests)
+  "Each of TESTS is (name program row ...): the program is run, and the top
+left of the screen must show the rows, with nothing lit anywhere else. A row
+is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
+  `(progn
+     ,@(loop for (name program . rows) in tests
+             collect `(push (lambda ()
+                              (handler-case
+                                  (multiple-value-bind (value machine)
+                                      (run-program (as-program ',program))
+                                    (declare (ignore value))
+                                    (let* ((screen (chip8:screen-rows machine))
+                                           (lit (lambda (rows)
+                                                  (loop for row in rows
+                                                        sum (count #\. row :test #'char/=)))))
+                                      (report ,name
+                                              (and (loop for row in ',rows
+                                                         for shown in screen
+                                                         always (string= row shown :end2 (length row)))
+                                                   (= (funcall lit ',rows) (funcall lit screen)))
+                                              (format nil "The screen shows~%~{       ~A~%~}"
+                                                      (mapcar (lambda (row) (subseq row 0 24))
+                                                              (subseq screen 0 ,(+ 2 (length rows))))))))
+                                (error (condition)
+                                  (report ,name nil (princ-to-string condition)))))
+                            *tests*))))
+
+(define-heap-tests
+  ("a structure and its fields"
+   ((defstruct player
+      (x 0 :type (unsigned-byte 8))
+      (y 0 :type (unsigned-byte 8))
+      (score 0 :type (unsigned-byte 16)))
+    (defun main ()
+      (let ((p (make-player :x 10 :score 500)))
+        (+ (player-score p) (coerce (+ (player-x p) (player-y p)) '(unsigned-byte 16))))))
+   510 4)
+  ("setf and incf of a field"
+   ((defstruct player
+      (x 0 :type (unsigned-byte 8))
+      (score 0 :type (unsigned-byte 16)))
+    (defun main ()
+      (let ((p (make-player)))
+        (setf (player-x p) 20)
+        (incf (player-score p) 300)
+        (incf (player-score p) 300)
+        (+ (player-score p) (coerce (player-x p) '(unsigned-byte 16))))))
+   620 3)
+  ("a structure is freed, and its block used again"
+   ((defstruct point (x 0 :type (unsigned-byte 8)) (y 0 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 20)
+          (let ((p (make-point :x i :y 1)))
+            (incf total (point-y p))))
+        total)))
+   20 2)
+  ("a structure owns the list in its field"
+   ((defstruct bag
+      (count 0 :type (unsigned-byte 8))
+      (items nil :type (list (unsigned-byte 8))))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 10)
+          (let ((b (make-bag :count 2 :items (list 1 2))))
+            (incf total (second (bag-items b)))))
+        total)))
+   20 11)
+  ("setting a field that owns something frees what was there"
+   ((defstruct bag (items nil :type (list (unsigned-byte 8))))
+    (defun main ()
+      (let ((b (make-bag :items (list 1 2))))
+        (dotimes (i 10)
+          (setf (bag-items b) (list i i)))
+        (car (bag-items b)))))
+   9 18)
+  ("a function is lent a structure to change"
+   ((defstruct point (x 0 :type (unsigned-byte 8)) (y 0 :type (unsigned-byte 8)))
+    (defun step-right (p) (declare (mutable p)) (incf (point-x p)))
+    (defun main ()
+      (let ((p (make-point :x 5)))
+        (step-right p)
+        (step-right p)
+        (point-x p))))
+   7 2)
+  ("a list of structures"
+   ((defstruct point (x 0 :type (unsigned-byte 8)) (y 0 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 5)
+          (let ((ps (list (make-point :x 1) (make-point :x 2) (make-point :x 3))))
+            (dolist (p ps) (incf total (point-x p)))))
+        total)))
+   30 18)
+  ("an array of bytes"
+   (let ((a (make-array 10)))
+     (dotimes (i 10) (setf (aref a i) (* i 2)))
+     (+ (aref a 3) (aref a 9)))
+   24 10)
+  ("an array starts with what it is told to"
+   (let ((a (make-array 8 :initial-element 7)))
+     (+ (aref a 0) (aref a 7)))
+   14 8)
+  ("an array of 16-bit numbers"
+   (let ((a (make-array 4 :initial-element 1000)))
+     (setf (aref a 2) 3000)
+     (+ (aref a 2) (aref a 3)))
+   4000 8)
+  ("an array is freed, and its block used again"
+   (let ((total 0))
+     (dotimes (i 10)
+       (let ((a (make-array 16 :initial-element 1)))
+         (incf total (aref a 15))))
+     total)
+   10 16)
+  ("an array of more than 255 elements"
+   (let ((a (make-array 600)) (i 0))
+     (declare (type (unsigned-byte 16) i))
+     (loop (when (= i 600) (return))
+           (setf (aref a i) 1)
+           (incf i))
+     (+ (aref a 0) (aref a 599) (aref a 300)))
+   3 600)
+  ("a global array"
+   ((defvar *cells* (make-array 8))
+    (defun fill-cells () (dotimes (i 8) (setf (aref *cells* i) i)))
+    (defun main () (fill-cells) (+ (aref *cells* 7) (array-length *cells*))))
+   15 8)
+  ("a function is lent an array to change"
+   ((defun zero (a) (declare (mutable a) (type (array (unsigned-byte 8) (4)) a))
+      (dotimes (i 4) (setf (aref a i) 0)))
+    (defun main ()
+      (let ((a (make-array 4 :initial-element 9)))
+        (zero a)
+        (+ 1 (aref a 2)))))
+   1 4))
+
+(define-run-tests
+  ("asm leaves its value in V0"         (the (unsigned-byte 8) (asm (ld v0 42))) 42)
+  ("asm reads a variable by its name"   (let ((x 5)) (the (unsigned-byte 8) (asm (ld v0 x) (add v0 x)))) 10)
+  ("asm changes a variable"             (let ((x 5)) (asm (add x 3)) x) 8)
+  ("asm takes a form that comes to a number" (the (unsigned-byte 8) (asm (ld v0 (+ 40 2)))) 42)
+  ("asm has labels of its own"
+   (let ((n 5))
+     (the (unsigned-byte 8)
+          (asm (ld v0 0) again (add v0 2) (add n 255) (se n 0) (jp again))))
+   10)
+  ("a key that is down"                 (if (key-down-p 5) 1 0) 1 :keys '(5))
+  ("a key that is up"                   (if (key-down-p 6) 1 0) 0 :keys '(5))
+  ("the key is worked out as the program runs"
+   (let ((n 0)) (dotimes (key 16) (when (key-down-p key) (incf n key))) n)
+   12 :keys '(5 7))
+  ("the delay timer counts down"
+   (progn (setf (delay-timer) 10)
+          (loop (when (< (delay-timer) 5) (return (delay-timer)))))
+   4)
+  ("wait waits"
+   (progn (wait 3) (delay-timer))
+   0)
+  ("random of a power of two is under it"
+   (let ((most 0))
+     (dotimes (i 100) (let ((r (random 8))) (when (> r most) (setq most r))))
+     (if (< most 8) 1 0))
+   1)
+  ("random of any other number is under it too"
+   (let ((most 0))
+     (dotimes (i 100) (let ((r (random 6))) (when (> r most) (setq most r))))
+     (if (< most 6) 1 0))
+   1)
+  ("draw says whether it hit something"
+   ((defsprite dot "#.......")
+    (defun main () (+ (if (draw dot 0 0) 1 0) (if (draw dot 0 0) 2 0))))
+   2)
+  ("the rows of a sprite are known when the program is compiled"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (defun main () (+ (sprite-rows ball) (sprite-planes ball))))
+   4)
+  ("a function takes its sprite's kind from what it is called with"
+   ((defsprite ball "..####.." ".######." "..####..")
+    (defun rows (sprite) (sprite-rows sprite))
+    (defun main () (rows ball)))
+   3)
+  ("exit ends the program at once"
+   (progn (exit) 5)
+   0))
+
+(define-screen-tests
+  ("a sprite is drawn"
+   ((defsprite ball
+      "..####.."
+      ".######."
+      "########"
+      ".######."
+      "..####..")
+    (defun main () (clear-screen) (draw ball 0 0) 0))
+   "..####.."
+   ".######."
+   "########"
+   ".######."
+   "..####..")
+  ("a sprite is drawn where it is told"
+   ((defsprite dot "##......" "##......")
+    (defun main () (let ((x 2)) (draw dot (+ x 1) 1) 0)))
+   "........"
+   "...##..."
+   "...##...")
+  ("a sprite of two planes"
+   ((defsprite flag
+      "113322.."
+      "113322..")
+    (defun main () (draw flag 0 0) 0))
+   "##@@oo.."
+   "##@@oo..")
+  ("a sprite passed to a function"
+   ((defsprite dot "#.......")
+    (defun twice (sprite x) (draw sprite x 0) (draw sprite (+ x 2) 0))
+    (defun main () (twice dot 1) 0))
+   ".#.#....")
+  ("a pixel"
+   (progn (draw-pixel 3 2) 0)
+   "........"
+   "........"
+   "...#....")
+  ("a digit from the machine's font"
+   (progn (draw-digit 1 0 0) 0)
+   "..#....."
+   ".##....."
+   "..#....."
+   "..#....."
+   ".###....")
+  ("clearing the screen"
+   ((defsprite dot "#.......")
+    (defun main () (draw dot 5 5) (clear-screen) (draw dot 0 0) 0))
+   "#.......")
+  ("draw-on draws a sprite of one colour in the second plane"
+   ((defsprite dot "##......")
+    (defun main () (draw-on 2 dot 0 0) (draw dot 0 1) 0))
+   "oo......"
+   "##......")
+  ("a sprite moved by a loop"
+   ((defsprite dot "#.......")
+    (defun main () (dotimes (i 4) (draw dot (* i 2) i)) 0))
+   "#......."
+   "..#....."
+   "....#..."
+   "......#."))
+
+(define-refusal-tests
+  ("a sprite of the wrong shape"
+   ((defsprite bad "####")
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a sprite drawn with a character it can't have"
+   ((defsprite bad "..xx....")
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("random of a number not known"
+   (let ((n 5)) (setq n 6) (random n))
+   xo-lisp:not-constant)
+  ("a field that the structure doesn't have"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun main () (let ((p (make-point :z 1))) (point-x p))))
+   xo-lisp:malformed-form)
+  ("a field with no type"
+   ((defstruct point (x 0))
+    (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a field given a value of the wrong type"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun main () (let ((p (make-point :x 1000))) (point-x p))))
+   xo-lisp:type-mismatch)
+  ("a structure changed through a borrow that only reads"
+   ((defstruct point (x 0 :type (unsigned-byte 8)))
+    (defun reset (p) (setf (point-x p) 0))
+    (defun main () (let ((p (make-point))) (reset p) (point-x p))))
+   xo-lisp:borrow-conflict p)
+  ("an array whose size is worked out as the program runs"
+   (let ((n 5)) (setq n 6) (let ((a (make-array n))) (aref a 0)))
+   xo-lisp:not-constant)
+  ("an instruction the assembler doesn't have"
+   (progn (asm (frob v0)) 0)
+   xo-lisp:bad-assembly))
 
 (defun run-tests ()
   (setf *failures* 0 *checks* 0)

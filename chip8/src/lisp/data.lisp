@@ -1,0 +1,466 @@
+;;;; Structures, arrays and sprites.
+(in-package #:xo-lisp)
+
+;;; --- Structures ---------------------------------------------------------
+;;;
+;;; The fields one after another in the order written, with no gaps: a
+;;; byte for a number of 8 bits, two for one of 16 bits or a pointer.
+
+(defun struct-of (type form)
+  (let ((type (prune type)))
+    (unless (and (consp type) (eq (first type) :struct))
+      (refuse 'type-mismatch form "This is ~A, and a structure is wanted."
+              (type-words type)))
+    (gethash (second type) (program-structs *program*))))
+
+(defun block-size (bytes)
+  "A block has to hold an address while it is free."
+  (max 2 bytes))
+
+(define-definer "DEFSTRUCT" (form library-p)
+  (destructuring-bind (name &rest fields) (rest form)
+    (unless (and name (symbolp name))
+      (refuse 'malformed-form form "DEFSTRUCT takes a name, then fields."))
+    (when (stringp (first fields)) (pop fields))
+    (let ((info (make-struct-info :name name))
+          (*definition* name)
+          (offset 0))
+      (setf (gethash name (program-structs *program*)) info)
+      (setf (struct-info-fields info)
+            (loop for field in fields
+                  collect (progn
+                            (unless (and (consp field) (proper-list-p field)
+                                         (symbolp (first field))
+                                         (getf (cddr field) :type))
+                              (refuse 'malformed-form form
+                                      "A field is written (name value :type type), ~
+                                       and the type has to be given: ~S" field))
+                            (let* ((type (parse-type (getf (cddr field) :type) form))
+                                   (entry (list (first field) type offset (second field))))
+                              (incf offset (type-size type))
+                              entry))))
+      (setf (struct-info-size info) (block-size offset))
+      (flet ((name-of (control &rest arguments)
+               (intern (apply #'format nil control arguments) (symbol-package name))))
+        ;; The constructor takes each field by name.
+        (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))
+              (lambda (whole)
+                (let ((given (rest whole)))
+                  (unless (evenp (length given))
+                    (refuse 'malformed-form whole "A name here has no value after it."))
+                  (loop for (key nil) on given by #'cddr
+                        unless (and (keywordp key)
+                                    (find (symbol-name key) (struct-info-fields info)
+                                          :key (lambda (field) (symbol-name (first field)))
+                                          :test #'string=))
+                          do (refuse 'malformed-form whole "~A has no field ~S." name key))
+                  `(%make-struct ,name
+                                 ,@(loop for (field nil nil init) in (struct-info-fields info)
+                                         collect (let ((found (loop for (key value) on given by #'cddr
+                                                                    when (string= (symbol-name key)
+                                                                                  (symbol-name field))
+                                                                      return (list value))))
+                                                   (if found (first found) init)))))))
+        (dolist (field (struct-info-fields info))
+          (let ((reader (name-of "~A-~A" name (first field)))
+                (field-name (first field)))
+            (setf (gethash reader (program-macros *program*))
+                  (lambda (whole)
+                    (unless (= 2 (length whole))
+                      (refuse 'malformed-form whole "~A takes a ~A." reader name))
+                    `(%field ,name ,field-name ,(second whole))))
+            (setf (gethash reader (program-setters *program*))
+                  (lambda (place value)
+                    `(%set-field ,name ,field-name ,(second place) ,value)))))))))
+
+(defun find-field (struct-name field-name form)
+  (let* ((info (or (gethash struct-name (program-structs *program*))
+                   (refuse 'unknown-name form "There is no structure ~A." struct-name)))
+         (field (or (assoc field-name (struct-info-fields info))
+                    (refuse 'unknown-name form "~A has no field ~A." struct-name field-name))))
+    (values info field)))
+
+(define-special "%MAKE-STRUCT" (form context)
+  (destructuring-bind (name &rest values) (rest form)
+    (let* ((info (gethash name (program-structs *program*)))
+           (nodes (mapcar #'convert values)))
+      (loop for node in nodes
+            for (nil type) in (struct-info-fields info)
+            do (unify type (node-type node) (node-form node)))
+      (make-primitive :name "%MAKE-STRUCT" :arguments nodes :data info :form form
+                      :type (list :struct name)))))
+
+(define-special "%FIELD" (form context)
+  (destructuring-bind (name field-name value) (rest form)
+    (multiple-value-bind (info field) (find-field name field-name form)
+      (declare (ignore info))
+      (let ((node (convert value)))
+        (unify (list :struct name) (node-type node) (node-form node))
+        (make-primitive :name "%FIELD" :arguments (list node) :data field :form form
+                        :type (second field))))))
+
+(define-special "%SET-FIELD" (form context)
+  (destructuring-bind (name field-name structure value) (rest form)
+    (multiple-value-bind (info field) (find-field name field-name form)
+      (declare (ignore info))
+      (let ((structure (convert structure))
+            (value (convert value)))
+        (unify (list :struct name) (node-type structure) (node-form structure))
+        (unify (second field) (node-type value) (node-form value))
+        (make-primitive :name "%SET-FIELD" :arguments (list structure value)
+                        :data field :form form :type :void)))))
+
+(defun store-bytes (node offset)
+  "Put the simple NODE, in as many bytes as its type takes, at OFFSET from
+where %POINT last pointed."
+  (let* ((size (node-size node))
+         (registers (if (zerop size)
+                        (progn (emit 'ld (v +ve+) 0) (list +ve+))
+                        (fetch node size))))
+    (repoint)
+    (offset-i offset)
+    (emit 'save (v (first registers)) (v (first (last registers))))))
+
+(defun load-bytes (size)
+  "As many bytes as SIZE from I, into V0 or V0:V1."
+  (emit 'ld (v (- (max size 1) 1)) '[i]))
+
+(define-primitive "%MAKE-STRUCT" (0 nil)
+  :generator (lambda (node)
+               (let ((info (primitive-data node)))
+                 (call-routine (alloc-routine (struct-info-size info)))
+                 (point)
+                 (loop for argument in (primitive-arguments node)
+                       for (nil nil offset) in (struct-info-fields info)
+                       do (store-bytes argument offset))
+                 (emit 'ld 'i '%point-address)
+                 (emit 'ld (v 1) '[i])))
+  :hold-all-p t
+  :takes '(:take)
+  :gives :fresh
+  :pure-p t)
+
+(define-primitive "%FIELD" (1)
+  :generator (lambda (node)
+               (gen (first (primitive-arguments node)))
+               (point)
+               (offset-i (third (primitive-data node)))
+               (load-bytes (node-size node)))
+  :gives :borrow
+  :pure-p t)
+
+(define-primitive "%SET-FIELD" (2)
+  :generator (lambda (node)
+               (destructuring-bind (structure value) (primitive-arguments node)
+                 (let ((offset (third (primitive-data node))))
+                   (when (owned-type-p (node-type value))
+                     (gen structure)
+                     (point)
+                     (offset-i offset)
+                     (emit 'ld (v 1) '[i])
+                     (call-routine (free-routine (node-type value))))
+                   (gen structure)
+                   (point)
+                   (store-bytes value offset))))
+  :hold-all-p t
+  :takes '(:mutate :take))
+
+(defmethod free-forms-of ((kind (eql :struct)) type name)
+  (let* ((info (gethash (second type) (program-structs *program*)))
+         (owned (loop for (nil field-type offset) in (struct-info-fields info)
+                      when (owned-type-p field-type)
+                        collect (cons (free-routine field-type) offset)))
+         (cell (label "~A-CELL" name)))
+    (values
+     (+ 1 (loop for (routine) in owned maximize (routine-depth routine) into most
+                finally (return (max 1 (or most 0)))))
+     (append (list "%HEAP-P" "%POINT" "%POINT-DE"
+                   (head-routine (struct-info-size info)))
+             (mapcar #'car owned))
+     `(,(label "~A" name)
+       (call %heap-p)
+       (sne vf 0)
+       (ret)
+       ,@(when owned
+           `((ld i ,cell)
+             (ld [i] v1)
+             ,@(loop for (routine . offset) in owned
+                     append `((ld i ,cell)
+                              (ld v1 [i])
+                              (call %point)
+                              ,@(unless (zerop offset) `((ld vf ,offset) (add i vf)))
+                              (ld v1 [i])
+                              (call ,(routine-label routine))))
+             (ld i ,cell)
+             (ld v1 [i])))
+       (ld vd v0)
+       (ld ve v1)
+       ,@(give-back (struct-info-size info))
+       (ret)
+       ,@(when owned `(,cell (bytes 0 0)))))))
+
+;;; --- Arrays -------------------------------------------------------------
+;;;
+;;; A fixed number of elements, one after another. The elements are numbers.
+
+(defun array-of (node)
+  "The type of NODE, which has to be an array whose size is known."
+  (let ((type (prune (node-type node))))
+    (unless (and (consp type) (eq (first type) :array))
+      (refuse 'type-mismatch (node-form node)
+              "This is ~A, and an array is wanted." (type-words type)
+              :found type))
+    type))
+
+(defun array-bytes (type)
+  (* (third type) (type-size (second type))))
+
+(define-special "MAKE-ARRAY" (form context)
+  (destructuring-bind (size &key (initial-element 0) element-type) (rest form)
+    (let ((size (if (and (consp size) (named-p (first size) "QUOTE"))
+                    (second size)
+                    size)))
+      (when (consp size) (setf size (first size)))
+      (let ((count (constant-form-value size form))
+            (element (if element-type
+                         (parse-type (if (and (consp element-type)
+                                              (named-p (first element-type) "QUOTE"))
+                                         (second element-type)
+                                         element-type)
+                                     form)
+                         (make-tvar)))
+            (initial (convert initial-element)))
+        (unless (<= 1 count 32767)
+          (refuse 'too-many form "An array has from 1 to 32767 elements."
+                  :limit 32767 :count count))
+        (unify element (node-type initial) form)
+        (unify (make-integer-tvar) element form)
+        (make-primitive :name "%MAKE-ARRAY" :arguments (list initial) :form form
+                        :type (list :array element count))))))
+
+(define-primitive "%MAKE-ARRAY" (1)
+  :generator
+  (lambda (node)
+    (let* ((type (resolve (node-type node)))
+           (size (type-size (second type)))
+           (initial (first (primitive-arguments node)))
+           (loop (make-label "FILL")))
+      (call-routine (alloc-routine (block-size (array-bytes type))))
+      (point)
+      ;; Fill it, counting the elements down in V0:V1. Where the block is
+      ;; stays in the instruction that points at it.
+      (let ((registers (fetch initial size :copy t)))
+        (load-constant (third type) 2)
+        (emit-label loop)
+        (emit 'save (v (first registers)) (v (first (last registers))))
+        (emit 'ld 'vf size)
+        (emit 'add 'i 'vf)
+        (emit 'ld (v +vc+) 1)
+        (emit 'sub (v 1) (v +vc+))
+        (emit 'se 'vf 1)
+        (emit 'add (v 0) 255)
+        (emit 'ld (v +vc+) (v 0))
+        (emit 'or (v +vc+) (v 1))
+        (emit 'se (v +vc+) 0)
+        (emit 'jp loop))
+      (emit 'ld 'i '%point-address)
+      (emit 'ld (v 1) '[i])))
+  :hold-all-p t
+  :gives :fresh
+  :pure-p t)
+
+(defun gen-element-address (array index)
+  "Point I at the element of ARRAY numbered INDEX, which is simple."
+  (let ((size (type-size (second (resolve (node-type array))))))
+    (gen array)
+    (multiple-value-bind (value known) (constant-value index)
+      (cond (known
+             (let ((offset (* value size)))
+               (unless (zerop offset)
+                 (load-constant offset 2 +vd+)
+                 (emit 'add (v 1) (v +ve+))
+                 (emit 'add (v 0) 'vf)
+                 (emit 'add (v 0) (v +vd+)))))
+            (t
+             (let ((registers (fetch index (node-size index))))
+               (dotimes (i size)
+                 (emit 'add (v 1) (v (first (last registers))))
+                 (emit 'add (v 0) 'vf)
+                 (when (rest registers)
+                   (emit 'add (v 0) (v (first registers)))))))))
+    (point)))
+
+(defun type-element (node)
+  (destructuring-bind (array index &rest more) (primitive-arguments node)
+    (declare (ignore more))
+    (unify (make-integer-tvar) (node-type index) (node-form index))
+    (when (signed-type-p (node-type index))
+      (refuse 'type-mismatch (node-form index)
+              "An array is not counted along with a number that has a sign."))
+    (second (array-of array))))
+
+(define-primitive "AREF" (2)
+  :typer (lambda (node) (setf (node-type node) (type-element node)))
+  :generator (lambda (node)
+               (destructuring-bind (array index) (primitive-arguments node)
+                 (gen-element-address array index)
+                 (load-bytes (node-size node))))
+  :hold-all-p t
+  :pure-p t)
+
+(define-primitive "%SET-AREF" (3)
+  :typer (lambda (node)
+           (let ((value (third (primitive-arguments node))))
+             (unify (type-element node) (node-type value) (node-form value))
+             (setf (node-type node) :void)))
+  :generator (lambda (node)
+               (destructuring-bind (array index value) (primitive-arguments node)
+                 (gen-element-address array index)
+                 (store-bytes value 0)))
+  :hold-all-p t
+  :takes '(:mutate :borrow))
+
+(define-setter aref (array index) (value) `(%set-aref ,array ,index ,value))
+
+(define-special "ARRAY-LENGTH" (form context)
+  (destructuring-bind (array) (rest form)
+    (let ((count (third (array-of (convert array)))))
+      (constant count (make-integer-tvar count) form))))
+
+(defmethod free-forms-of ((kind (eql :array)) type name)
+  (let ((size (block-size (array-bytes type))))
+    (values 2
+            (list "%HEAP-P" "%POINT-DE" (head-routine size))
+            `(,(label "~A" name)
+              (call %heap-p)
+              (sne vf 0)
+              (ret)
+              (ld vd v0)
+              (ld ve v1)
+              ,@(give-back size)
+              (ret)))))
+
+;;; --- Sprites ------------------------------------------------------------
+
+(defun sprite-bytes (rows form)
+  "The bytes of a sprite drawn as ROWS, how many rows it has, and how many
+planes."
+  (let* ((width (length (first rows)))
+         (count (length rows))
+         (characters (remove-duplicates (apply #'concatenate 'string rows)))
+         (planes (if (intersection (coerce characters 'list) '(#\1 #\2 #\3)) 2 1)))
+    (unless (and (every #'stringp rows)
+                 (every (lambda (row) (= width (length row))) rows)
+                 (or (and (= width 8) (<= 1 count 15))
+                     (and (= width 16) (= count 16))))
+      (refuse 'malformed-form form
+              "A sprite is from 1 to 15 rows of 8, or 16 rows of 16."))
+    (let ((allowed (if (= planes 2) ".123" ".#")))
+      (dolist (character (coerce characters 'list))
+        (unless (find character allowed)
+          (refuse 'malformed-form form
+                  "A sprite is drawn with . and #, or with . 1 2 and 3 for two ~
+                   planes, and this has ~S." character))))
+    (flet ((plane (lit)
+             (loop for row in rows
+                   append (loop for start from 0 below width by 8
+                                collect (loop for at from start below (+ start 8)
+                                              for bit downfrom 7
+                                              sum (if (find (char row at) lit)
+                                                      (ash 1 bit)
+                                                      0))))))
+      (values (if (= planes 2)
+                  (append (plane "13") (plane "23"))
+                  (plane "#"))
+              count planes))))
+
+(define-definer "DEFSPRITE" (form library-p)
+  (destructuring-bind (name &rest rows) (rest form)
+    (unless (and name (symbolp name) rows)
+      (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
+    (let ((*definition* name))
+      (multiple-value-bind (bytes count planes) (sprite-bytes rows form)
+        (let ((label (make-label "SPRITE"))
+              (type (list :sprite count planes)))
+          (when (= planes 2) (setf (program-planes-p *program*) t))
+          (push (cons label bytes) (program-data *program*))
+          (setf (gethash name (program-constants *program*))
+                (lambda (form) (make-address :label label :type type :form form))))))))
+
+;;; What kind a sprite is, is read from its type, which may not be known
+;;; until the whole program has been looked at: a parameter's is found from
+;;; what it is called with. So these are worked out when they are asked for.
+
+(defun sprite-teller (function)
+  (lambda (node)
+    (let ((type (prune (node-type (first (primitive-arguments node))))))
+      (if (and (consp type) (eq (first type) :sprite))
+          (values (funcall function type) t)
+          (values nil nil)))))
+
+(defun sprite-kind-unknown (node)
+  (refuse 'not-constant (node-form node)
+          "What kind of sprite this is isn't known: it is ~A. Say its type, ~
+           as in (declare (type (sprite 8) name))."
+          (type-words (node-type (first (primitive-arguments node))))))
+
+(define-primitive "SPRITE-ROWS" (1)
+  :typer (lambda (node) (setf (node-type node) :u8))
+  :teller (sprite-teller #'second)
+  :generator #'sprite-kind-unknown
+  :pure-p t)
+
+(define-primitive "SPRITE-PLANES" (1)
+  :typer (lambda (node) (setf (node-type node) :u8))
+  :teller (sprite-teller #'third)
+  :generator #'sprite-kind-unknown
+  :pure-p t)
+
+(define-primitive "SPRITE-LARGE-P" (1)
+  :typer (lambda (node) (setf (node-type node) :boolean))
+  :teller (sprite-teller (lambda (type) (if (= 16 (second type)) 1 0)))
+  :generator #'sprite-kind-unknown
+  :pure-p t)
+
+;;; --- Planes -------------------------------------------------------------
+;;;
+;;; A program that never draws in the second plane has no PLANE instruction
+;;; in it at all.
+
+(define-primitive "%PLANE" (1)
+  :typer (lambda (node) (setf (node-type node) :void))
+  :generator (lambda (node)
+               (when (program-planes-p *program*)
+                 (multiple-value-bind (planes known)
+                     (constant-value (first (primitive-arguments node)))
+                   (unless known
+                     (refuse 'not-constant (node-form node)
+                             "Which planes to draw in has to be known when the ~
+                              program is compiled."))
+                   (emit 'plane planes)))))
+
+(defun second-plane-p (node)
+  "Whether NODE sets the planes to anything but the first."
+  (and (primitive-p node)
+       (string= "%PLANE" (primitive-name node))
+       (multiple-value-bind (planes known)
+           (constant-value (first (primitive-arguments node)))
+         (not (and known (= planes 1))))))
+
+(define-primitive "%ALL-PLANES" (0)
+  :typer (lambda (node) (setf (node-type node) :void))
+  :generator (lambda (node)
+               (declare (ignore node))
+               (when (program-planes-p *program*) (emit 'plane 3))))
+
+(define-primitive "%MASK" (1)
+  ;; The least number that is all ones in binary and not less than N - 1.
+  :typer #'type-arithmetic
+  :folder (lambda (node values)
+            (declare (ignore node))
+            (values (1- (ash 1 (integer-length (1- (max 1 (first values)))))) t))
+  :generator (lambda (node)
+               (refuse 'not-constant (node-form node)
+                       "RANDOM takes a number that is known when the program ~
+                        is compiled."))
+  :pure-p t)
