@@ -251,7 +251,7 @@
   ("a function called that is only a variable"
    ((defun apply-it (f x) (funcall f x))
     (defun main () (apply-it 1 2)))
-   xo-lisp:malformed-form)
+   xo-lisp:type-mismatch)
   ("nreverse given a list without move"
    (let ((xs (list 1 2 3))) (let ((ys (nreverse xs))) (first ys)))
    xo-lisp:move-missing xs))

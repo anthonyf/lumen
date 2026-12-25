@@ -70,7 +70,27 @@ least that will do: a byte for a number, a boolean for NIL."
   (let ((type (resolve type)))
     (cond ((eq type :void) 0)
           ((member type '(:u8 :s8 :boolean)) 1)
+          ;; A function kept as a value is a number that says which.
+          ((and (consp type) (eq (first type) :function)) 1)
           (t 2))))
+
+(defun settled-type (type)
+  "TYPE with nothing unknown in it, or NIL if some of it is not known yet.
+Nothing is settled by asking."
+  (let ((type (prune type)))
+    (cond ((tvar-p type) nil)
+          ((atom type) type)
+          (t (ecase (first type)
+               ((:struct :sprite) type)
+               (:list (let ((of (settled-type (second type))))
+                        (and of (list :list of))))
+               (:array (let ((of (settled-type (second type))))
+                         (and of (list :array of (third type)))))
+               (:function
+                (let ((takes (mapcar #'settled-type (second type)))
+                      (gives (settled-type (third type))))
+                  (and (every #'identity takes) gives
+                       (list :function takes gives)))))))))
 
 (defun pointer-type-p (type)
   (let ((type (prune type)))

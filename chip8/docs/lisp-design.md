@@ -1782,6 +1782,10 @@ test is adding a line:
 - No recursion, with the loop shown; tail calls as jumps, with their
   arguments moved all at once; the count of calls against sixteen.
 - Every variable in a register or at a fixed address.
+- Functions with a name kept as values, `#'name`: in a variable, given to
+  a function, or in a field of a structure, and called with `funcall`. A
+  field of the type `(function (shape) (unsigned-byte 8))` in the structure
+  `shape` holds a function to call with the structure itself.
 - The heap: a free list for each size, the pointer that moves up, and the
   halt when memory runs out, which draws the size that was wanted.
 - Cons cells and lists, structures, arrays of numbers, quoted lists of
@@ -1811,8 +1815,10 @@ test is adding a line:
 
 - **Code kept in high memory and copied down.** A program whose code passes
   4K is refused. Data can lie anywhere.
-- **Functions kept as values**, and so closures that are stored or returned.
-  A function can only be given to an inline function.
+- **A `lambda` kept as a value**, and so closures that are stored or
+  returned. A `lambda` can only be given to an inline function. Nor can a
+  function kept as a value be one that takes `&optional` or `&key`, or that
+  keeps what it is given with `owned`.
 - **Going from a refusal found later to its place.** A mistake in an
   earlier definition that only shows once a later one is written is reported
   at the later one, and names the earlier definition and its file, but not
@@ -1844,6 +1850,25 @@ These were settled in the building, and none has been agreed:
 - **V2 to VB hold variables, and VC, VD and VE are for working in.**
   Variables that don't fit, and global variables, are in the 240 bytes below
   the program that the fonts leave free.
+- **A function kept as a value is a number, and a call through one goes by
+  a function the compiler writes**, where the design has a table of jumps
+  for each type of function. For each type that is called through a value
+  the compiler writes one function, which compares the number with that of
+  each function of the type the program keeps and calls the one it is, as
+  its last thing. So nothing else had to change: where the arguments go,
+  what is lent and what may be changed, how deep calls nest, and that
+  nothing is entered twice are all worked out as for calls by name. It
+  costs two instructions for each function of the type, where a table
+  costs the same for any number. What follows from it:
+  - The type of what is called has to be known where `funcall` is written,
+    so a variable or parameter that holds a function has its type declared.
+  - A call through a value may reach any function of its type that the
+    program keeps anywhere. So a function kept as a value can't itself call
+    through a value of its own type: that would be recursion.
+  - If any function of a type changes what it is given, with `mutable`,
+    then a call through a value of that type may change it.
+  - A variable that holds no function is NIL. Calling it is not checked: it
+    calls the function of its type that was kept last.
 - **The list functions are inline**, since that is how one definition
   serves lists of every type.
 - **`array-length`** gives the size of an array, which is in its type.
