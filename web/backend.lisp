@@ -197,12 +197,17 @@
                              (js:get event "offsetY") state))))
       (on window "keydown"
           (lambda (event)
-            (let ((key (key-name (js:get event "code"))))
-              (note-key backend key t)
-              ;; Stop the page from scrolling under the game.
-              (when (member key '(:up :down :left :right :space
-                                  :page-up :page-down))
-                (js:call event "preventDefault")))))
+            ;; A key with Control or Command is the browser's: to print, to
+            ;; reload, to close the tab. The game gets neither it nor a say
+            ;; in what it does.
+            (unless (or (eq t (js:get event "ctrlKey"))
+                        (eq t (js:get event "metaKey")))
+              (let ((key (key-name (js:get event "code"))))
+                (note-key backend key t)
+                ;; Stop the page from scrolling under the game.
+                (when (member key '(:up :down :left :right :space
+                                    :page-up :page-down))
+                  (js:call event "preventDefault"))))))
       (on window "keyup"
           (lambda (event) (note-key backend (key-name (js:get event "code")) nil)))
       (on window "blur"
