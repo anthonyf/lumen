@@ -123,27 +123,36 @@ and was told it is no pointer.")
           (t kind))))
 
 (defun check-early-answers (fn body kind)
-  "FN gives back KIND, the kind of BODY. Refuse if something that asked
-before that was known was told wrong."
+  "FN gives back KIND, the kind of BODY. Something may have asked before
+that was known, and been told it is no pointer: put that right, or refuse."
   (let ((askers (loop for (asked . asker) in *asked-early*
                       when (eq asked fn) collect asker)))
     (flet ((same-p (a b)
              (if (and (consp a) (consp b))
                  (null (set-exclusive-or (rest a) (rest b)))
-                 (eq a b))))
-      (when (and askers
-                 (or (and (remove fn askers) (not (eq kind :none)))
-                     ;; FN asked about itself: is the answer still the same,
-                     ;; now that it is known?
-                     (not (same-p kind (kind-of body)))))
-        (refuse 'borrow-outlives nil
-                "~A~{ and ~A~} end by calling each other, and give back a ~
-                 pointer: whose it is can't be worked out round such a ~
-                 loop. Have one function do the going round, with a loop ~
-                 or by calling itself."
-                (fn-name fn)
-                (mapcar #'fn-name (remove-duplicates (remove fn askers)))
-                :about (fn-name fn))))))
+                 (eq a b)))
+           (give-up (control)
+             (refuse 'borrow-outlives nil control
+                     (fn-name fn)
+                     (mapcar #'fn-name (remove-duplicates (remove fn askers)))
+                     :about (fn-name fn))))
+      (cond ((null askers))
+            ;; Another function was told, and has been checked with that.
+            ((remove fn askers)
+             (unless (eq kind :none)
+               (give-up "~A~{ and ~A~} call each other, and give back a ~
+                         pointer: whose it is can't be worked out round ~
+                         such a loop. Have one function do the going ~
+                         round, with a loop or by calling itself.")))
+            ;; FN asked about itself, as its last thing: what it gives back
+            ;; is then worked out again until it stays the same.
+            (t (loop repeat 8
+                     for again = (kind-of body)
+                     do (when (same-p again (gethash fn *fn-kinds*))
+                          (return))
+                        (setf (gethash fn *fn-kinds*) again)
+                     finally (give-up "What ~A gives back, calling itself, ~
+                                       can't be worked out.~*")))))))
 
 (defun kind-of (node)
   "The kind of the value of NODE."
@@ -238,16 +247,25 @@ or from a place where the state was MOVED and SURELY."
                    (member var (rest (var-class borrower))))
           ;; A variable the compiler made, as for a block's value, has no
           ;; name to show.
-          (if (symbol-package (var-name borrower))
+          (cond
+            ((eq borrower var)
+             (refuse 'borrow-conflict form
+                     "What ~A was lent can't be ~A here except through ~A ~
+                      itself: ~A has been pointed further into it, and ~
+                      has to stay good."
+                     (var-name var) what (var-name var) (var-name var)
+                     :borrower (var-name borrower) :about (var-name var)))
+            ((symbol-package (var-name borrower))
               (refuse 'borrow-conflict form
                       "~A can't be ~A here, while ~A still borrows from it. ~
                        Do it after the LET of ~A has ended."
                       (var-name var) what (var-name borrower) (var-name borrower)
-                      :borrower (var-name borrower) :about (var-name var))
+                      :borrower (var-name borrower) :about (var-name var)))
+            (t
               (refuse 'borrow-conflict form
                       "~A can't be ~A here, while the value of a block round ~
                        this still borrows from it. Do it after that block."
-                      (var-name var) what :about (var-name var))))))))
+                      (var-name var) what :about (var-name var)))))))))
 
 (defun check-mutable (node)
   "Refuse if what NODE points to can't be changed here."
