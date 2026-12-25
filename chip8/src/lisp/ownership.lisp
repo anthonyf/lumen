@@ -204,11 +204,18 @@ or from a place where the state was MOVED and SURELY."
         (when (and (not (eq borrower except))
                    (not (eq borrower var))
                    (member var (rest (var-class borrower))))
-          (refuse 'borrow-conflict form
-                  "~A can't be ~A here, while ~A still borrows from it. Do it ~
-                   after the LET of ~A has ended."
-                  (var-name var) what (var-name borrower) (var-name borrower)
-                  :borrower (var-name borrower) :about (var-name var)))))))
+          ;; A variable the compiler made, as for a block's value, has no
+          ;; name to show.
+          (if (symbol-package (var-name borrower))
+              (refuse 'borrow-conflict form
+                      "~A can't be ~A here, while ~A still borrows from it. ~
+                       Do it after the LET of ~A has ended."
+                      (var-name var) what (var-name borrower) (var-name borrower)
+                      :borrower (var-name borrower) :about (var-name var))
+              (refuse 'borrow-conflict form
+                      "~A can't be ~A here, while the value of a block round ~
+                       this still borrows from it. Do it after that block."
+                      (var-name var) what :about (var-name var))))))))
 
 (defun check-mutable (node)
   "Refuse if what NODE points to can't be changed here."
@@ -263,7 +270,17 @@ that NODE in its turn ends with."
     (series (note-last (first (last (series-forms node))) outer))
     (conditional (note-last (conditional-then node) outer)
                  (note-last (conditional-else node) outer))
-    (binding (setf (gethash node *ending-with*) outer))))
+    (binding
+     (setf (gethash node *ending-with*) outer)
+     ;; A block's value is whatever is put in its result, after which the
+     ;; block is left: a LET that is put there ends where the block does.
+     (let ((result (block-result node)))
+       (when result
+         (walk (lambda (inner)
+                 (when (and (assignment-p inner)
+                            (eq (assignment-var inner) result))
+                   (note-last (assignment-value inner) node)))
+               (binding-body node)))))))
 
 (defun ending-with (node)
   "The variables of the LETs round NODE that end where NODE does."
