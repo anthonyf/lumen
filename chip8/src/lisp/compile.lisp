@@ -54,6 +54,11 @@ kept, and NIL is the value."
       ((named-p head "PROGN") (define-all (rest form) :library library-p))
       ((named-p head "IN-PACKAGE" "DEFPROGRAM" "BUILD-ROM"))
       ((named-p head "DEFUN") (define-function form library-p))
+      ((and (named-p head "DEFMACRO" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFTYPE")
+            (not (and (consp (rest form)) (second form) (symbolp (second form))
+                      (or (named-p head "DEFVAR" "DEFPARAMETER") (cddr form)))))
+       (refuse 'malformed-form form "~A is not written with the parts it takes."
+               head))
       ((named-p head "DEFMACRO")
        (destructuring-bind (name lambda-list &rest body) (rest form)
          (setf (gethash name (program-macros *program*))
@@ -104,7 +109,7 @@ kept, and NIL is the value."
                                  (destructuring-bind ,lambda-list ,arguments
                                    ,@body)))))))
       ((gethash (symbol-name head) *definers*)
-       (funcall (gethash (symbol-name head) *definers*) form library-p))
+       (call-converter (gethash (symbol-name head) *definers*) form library-p))
       (t (refuse 'malformed-form form
                  "Only definitions can be written outside a function, and ~A ~
                   is not one." head)))))

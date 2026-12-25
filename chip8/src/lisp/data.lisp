@@ -54,13 +54,17 @@
                                           :key (lambda (field) (symbol-name (first field)))
                                           :test #'string=))
                           do (refuse 'malformed-form whole "~A has no field ~S." name key))
-                  `(%make-struct ,name
-                                 ,@(loop for (field nil nil init) in (struct-info-fields info)
-                                         collect (let ((found (loop for (key value) on given by #'cddr
-                                                                    when (string= (symbol-name key)
-                                                                                  (symbol-name field))
-                                                                      return (list value))))
-                                                   (if found (first found) init)))))))
+                  (in-written-order
+                   given
+                   (lambda (given)
+                     `(%make-struct
+                       ,name
+                       ,@(loop for (field nil nil init) in (struct-info-fields info)
+                               collect (let ((found (loop for (key value) on given by #'cddr
+                                                          when (string= (symbol-name key)
+                                                                        (symbol-name field))
+                                                            return (list value))))
+                                         (if found (first found) init)))))))))
         (dolist (field (struct-info-fields info))
           (let ((reader (name-of "~A-~A" name (first field)))
                 (field-name (first field)))
@@ -345,6 +349,8 @@ where %POINT last pointed."
 (defun sprite-bytes (rows form)
   "The bytes of a sprite drawn as ROWS, how many rows it has, and how many
 planes."
+  (unless (every #'stringp rows)
+    (refuse 'malformed-form form "The rows of a sprite are strings."))
   (let* ((width (length (first rows)))
          (count (length rows))
          (characters (remove-duplicates (apply #'concatenate 'string rows)))

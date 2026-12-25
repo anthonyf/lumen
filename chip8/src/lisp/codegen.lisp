@@ -470,9 +470,17 @@ Otherwise go on."
 ;;; --- Calls --------------------------------------------------------------
 
 (defun gen-call (node)
-  (loop for argument in (call-arguments node)
-        for parameter in (fn-parameters (call-fn node))
-        do (gen-into argument parameter))
+  ;; What has to be worked out comes first, and what only has to be fetched
+  ;; is put in its parameter after: a call made while working an argument
+  ;; out uses the same memory as the parameters of this one. NORMALIZE has
+  ;; seen that nothing worked out is followed by a call.
+  (flet ((pass (simple)
+           (loop for argument in (call-arguments node)
+                 for parameter in (fn-parameters (call-fn node))
+                 when (eq simple (and (simple-p argument) t))
+                   do (gen-into argument parameter))))
+    (pass nil)
+    (pass t))
   (emit 'call (fn-label (call-fn node))))
 
 (defun place-bytes (var)
