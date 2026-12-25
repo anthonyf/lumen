@@ -13,6 +13,10 @@
 
 (defvar *fn-kinds* nil "FN -> the kind of what it gives back.")
 (defvar *classes* nil "VAR -> :OWNER, or (:BORROW root ...).")
+(defvar *working* nil
+  "While classes are being worked out, VAR -> its class as far as is known.")
+(defvar *visited* nil "The variables looked at in this round of it.")
+(defvar *changed* nil "Whether this round changed any class.")
 (defvar *sources* nil "VAR -> the nodes whose values are put in it.")
 (defvar *transit* nil "VAR -> the kind of the value it carries past a freeing.")
 (defvar *moved* '() "(VAR . form) for each variable that may have been moved, or :DEAD where the program can't come.")
@@ -49,11 +53,6 @@ none."
 ;;; on the first: a cursor and the one behind it, each given the other. So
 ;;; the classes of all the variables one depends on are worked out together,
 ;;; again and again until none of them changes. They only ever grow.
-
-(defvar *working* nil
-  "While classes are being worked out, VAR -> its class as far as is known.")
-(defvar *visited* nil "The variables looked at in this round of it.")
-(defvar *changed* nil "Whether this round changed any class.")
 
 (defun same-class-p (a b)
   (or (eq a b)
