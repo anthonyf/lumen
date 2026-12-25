@@ -325,10 +325,6 @@ left until there are real programs, and their sizes are known.
 - **The stack.** The machine's own stack holds return addresses only, and
   can't be read. Arguments and local variables need a stack in memory,
   reached through `I`, with registers set aside for its pointer.
-- **Calling a closure.** The machine has no call to an address held in a
-  register. Two ways: write a `CALL` instruction into memory and jump to it,
-  or jump through a table with `JP V0, addr`, one entry for each lambda.
-  Both are bound by the 12-bit limit below.
 - **The heap.** A free list of cons cells, and an area for arrays and for the
   environments of closures.
 - **Built-in functions** for the machine: drawing sprites, reading keys, the
@@ -409,6 +405,37 @@ is copied, which is seldom.
 **Considered and set aside.** A flag in place of the slot: one byte for each
 function, read at each call. It takes about eight bytes at every call, and a
 register and `I` to read it.
+
+### Calling a function held as a value
+
+The machine has no call to an address held in a register: `CALL` takes a
+fixed address. It does have `JP V0, addr`, which jumps to a fixed address
+plus `V0`.
+
+**Decided.** Every function whose value is taken, a lambda or a named
+function passed as an argument, has an entry in one table in low memory.
+An entry is two bytes that hold a `JP`, as a slot is: for a function that
+shares its address the entry is its slot, and for one that is always in
+place it jumps straight to the function.
+
+- **A function value** holds the offset of its entry in the table, in one
+  byte. A closure holds that byte and then what it captured.
+- **To call one**, the offset is put in `V0`, a pointer to what the closure
+  captured is passed as an argument that isn't written, and a `CALL` is made
+  to two bytes shared by all such calls, which hold `JP V0, table`. The entry
+  jumps to the function or to the code that copies it down, as for any call,
+  and the function returns to the caller.
+
+A function called by name is not in the table, and its slot can be anywhere
+in low memory.
+
+An offset of one byte reaches 128 entries. That is how many functions in the
+whole program can have their value taken, not how many can be loaded at
+once. A program with more can have a second table with its own two bytes to
+call through.
+
+`V0` is taken at the moment of such a call, so it can't carry an argument to
+a function called through a value.
 
 ### The registers during a copy
 
