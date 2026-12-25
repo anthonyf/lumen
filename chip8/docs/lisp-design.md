@@ -504,12 +504,65 @@ kept off the stack wherever they can be.
 3. **On a stack**, for recursive functions only. Each time one is entered
    anew, the values of the one before have to be put somewhere.
 
-**Decided.** A function is recursive if a path of calls leads from it back
-to itself, however long: `a` calls `b`, `b` calls `c`, `c` calls `a`. The
-compiler finds every such loop from which function calls which, and every
-function in a loop is recursive. A call through a value is taken to reach
-any function of that type whose value is taken, so some functions will be
-marked recursive that aren't, and none will be missed.
+**Decided.** A function is recursive if it can be entered again while it is
+still waiting for a call of its own to return. That is: it makes a call that
+is not a tail call, and a path of calls leads from there back to it, however
+long. `a` calls `b`, `b` calls `c`, `c` calls `a`. The compiler finds every
+such function from which function calls which. A call through a value is
+taken to reach any function of that type whose value is taken, so some
+functions will be marked recursive that aren't, and none will be missed.
+
+### Tail calls
+
+**Decided.** A tail call takes no room, and that is promised, not left to
+the compiler's choice. A function that calls itself as its last act can go
+round for ever.
+
+A call is a tail call when it is the last thing its function does, so that
+its value is the function's value: the last form of a body, or of either
+branch of an `if` that is itself last.
+
+- **It is compiled as a jump.** A call by name is a `JP` to the function or
+  its slot in place of a `CALL`, and a call through a value is `JP V0, table`
+  itself. Nothing is pushed, and the function that is reached returns to
+  whoever called the first.
+- **A function that only calls itself in tail calls is not recursive.** Once
+  it has made a tail call it is done, and what was in its registers and its
+  memory is no longer needed, so the next time round can use them again. It
+  needs no stack.
+- **Its code is no longer needed either**, so the function it jumps to can be
+  copied down over it.
+
+A loop of calls counts as recursion unless the function is done each time it
+is left. If `g` calls `f` and waits, and `f` makes a tail call to `g`, then
+`g` is entered while it is still waiting: `g` is recursive, and `f` is not.
+
+**Decided.** Freeing comes into it. A function frees what it owns when it is
+done, and a call that has freeing after it is not the last thing the function
+does.
+
+```lisp
+(defun total ()
+  (let ((xs (list 1 2 3)))
+    (sum xs)))               ; not a tail call: XS is freed after SUM returns
+
+(defun total ()
+  (let ((xs (list 1 2 3)))
+    (sum-and-free (move xs))))   ; a tail call: nothing of TOTAL's is left
+```
+
+So a call is a tail call only if nothing the function owns is still alive
+when it is made: all of it freed already, or moved into the call.
+
+**Open.**
+
+- A way to say that a call must be a tail call, so that the compiler refuses
+  the program if it isn't one. Without it, a call that stops being a tail
+  call, because of a value freed after it, goes unnoticed until the stack
+  fills.
+- The arguments of a tail call to the same function are worked out from the
+  variables they are about to replace, so the order in which they are put in
+  place matters.
 
 **Decided.** What the registers are for:
 
