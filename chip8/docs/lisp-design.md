@@ -120,31 +120,66 @@ as in a call, and it can be passed as a value.
 
 ### Parameters
 
-So far a function takes a fixed number of arguments, each one written at
-every call.
+**Decided.** A function called by name can have `&optional` and `&key`
+parameters, as in Common Lisp. Both are settled where the call is compiled
+and cost nothing as the program runs.
 
-**Open**, and to be talked through:
+```lisp
+(defun draw-score (score &optional (x 0) (y 0)) ...)
+(draw-score n)              ; compiled as (draw-score n 0 0)
 
-- **`&optional`**: a parameter that can be left out, with a value to use
-  when it is. For a call by name the compiler can put that value in where
-  the call is compiled, which costs nothing as the program runs.
-- **`&key`**: arguments given by name, in any order. For a call by name the
-  compiler can match the names to the parameters where the call is
-  compiled, and nothing of the names is left in the ROM.
-- **`&rest`**: any number of further arguments, gathered into a list. The
-  list has to be made each time the function is called, on the heap, and
-  freed after. A macro can often stand in: `(+ a b c)` can become
-  `(+ (+ a b) c)` with no list at all.
-- **A call through a value** knows only the type of the function it reaches,
-  not which function, so whatever of these is allowed there has to be part
-  of the type.
-- **`apply`**: calling a function with its arguments in a list. `funcall` is
-  already there, as a call through a value. There are no symbols as the
-  program runs, so `apply` would take a function and not a name. And the
-  length of a list isn't known until the program runs, while a function
-  takes a fixed number of arguments, so a mismatch could be found only
-  then. `apply` fits a function that takes `&rest`, or a list whose length
-  the compiler can see.
+(defun spawn (kind &key (x 0) (y 0) (speed 1)) ...)
+(spawn bat :speed 3 :y 20)  ; compiled as (spawn bat 0 20 3)
+```
+
+- **`&optional`**: where an argument is left out, the compiler puts in the
+  value the parameter names for that case.
+- **`&key`**: the compiler matches each name to its parameter, puts the
+  arguments in order, and fills in those left out. Nothing of the names is
+  left in the ROM.
+
+In the compiled program every function takes a fixed number of arguments,
+all of them given.
+
+**Decided.** A function held as a value takes plain arguments only, by
+position, each one given. A call through a value knows the type of the
+function it reaches and not which function, so there is nothing to look
+names or left-out arguments up in.
+
+**Decided.** There is no `&rest` in a function. Gathering arguments into a
+list would make the list on the heap at each call and free it after.
+
+A macro can take `&rest`, because a macro runs when the program is compiled
+and is given the call as it was written. So what takes any number of
+arguments is a macro that becomes calls with a fixed number, and nothing is
+gathered as the program runs:
+
+```lisp
+(+ a b c)       ; becomes (+ (+ a b) c)
+(list 1 2 3)    ; becomes (cons 1 (cons 2 (cons 3 nil)))
+```
+
+Two things follow. The arguments have to be written out in the call: a list
+made as the program runs can't be handed over as arguments. And a macro is
+not a value, so `+` of any number can't be passed to a function; a function
+of two arguments is passed in its place.
+
+**Decided.** There is no `apply`. `funcall` is there, as a call through a
+value. What `apply` is mostly used for is done another way: a list is added
+up with `reduce`, and a function that passes its arguments on to another is
+a macro. `apply` to a list whose length the compiler can see could be added
+later if it is wanted.
+
+**Proposed.** The value of a function that has `&optional` or `&key`
+parameters can't be taken as it is. It is wrapped in a `lambda` that says
+which arguments it passes:
+
+```lisp
+(mapcar (lambda (n) (draw-score n 8)) scores)
+```
+
+**Open.** Whether a function can tell that an optional argument was left
+out, as Common Lisp's third part of a parameter allows.
 
 ### Inline functions
 
