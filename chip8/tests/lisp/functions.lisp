@@ -900,3 +900,35 @@
       (funcall f (lambda () 3)))
     (defun main () (call-it #'funcall)))
    3))
+
+(define-run-tests
+  ("MAKE-ARRAY given as a function where its type is declared"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8)) (array (unsigned-byte 8) (3))) f))
+      (funcall f 3))
+    (defun main ()
+      (let ((a (call-it #'make-array)))
+        (setf (aref a 2) 9)
+        (+ (aref a 2) (array-length a)))))
+   12)
+  ("COERCE given as a function where its type is declared"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8) (unsigned-byte 16)) (unsigned-byte 16)) f))
+      (funcall f n '(unsigned-byte 16)))
+    (defun main ()
+      (let ((wide (call-it #'coerce 200)))
+        (if (= 400 (+ wide wide)) 1 0))))
+   1))
+
+(define-refusal-tests
+  ("MAKE-ARRAY given as a function, of a size its declared type doesn't have"
+   ((declaim (inline call-it))
+    (defun call-it (f)
+      (declare (type (function ((unsigned-byte 8)) (array (unsigned-byte 8) (3))) f))
+      (funcall f 4))
+    (defun main ()
+      (let ((a (call-it #'make-array)))
+        (aref a 0))))
+   xo-lisp:type-mismatch))

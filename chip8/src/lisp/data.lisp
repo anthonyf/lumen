@@ -212,9 +212,10 @@ where %POINT last pointed."
 
 (define-special-function "MAKE-ARRAY" (form context)
   (with-parts (size &key (initial-element 0) element-type) ((rest form) form)
-    (let ((size (if (and (consp size) (named-p (first size) "QUOTE"))
-                    (second size)
-                    size)))
+    (let ((size (let ((size (as-given size)))
+                  (if (and (consp size) (named-p (first size) "QUOTE"))
+                      (second size)
+                      size))))
       (when (consp size) (setf size (first size)))
       (let ((count (constant-form-value size form))
             (element (if element-type
