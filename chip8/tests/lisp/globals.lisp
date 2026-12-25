@@ -167,3 +167,66 @@
               (n (progn (setq xs (list 7 7 7)) 1)))
           (+ n (car p))))))
    xo-lisp:borrow-conflict xs))
+
+;;; What a function is given to change may be part of a global variable
+;;; that something else it is given, or holds by name, borrows from.
+
+(define-heap-tests
+  ("a global given to a helper that only puts numbers in it, while it is gone through"
+   ((defstruct enemy (hp 3 :type (unsigned-byte 8)))
+    (defstruct game
+      (score 0 :type (unsigned-byte 8))
+      (enemies nil :type (list enemy)))
+    (defvar *game* (make-game :enemies (list (make-enemy))))
+    (defun add (gm n)
+      (declare (mutable gm))
+      (setf (game-score gm) (+ n (game-score gm)))
+      0)
+    (defun tally (e) (add *game* (enemy-hp e)))
+    (defun main ()
+      (dolist (e (game-enemies *game*)) (tally e))
+      (game-score *game*)))
+   3 9)
+  ("a number put in a global through a parameter, while a variable borrows from it"
+   ((defvar *xs* (list 1 2 3))
+    (defun bump (p) (declare (mutable p)) (setf (car p) 9) 0)
+    (defun between () (bump *xs*))
+    (defun main () (let ((q (cdr *xs*))) (between) (car q))))
+   2 12))
+
+(define-refusal-tests
+  ("a global cut through a parameter, while a variable borrows from it"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p) (declare (mutable p)) (setf (cdr p) nil) 0)
+    (defun between () (cut *xs*))
+    (defun main () (let ((q (cdr *xs*))) (between) (car q))))
+   xo-lisp:borrow-conflict *xs*)
+  ("what is given to be changed, with part of the same global as another argument"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p q)
+      (declare (mutable p))
+      (setf (cdr p) nil)
+      (let ((z (list 9 9))) (+ (car z) (car q))))
+    (defun between (p) (declare (mutable p)) (cut p (cdr *xs*)))
+    (defun main () (between *xs*)))
+   xo-lisp:borrow-conflict *xs*)
+  ("the same, a function further up"
+   ((defvar *xs* (list 1 2 3))
+    (defun cut (p q)
+      (declare (mutable p))
+      (setf (cdr p) nil)
+      (let ((z (list 9 9))) (+ (car z) (car q))))
+    (defun between (p q) (declare (mutable p)) (cut p q))
+    (defun above (p) (declare (mutable p)) (between p (cdr *xs*)))
+    (defun main () (above *xs*)))
+   xo-lisp:borrow-conflict *xs*)
+  ("the same, of a structure whose list is emptied"
+   ((defstruct box (items nil :type (list (unsigned-byte 8))))
+    (defvar *b* (make-box :items (list 1 2)))
+    (defun clear (b q)
+      (declare (mutable b))
+      (setf (box-items b) nil)
+      (let ((z (list 9 9))) (+ (car z) (car q))))
+    (defun between (b) (declare (mutable b)) (clear b (box-items *b*)))
+    (defun main () (between *b*)))
+   xo-lisp:borrow-conflict *b*))
