@@ -21,6 +21,7 @@ through the assembler. The design is in docs/lisp-design.md."
   :serial t
   :pathname "src/lisp/"
   :components ((:file "package")
+               (:file "refusals")
                (:file "types")
                (:file "tree")
                (:file "convert")

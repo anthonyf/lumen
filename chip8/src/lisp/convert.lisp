@@ -15,7 +15,8 @@
                   (list :struct (struct-info-name
                                  (known (program-structs *program*) spec))))
                  ((known (program-types *program*) spec)
-                  (parse-type (funcall (known (program-types *program*) spec) '())
+                  (parse-type (expand-type (known (program-types *program*) spec)
+                                           spec '() form)
                               form))
                  (t (bad))))
           ((not (proper-list-p spec)) (bad))
@@ -32,7 +33,7 @@
              (unless (typep size '(integer 1 65535)) (bad))
              (list :array (parse-type (second spec) form) size)))
           ((named-p (first spec) "SPRITE")
-           (destructuring-bind (rows &optional (planes 1)) (rest spec)
+           (with-parts (rows &optional (planes 1)) ((rest spec) form)
              (unless (and (typep rows '(integer 1 16)) (member planes '(1 2)))
                (bad))
              (list :sprite rows planes)))
@@ -41,10 +42,19 @@
                  (mapcar (lambda (argument) (parse-type argument form)) (second spec))
                  (if (cddr spec) (parse-type (third spec) form) :void)))
           ((and (symbolp (first spec)) (known (program-types *program*) (first spec)))
-           (parse-type (funcall (known (program-types *program*) (first spec))
-                                (rest spec))
+           (parse-type (expand-type (known (program-types *program*) (first spec))
+                                    spec (rest spec) form)
                        form))
           (t (bad)))))
+
+(defun expand-type (expander spec arguments form)
+  "What a type the program defined comes to, for SPEC, written in FORM. The
+program wrote EXPANDER, so whatever goes wrong in it is the program's."
+  (handler-case (funcall expander arguments)
+    (xo-lisp-error (condition) (error condition))
+    (error (condition)
+      (refuse 'malformed-form form "The type ~S can't be written this way: ~A"
+              spec condition))))
 
 (defun type-spec-p (spec)
   "Whether SPEC could be a type: for (declare (TYPE variable ...))."
@@ -116,8 +126,8 @@ string before the forms is taken for documentation and dropped."
               ((eq state :required)
                (push (parameter item) (fn-required fn)))
               (t
-               (destructuring-bind (name &optional default &rest more)
-                   (if (consp item) item (list item))
+               (with-parts (name &optional default &rest more)
+                   ((if (consp item) item (list item)) form)
                  (when more
                    (refuse 'malformed-form form
                            "A parameter has a name and a value for when it is ~
@@ -153,21 +163,6 @@ be worked out, they are all worked out first, in the order written."
                                  append (list key `(move ,name))))))))
 
 (defvar *expansions* 0 "How many macros deep the form being converted is.")
-
-(defun call-converter (function form &rest arguments)
-  "Call FUNCTION, which takes FORM apart. If FORM doesn't have the parts it
-wants, that is a mistake in the program and not in the compiler."
-  (handler-case (apply function form arguments)
-    #+sbcl
-    (sb-kernel::defmacro-lambda-list-bind-error (condition)
-      (declare (ignore condition))
-      (refuse 'malformed-form form "~A is not written with the parts it takes."
-              (first form)))))
-
-(defun not-built (form what)
-  "Refuse FORM, which is of the design and not yet of the compiler. WHAT
-names it and ends in is or are."
-  (refuse 'malformed-form form "~A not built yet." what))
 
 (defun match-arguments (fn arguments form)
   "The argument forms of a call to FN, one for each parameter in order,
@@ -220,7 +215,7 @@ of the form and the context.")
   (let ((form (gensym "FORM")))
     `(setf (gethash ,(string name) *macros*)
            (lambda (,form)
-             (destructuring-bind ,lambda-list (rest ,form) ,@body)))))
+             (with-parts ,lambda-list ((rest ,form) ,form) ,@body)))))
 
 (defstruct primitive-info
   name
@@ -310,7 +305,7 @@ slots of DEFINER."
                    (and (second form) (symbolp (second form)))))
     (refuse 'malformed-form form "~A is not written with the parts it takes."
             (first form)))
-  (call-converter (definer-function definer) form library-p))
+  (funcall (definer-function definer) form library-p))
 
 ;;; --- Conversion ---------------------------------------------------------
 
@@ -331,7 +326,7 @@ wanted."
         ((consp (first form))
          (if (named-p (first (first form)) "LAMBDA")
              ;; A call to a LAMBDA written in place is a LET.
-             (destructuring-bind (parameters &rest body) (rest (first form))
+             (with-parts (parameters &rest body) ((rest (first form)) form)
                (unless (= (length parameters) (length (rest form)))
                  (refuse 'malformed-form form
                          "The LAMBDA takes ~D argument~:P, and is given ~D."
@@ -378,7 +373,7 @@ wanted."
          (let ((*expansions* (1+ *expansions*)))
            (convert (expand (gethash head (program-macros program)) form) context)))
         ((gethash name *specials*)
-         (call-converter (gethash name *specials*) form context))
+         (funcall (gethash name *specials*) form context))
         ((gethash name *macros*)
          (convert (expand (gethash name *macros*) form) context))
         ((gethash name *primitives*)
@@ -542,7 +537,7 @@ the function in place."
 ;;; --- The core forms -----------------------------------------------------
 
 (define-special "QUOTE" (form context)
-  (destructuring-bind (thing) (rest form)
+  (with-parts (thing) ((rest form) form)
     (cond ((or (integerp thing) (null thing) (eq thing t)) (convert thing))
           (t (convert-quoted thing form)))))
 
@@ -552,7 +547,7 @@ the function in place."
 (define-special "IF" (form context)
   (unless (<= 2 (length (rest form)) 3)
     (refuse 'malformed-form form "IF takes a test, a form, and perhaps another."))
-  (destructuring-bind (test then &optional else) (rest form)
+  (with-parts (test then &optional else) ((rest form) form)
     (let ((test (convert test))
           (then (convert then context))
           (else (convert else context)))
@@ -568,8 +563,8 @@ the function in place."
     (refuse 'malformed-form form "LET takes a list of variables, then forms."))
   (multiple-value-bind (declarations body) (parse-body (cddr form))
     (let ((vars (loop for item in (second form)
-                      collect (destructuring-bind (name &optional init &rest more)
-                                  (if (consp item) item (list item))
+                      collect (with-parts (name &optional init &rest more)
+                                  ((if (consp item) item (list item)) form)
                                 (when (or more (not (symbolp name)) (null name)
                                           (keywordp name) (eq name t))
                                   (refuse 'malformed-form form
@@ -622,14 +617,14 @@ the function in place."
                                         (convert item :effect))))))
 
 (define-special "GO" (form context)
-  (destructuring-bind (tag) (rest form)
+  (with-parts (tag) ((rest form) form)
     (let ((found (assoc tag *tags*)))
       (unless found
         (refuse 'unknown-name form "There is no tag ~A to go to here." tag))
       (make-jump :label (cdr found) :form form))))
 
 (define-special "THE" (form context)
-  (destructuring-bind (type value) (rest form)
+  (with-parts (type value) ((rest form) form)
     (let ((node (convert value)))
       (unify (parse-type type form) (node-type node) form)
       node)))
@@ -733,7 +728,7 @@ function it is put in place in do not."
                                                 :type (var-type var)))))))))))
 
 (define-special "RETURN-FROM" (form context)
-  (destructuring-bind (name &optional value) (rest form)
+  (with-parts (name &optional value) ((rest form) form)
     (let ((record (assoc name *blocks*)))
       (unless record
         (refuse 'unknown-name form "There is no block ~A to return from here." name))
@@ -756,9 +751,13 @@ function it is put in place in do not."
 (define-special "FUNCALL" (form context)
   (unless (rest form)
     (refuse 'malformed-form form "FUNCALL takes a function, then its arguments."))
-  (destructuring-bind (function &rest arguments) (rest form)
+  (with-parts (function &rest arguments) ((rest form) form)
+    ;; What could never be a function is a mistake, and not "not yet".
+    (when (or (null function) (eq function t)
+              (not (or (symbolp function) (consp function))))
+      (refuse 'malformed-form form "~S is not a function." function))
     (unless (function-form-p function)
-      (refuse 'malformed-form form
+      (refuse 'not-built form
               "A function can be called this way only where the compiler can ~
                see which it is: written here as #'name or a LAMBDA, or given ~
                to a function that is declared inline. Functions kept as ~
@@ -766,7 +765,7 @@ function it is put in place in do not."
     (destructuring-bind (target vars tags blocks functions inlining) (capture function)
       (if (symbolp target)
           (convert (cons target arguments) context)
-          (destructuring-bind (parameters &rest body) (rest target)
+          (with-parts (parameters &rest body) ((rest target) form)
             (unless (= (length parameters) (length arguments))
               (refuse 'malformed-form form
                       "The LAMBDA takes ~D argument~:P, and is given ~D."
@@ -796,18 +795,35 @@ function it is put in place in do not."
                                     :type (node-type node))
                       node)))))))))
 
+(defun function-name-p (name)
+  "Whether NAME is (SETF symbol), the name of a function that SETF calls."
+  (and (proper-list-p name) (= 2 (length name))
+       (symbolp (first name)) (named-p (first name) "SETF")
+       (second name) (symbolp (second name))))
+
 (define-special "FUNCTION" (form context)
-  (refuse 'malformed-form form
+  (with-parts (name) ((rest form) form)
+    (unless (or (and name (symbolp name))
+                (function-name-p name)
+                (and (proper-list-p name) (rest name)
+                     (symbolp (first name)) (named-p (first name) "LAMBDA")
+                     (proper-list-p (second name))))
+      (refuse 'malformed-form form "~S doesn't name a function." name)))
+  (refuse 'not-built form
           "A function can't be kept as a value yet. It can be given to a ~
            function that is declared inline, which puts it in place."))
 
 (define-special "LAMBDA" (form context)
-  (refuse 'malformed-form form
+  (with-parts (parameters &rest body) ((rest form) form)
+    (declare (ignore body))
+    (unless (proper-list-p parameters)
+      (refuse 'malformed-form form "A LAMBDA takes a list of parameters first.")))
+  (refuse 'not-built form
           "A function can't be kept as a value yet. It can be given to a ~
            function that is declared inline, which puts it in place."))
 
 (define-special "MOVE" (form context)
-  (destructuring-bind (name) (rest form)
+  (with-parts (name) ((rest form) form)
     (let ((reference (and (symbolp name) (convert-variable name))))
       (unless (reference-p reference)
         (refuse 'malformed-form form "MOVE takes a variable."))
@@ -815,7 +831,7 @@ function it is put in place in do not."
                   :type (node-type reference)))))
 
 (define-special "COERCE" (form context)
-  (destructuring-bind (value type) (rest form)
+  (with-parts (value type) ((rest form) form)
     (unless (and (consp type) (named-p (first type) "QUOTE"))
       (refuse 'malformed-form form "COERCE takes a type that is quoted."))
     (let ((node (convert value))

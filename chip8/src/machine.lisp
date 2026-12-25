@@ -9,7 +9,8 @@
 ;;;; The instructions are a table; see DEFINE-INSTRUCTIONS below.
 (defpackage #:chip8
   (:use #:cl)
-  (:export #:machine #:make-machine #:reset #:load-rom #:set-platform #:set-quirk
+  (:export #:register-number
+           #:machine #:make-machine #:reset #:load-rom #:set-platform #:set-quirk
            #:machine-needs
            #:run-frame #:step-machine #:tick-timers #:execute #:set-key #:key-down-p
            #:*instructions* #:instruction-pattern #:disassemble-instruction
