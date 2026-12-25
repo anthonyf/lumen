@@ -1463,7 +1463,7 @@ registers, so like `wait` they are small functions and not inline.
 
 ## Testing
 
-**Proposed**, all of this section.
+**Decided**, all of this section.
 
 Every part of the language is tested, and the tests both make the code and
 run it: a program is compiled, assembled, loaded into the machine and run,
