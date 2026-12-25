@@ -1234,6 +1234,18 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
     (defun main () (let ((a (list 1))) (+ (f a) (car a)))))
    xo-lisp:borrow-conflict xs))
 
+(define-heap-tests
+  ("return gives a variable from one side of an if"
+   (let ((total 0))
+     (dotimes (i 3)
+       (let ((ys (block b
+                   (let ((xs (list 1 2)))
+                     (return-from b (if (= i 0) xs nil)))
+                   nil)))
+         (incf total (if ys (car ys) 5))))
+     total)
+   11 8))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
