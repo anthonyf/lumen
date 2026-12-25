@@ -1385,7 +1385,8 @@ registers, so like `wait` they are small functions and not inline.
 ```lisp
 (declaim (inline clear-screen))
 (defun clear-screen ()
-  (asm (cls)))
+  (asm (plane 3)               ; left out where both planes aren't used
+       (cls)))
 
 (declaim (inline delay-timer))
 (defun delay-timer ()
