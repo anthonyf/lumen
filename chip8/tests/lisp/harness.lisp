@@ -33,8 +33,11 @@
   "Begin the tests of TOPIC, which a file of them does first: loading the
 file again then leaves none that it no longer has."
   ;; What an older arrangement of the tests left in this Lisp goes too.
+  ;; So does a test that was evaluated by itself and is of no file: if it
+  ;; was saved, its file brings it back.
   (setf *tests* (remove-if (lambda (test)
                              (or (not (typep test '(cons string (cons t (cons function null)))))
+                                 (null (second test))
                                  (equal topic (second test))))
                            *tests*)
         *topic* topic
@@ -43,12 +46,13 @@ file again then leaves none that it no longer has."
 (defun add-test (name function)
   "Make FUNCTION the test called NAME. While a file of tests is loaded it
 is of that file's topic. A test evaluated by itself, from the editor, takes
-the place of the one of its name, whatever was loaded last."
+the place of the one of its name, whatever was loaded last; if there is none
+of its name it is of no topic, until a file of tests is loaded."
   (let* ((loading-p (and *load-truename* (equal *load-truename* *topic-file*)))
          (named (remove name *tests* :key #'first :test-not #'string=))
-         (topic (if (or loading-p (/= 1 (length named)))
-                    *topic*
-                    (second (first named))))
+         (topic (cond (loading-p *topic*)
+                      ((= 1 (length named)) (second (first named)))
+                      (t nil)))
          (found (find topic named :key #'second :test #'equal)))
     (if found
         (setf (third found) function)
@@ -198,9 +202,12 @@ another run going on in this Lisp doesn't change them."
 (defun record-roms ()
   "Run the tests, and write down what every program compiled to."
   ;; Every file of tests has to be here, or what the missing ones compile
-  ;; would be taken for gone.
+  ;; would be taken for gone; and nothing else, such as a test evaluated
+  ;; and never saved, or one of a file that is no more. So the tests are
+  ;; all loaded again, into none.
   (with-run
-    (asdf:load-system "chip8/lisp/tests")
+    (setf *tests* '())
+    (asdf:load-system "chip8/lisp/tests" :force t)
     (let ((*standard-output* (make-broadcast-stream)))
       (run-all))
     (when (plusp *failures*)
@@ -208,7 +215,11 @@ another run going on in this Lisp doesn't change them."
               which." *failures*))
     ;; It is written beside the record and put in its place whole, so that
     ;; a run that is stopped, or read meanwhile, never leaves half of one.
-    (let ((beside (make-pathname :type "new" :defaults (roms-path))))
+    ;; Its name is this call's own, so that two at once don't share it.
+    (let ((beside (make-pathname
+                   :name (format nil "roms-~36R"
+                                 (random (expt 36 8) (make-random-state t)))
+                   :type "new" :defaults (roms-path))))
       (with-open-file (stream beside :direction :output :if-exists :supersede)
         (with-standard-io-syntax
           (format stream ";;;; What each test's program compiles to: (test bytes), the bytes in hex. Written by~%~
