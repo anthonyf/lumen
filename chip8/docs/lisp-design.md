@@ -923,6 +923,32 @@ a bad moment. Three are foreseen:
 They can be left out of the first compiler and added when a real program
 shows the need.
 
+**Decided.** How they are written:
+
+```lisp
+;; Keep a function always in place: for code that runs every frame.
+(declaim (resident draw-score))
+
+;; Copy these down together, in one go, whenever one of them is needed.
+(declaim (together move-player play-level check-hits))
+
+;; Copy now, at a moment the program chooses.
+(defun start-level (n)
+  (preload play-level)        ; brings in PLAY-LEVEL, and its group
+  (play-level n))
+```
+
+- **`resident` and `together` are declarations**, written with `declaim` as
+  `inline` is. They say something about functions and produce no code where
+  they are written.
+- **`preload` is a form that is called**, because it happens at a moment. It
+  compiles to a call into the copying code for that function, and does
+  nothing if the function is in place already.
+
+None of them is a core form. A hint that can't be kept, such as a group too
+big to fit, is refused when the program is compiled, and the compiler says
+why.
+
 **Considered and set aside.** Overlays that the program declares: code
 wrapped in a form that names its overlay, with one overlay loaded at a time.
 That is simpler to compile, but it makes the program plan its own split and
@@ -931,7 +957,6 @@ same work unasked, and a hint to group functions gives back the control.
 
 **Open.**
 
-- How the hints are written.
 - How the copying code is told what to copy, and from where to where, in the
   fewest bytes for each function.
 - How much is always in place, and so how much room is left to share.
