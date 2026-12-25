@@ -31,7 +31,6 @@ through the assembler. The design is in docs/lisp-design.md."
                (:file "ownership")
                (:file "asm")
                (:file "data")
-               (:file "later")
                (:file "compile")
                (:file "library")
                (:file "editor"))

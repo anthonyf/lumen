@@ -164,6 +164,11 @@ wants, that is a mistake in the program and not in the compiler."
       (refuse 'malformed-form form "~A is not written with the parts it takes."
               (first form)))))
 
+(defun not-built (form what)
+  "Refuse FORM, which is of the design and not yet of the compiler. WHAT
+names it and ends in is or are."
+  (refuse 'malformed-form form "~A not built yet." what))
+
 (defun match-arguments (fn arguments form)
   "The argument forms of a call to FN, one for each parameter in order,
 with what was left out filled in."
@@ -221,7 +226,7 @@ of the form and the context.")
   name
   least most      ; how few arguments, and how many: MOST is NIL for any number
   typer           ; function of the node: unifies, and sets the node's type
-  folder          ; function of the arguments' values, or NIL if it can't be worked out
+  folder          ; function of the list of the arguments' values, or NIL if it can't be worked out
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
   pure-p          ; whether it only works a value out
@@ -258,11 +263,11 @@ wanted."
   (cond ((integerp form) (constant form (make-integer-tvar form) form))
         ((null form) (nil-node form))
         ((eq form t) (constant 1 :boolean form))
-        ((characterp form) (constant (character-number form form) :u8 form))
+        ((characterp form) (not-built form "Characters are"))
         ((keywordp form)
          (refuse 'malformed-form form "A keyword has no value here."))
         ((symbolp form) (convert-variable form))
-        ((stringp form) (convert-string form))
+        ((stringp form) (not-built form "Strings are"))
         ((atom form) (refuse 'malformed-form form "This can't be compiled."))
         ((not (proper-list-p form))
          (refuse 'malformed-form form "A form has to be a list that ends."))
@@ -390,9 +395,7 @@ the function in place."
                      unless (function-form-p argument)
                        collect (make-var :name (var-name parameter) :kind :local
                                          :fn *fn* :init (convert argument)
-                                         :ownership (var-ownership parameter))))
-         (nodes (mapcar #'var-init vars)))
-    (declare (ignorable nodes))
+                                         :ownership (var-ownership parameter)))))
     (declare-variables (remove-if (lambda (declaration)
                                     (and (consp declaration)
                                          (named-p (first declaration) "OWNED" "MUTABLE")))
@@ -469,24 +472,23 @@ the function in place."
       (if (and (primitive-info-folder info)
                (primitive-arguments node)
                (every #'written-number-p (primitive-arguments node))
-               (integer-type-p-or-unsettled (node-type node)))
+               (unsettled-integer-p (node-type node)))
           (multiple-value-bind (value known)
-              (funcall (primitive-info-folder info) node
+              (funcall (primitive-info-folder info)
                        (mapcar #'literal-value (primitive-arguments node)))
             (if (and known (integerp value))
                 (constant value (make-integer-tvar value) form)
                 node))
           node))))
 
-(defun written-number-p (node)
-  "Whether NODE is a number as it was written, of no settled size."
-  (and (literal-p node)
-       (let ((type (prune (node-type node))))
-         (and (tvar-p type) (eq :int (tvar-kind type))))))
-
-(defun integer-type-p-or-unsettled (type)
+(defun unsettled-integer-p (type)
+  "Whether TYPE is an integer of no settled size yet."
   (let ((type (prune type)))
     (and (tvar-p type) (eq :int (tvar-kind type)))))
+
+(defun written-number-p (node)
+  "Whether NODE is a number as it was written, of no settled size."
+  (and (literal-p node) (unsettled-integer-p (node-type node))))
 
 ;;; --- The core forms -----------------------------------------------------
 

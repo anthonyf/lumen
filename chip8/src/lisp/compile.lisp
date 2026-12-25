@@ -264,7 +264,6 @@ been converted and checked."
       (let ((*fn* fn) (*definition* (fn-name fn)) (*place* (fn-place fn)))
         (emit-label (fn-label fn))
         (cond ((fn-start-p fn)
-               (gen-prelude)
                (gen (fn-body fn))
                (emit 'exit))
               (t (gen-tail (fn-body fn))))))
