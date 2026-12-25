@@ -1768,7 +1768,8 @@ test is adding a line:
   Apart from those, every program a test compiles is compared byte for
   byte with what it compiled to when `tests/lisp/roms.sexp` was written, so
   that a change meant to leave the compiler's output alone can be seen to.
-  After a change that is meant to alter it, `(xo-lisp/tests:record-roms)`
+  After a change that is meant to alter it, with the system
+  `chip8/lisp/tests` loaded, `(xo-lisp/tests:record-roms)`
   writes the file again, and its diff shows which programs changed.
 - `examples/snake.lisp`, a game written in it.
 
