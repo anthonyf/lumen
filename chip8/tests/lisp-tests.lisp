@@ -37,11 +37,17 @@ up, or 0 if the program has no heap."
         0)))
 
 (defvar *compiled* nil "The program that was run last.")
+(defvar *compile-main* "MAIN" "The function a test's program begins in.")
+
+(defun score-address ()
+  "Where the program that was run last keeps the variable *SCORE*."
+  (cdr (assoc "*SCORE*" (xo-lisp:compiled-variables *compiled*)
+              :key #'symbol-name :test #'string=)))
 
 (defun run-program (forms &key keys)
   "Compile FORMS and run them until the program ends. Gives back what MAIN
 returned, and the machine."
-  (let* ((compiled (xo-lisp:compile-program forms))
+  (let* ((compiled (xo-lisp:compile-program forms :main *compile-main*))
          (machine (chip8:make-machine :platform :xo-chip))
          (halted (label-address compiled "%HALTED")))
     (setf *compiled* compiled)
@@ -944,6 +950,42 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
   ("an instruction the assembler doesn't have"
    (progn (asm (frob v0)) 0)
    xo-lisp:bad-assembly))
+
+;;; --- A whole program ----------------------------------------------------
+
+(defun example-with (name &rest more)
+  "The forms of the example called NAME, and those written in MORE after."
+  (append (xo-lisp:read-program
+           (asdf:system-relative-pathname "chip8" (format nil "examples/~A.lisp" name)))
+          (let ((*package* (find-package '#:xo-lisp-user)))
+            (mapcar #'read-from-string more))))
+
+(push (lambda ()
+        (let ((name "Snake is played for sixty turns, and all of it is still on the screen"))
+          (handler-case
+              (multiple-value-bind (value machine)
+                  (let ((*compile-main* "TEST-MAIN"))
+                    (run-program
+                     (example-with
+                      "snake"
+                      "(defun count-segments ()
+                         (let ((n 0)) (dolist (each *snake*) (incf n)) n))"
+                      ;; With no key down it goes to the right for ever, round
+                      ;; the screen, and eats whatever food is in its row.
+                      "(defun test-main ()
+                         (start)
+                         (dotimes (i 60) (turn))
+                         (if *alive* (- (count-segments) *score*) 99))")))
+                (let ((lit (loop for row in (chip8:screen-rows machine)
+                                 sum (count #\# row)))
+                      (segments (+ value (aref (chip8:machine-memory machine)
+                                               (score-address)))))
+                  ;; Each segment is a square of 16 pixels, and so is the food.
+                  (report name (and (eql value 3) (= lit (* 16 (+ segments 1))))
+                          (format nil "~S segments more than the score, ~D segments and ~D pixels lit."
+                                  value segments lit))))
+            (error (condition) (report name nil (princ-to-string condition))))))
+      *tests*)
 
 (defun run-tests ()
   (setf *failures* 0 *checks* 0)

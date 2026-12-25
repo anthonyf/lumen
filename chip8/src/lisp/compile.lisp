@@ -9,6 +9,7 @@
   assembly         ; the assembler forms it was made from
   labels           ; (label . address), in order
   functions        ; (name . address), for the map
+  variables        ; (name . address) of each global variable
   result)          ; the type of what MAIN gives back
 
 ;;; --- Definitions --------------------------------------------------------
@@ -295,4 +296,32 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR."
                  :functions (loop for fn in fns
                                   collect (cons (fn-name fn)
                                                 (cdr (assoc (fn-label fn) labels))))
+                 :variables (loop for var in (program-global-order *program*)
+                                  collect (cons (var-name var) (var-address var)))
                  :result (resolve (fn-result main-fn)))))))))))
+
+;;; --- Programs in files --------------------------------------------------
+
+(defpackage #:xo-lisp-user
+  (:use #:cl)
+  (:import-from #:xo-lisp #:move #:asm #:owned #:mutable #:defsprite #:sprite)
+  (:documentation "Where a program in a file is read."))
+
+(defun read-program (path)
+  "The forms of the program in the file at PATH."
+  (with-open-file (stream path)
+    (let ((*package* (find-package '#:xo-lisp-user))
+          (*read-eval* nil))
+      (loop for form = (read stream nil stream)
+            until (eq form stream)
+            collect form))))
+
+(defun compile-rom (path &key output (main "MAIN"))
+  "Compile the program in the file at PATH, and write its ROM beside it, or
+to OUTPUT. Gives back where the ROM is, and the COMPILED."
+  (let* ((compiled (compile-program (read-program path) :main main))
+         (output (or output (make-pathname :type "ch8" :defaults path))))
+    (with-open-file (stream output :direction :output :if-exists :supersede
+                                   :element-type '(unsigned-byte 8))
+      (write-sequence (compiled-bytes compiled) stream))
+    (values output compiled)))

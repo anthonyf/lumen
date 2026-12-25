@@ -12,7 +12,9 @@
   (:use #:cl)
   (:nicknames #:xo)
   (:export #:compile-program #:compiled #:compiled-bytes #:compiled-assembly
-           #:compiled-labels #:compiled-functions
+           #:compiled-labels #:compiled-functions #:compiled-variables
+           #:compiled-result
+           #:read-program #:compile-rom
            ;; words of the language that Common Lisp doesn't have
            #:move #:asm #:owned #:mutable #:resident #:together #:preload
            #:defsprite #:defsound #:deffont #:sprite #:long
