@@ -349,6 +349,12 @@ you keep them."
                       (progn (steps 1) (and (= #x200 (top)) (= 4 (lit))))
                       ;; and far from it
                       (progn (steps 1) (and (= #x2F8 (top)) (= 4 (lit))))
+                      ;; started again, with the start still on it, it stays
+                      (progn (chip8:scroll-program session -124)
+                             (chip8:start-over session)
+                             (and (= #x200 (top)) (= 0 (lit))
+                                  (not (chip8:session-scrolled-p session))))
+                      (progn (steps 5) (= #x2F8 (top)))
                       ;; scrolled, it pauses, and stays
                       (progn (chip8:toggle-pause session)
                              (chip8:scroll-program session -2)
@@ -500,8 +506,9 @@ you keep them."
         ;; The program is paused at 202, and the debugger is shown when it
         ;; is beside the game.
         (when (> (first size) (second size))
-          (flet ((first-address ()
-                   (first (first (chip8:program-rows session 1))))
+          ;; Where the last frame left the listing. Asking for its rows
+          ;; here could move it.
+          (flet ((first-address () (chip8:session-view session))
                  (point (y state)
                    (multiple-value-bind (x y)
                        (lumen:from-view (lumen:game-batch game) 300 y)
