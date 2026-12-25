@@ -1,6 +1,8 @@
 ;;;; Structures and arrays.
 (in-package #:xo-lisp/tests)
 
+(tests-of "data")
+
 (define-heap-tests
   ("a structure and its fields"
    ((defstruct player

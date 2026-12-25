@@ -592,6 +592,57 @@ the function in place."
 (define-special "BLOCK" (form context)
   (convert-block (second form) (cddr form) context form))
 
+;;; Where the value of a scope is a variable that ends with it, what the
+;;; variable owns is given on, as if (move x) had been written. The checker
+;;; of ownership does that for every LET and function before it looks at
+;;; them, and RETURN-FROM for what it returns.
+
+(defun block-result (node)
+  "If NODE is what a BLOCK that is left by RETURN-FROM is made into, the
+variable that holds the block's value."
+  (let* ((body (binding-body node))
+         (forms (and (series-p body) (series-forms body))))
+    (and (= 2 (length forms))
+         (tags-p (first forms))
+         (moved-p (second forms))
+         (equal (binding-vars node) (list (moved-var (second forms))))
+         (moved-var (second forms)))))
+
+(defun give-last (node ending)
+  "NODE is the value of a scope that some variables end with: those in the
+list ENDING, or those the function ENDING is true of. Where that value is
+one of them, it is moved."
+  (typecase node
+    (reference
+     (if (if (functionp ending)
+             (funcall ending (reference-var node))
+             (member (reference-var node) ending))
+         (make-moved :var (reference-var node) :form (node-form node)
+                     :type (node-type node) :implicit-p t)
+         node))
+    (series
+     (let ((last (last (series-forms node))))
+       (setf (first last) (give-last (first last) ending)))
+     node)
+    (conditional
+     (setf (conditional-then node) (give-last (conditional-then node) ending)
+           (conditional-else node) (give-last (conditional-else node) ending))
+     node)
+    (binding
+     (let ((result (block-result node)))
+       (if result
+           ;; The value of a block is its last form, and whatever is
+           ;; returned from it: each of them leaves the scope.
+           (walk (lambda (each)
+                   (when (and (assignment-p each)
+                              (eq (assignment-var each) result))
+                     (setf (assignment-value each)
+                           (give-last (assignment-value each) ending))))
+                 node)
+           (setf (binding-body node) (give-last (binding-body node) ending))))
+     node)
+    (t node)))
+
 (defun convert-block (name forms context form &key whole-p)
   "FORMS as a block called NAME, which RETURN-FROM can leave. WHOLE-P says
 that it is the whole body of a function, so that the variables in scope,
@@ -638,11 +689,10 @@ which are its parameters, end where the block does."
             (var (second record)))
         ;; A variable bound inside the block ends with this, so what it owns
         ;; is given, and not lent.
-        (when (and (reference-p value)
-                   (member (var-kind (reference-var value)) '(:local :parameter))
-                   (not (rassoc (reference-var value) (fifth record))))
-          (setf value (make-moved :var (reference-var value) :form (node-form value)
-                                  :type (node-type value) :implicit-p t)))
+        (setf value (give-last value
+                               (lambda (var)
+                                 (and (member (var-kind var) '(:local :parameter))
+                                      (not (rassoc var (fifth record)))))))
         (unify (var-type var) (node-type value) form)
         (make-series
          :form form

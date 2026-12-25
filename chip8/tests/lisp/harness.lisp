@@ -19,7 +19,8 @@
 
 (defvar *failures* 0)
 (defvar *checks* 0)
-(defvar *tests* '() "The tests, last first: (name . function).")
+(defvar *tests* '() "The tests, last first: (name topic function).")
+(defvar *topic* nil "What the tests being defined are about: their file.")
 (defvar *test* nil "The name of the test that is running.")
 
 (defun report (name ok &optional detail)
@@ -27,12 +28,18 @@
   (unless ok (incf *failures*))
   (format t "~:[FAIL~;  ok~] ~A~@[~%       ~A~]~%" ok name (and (not ok) detail)))
 
+(defun tests-of (topic)
+  "Begin the tests of TOPIC, which a file of them does first: loading the
+file again then leaves none that it no longer has."
+  (setf *tests* (remove topic *tests* :key #'second :test #'equal)
+        *topic* topic))
+
 (defun add-test (name function)
   "Make FUNCTION the test called NAME, in place of one of that name."
   (let ((found (assoc name *tests* :test #'string=)))
     (if found
-        (setf (cdr found) function)
-        (push (cons name function) *tests*))
+        (setf (rest found) (list *topic* function))
+        (push (list name *topic* function) *tests*))
     name))
 
 (defmacro define-test (name &body body)
@@ -50,7 +57,8 @@ what to say. An error in it is a failure."
      (error (condition) (report ,name nil (princ-to-string condition)))))
 
 (defun run-test (test)
-  (destructuring-bind (name . function) test
+  (destructuring-bind (name topic function) test
+    (declare (ignore topic))
     (let ((*test* name))
       (handler-case
           (multiple-value-bind (ok detail) (funcall function)
@@ -70,13 +78,15 @@ what to say. An error in it is a failure."
     (loop for byte across bytes do (format stream "~(~2,'0X~)" byte))))
 
 (defun note-bytes (name bytes)
-  "Remember that the program called NAME compiled to BYTES, if no program
-of that name has been remembered in this run."
-  (unless (assoc name *roms* :test #'string=)
-    (push (list name (hex bytes)) *roms*)))
+  "Remember that the program called NAME compiled to BYTES. A name is for
+one program in a run."
+  (when (assoc name *roms* :test #'string=)
+    (error "Two programs were compiled under the name ~S. A test that ~
+            compiles more than one has to name each, with NOTE-BYTES." name))
+  (push (list name (hex bytes)) *roms*))
 
 (defun note-rom (compiled)
-  "Remember what the running test compiled, the first time it compiles."
+  "Remember what the running test compiled."
   (when *test*
     (note-bytes *test* (xo-lisp:compiled-bytes compiled))))
 
@@ -84,7 +94,9 @@ of that name has been remembered in this run."
   "What the file holds, or nothing if there is no file or it can't be read."
   (ignore-errors
    (with-open-file (stream (roms-path) :if-does-not-exist nil)
-     (and stream (with-standard-io-syntax (read stream))))))
+     ;; It is read as what it is, a list of strings, and nothing in it runs.
+     (and stream (with-standard-io-syntax
+                   (let ((*read-eval* nil)) (read stream)))))))
 
 (defun check-roms ()
   "Compare what this run compiled with what was recorded."
@@ -113,7 +125,11 @@ of that name has been remembered in this run."
 
 (defun run-all ()
   (setf *failures* 0 *checks* 0 *roms* '())
-  (mapc #'run-test (reverse *tests*)))
+  ;; The tests of the editor begin a program, which is not to be the end of
+  ;; one being written in this Lisp.
+  (let ((xo-lisp::*editing* xo-lisp::*editing*)
+        (xo-lisp::*reported* xo-lisp::*reported*))
+    (mapc #'run-test (reverse *tests*))))
 
 (defun run-tests ()
   (run-all)
@@ -164,7 +180,7 @@ up, or 0 if the program has no heap."
         0)))
 
 (defun compile-test (forms &key (main "MAIN"))
-  "Compile FORMS as the running test's program."
+  "Compile FORMS as the running test's program, which a test does once."
   (let ((compiled (xo-lisp:compile-program forms :main main)))
     (note-rom compiled)
     compiled))

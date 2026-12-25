@@ -1,6 +1,8 @@
 ;;;; Lists on the heap: what they hold, and that what is freed is used again.
 (in-package #:xo-lisp/tests)
 
+(tests-of "lists")
+
 (define-heap-tests
   ("a cons and its car"                 (let ((xs (cons 7 nil))) (car xs))  7 4)
   ("a list and its second"              (let ((xs (list 1 2 3))) (second xs)) 2 12)
