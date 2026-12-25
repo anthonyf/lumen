@@ -1757,7 +1757,7 @@ test is adding a line:
   `(xo-lisp:compile-program forms)` takes a list of definitions and gives
   the bytes of a ROM; `tools/xo-lisp.lisp` does it for a file. The program
   begins in `main`, and ends when `main` returns.
-- Its tests, `tests/lisp-tests.lisp`, which are tables: programs that are
+- Its tests, in `tests/lisp/`, which are tables: programs that are
   run with no window and must leave a value, a heap of a given size or a
   screen, and programs that must be refused with a given condition.
 - `examples/snake.lisp`, a game written in it.
