@@ -529,13 +529,16 @@ marked recursive that aren't, and none will be missed.
 
 ### The stack
 
-**Proposed.** Only recursive functions use it.
+**Decided.** Only recursive functions use it.
 
-- A recursive call saves the values of the caller that are still needed, and
-  puts them back on return, through two routines that are always in place.
+- A recursive call pushes the values of the caller that are still needed,
+  and pops them on return, through two routines that are always in place. A
+  call spends only a few bytes on them.
 - The stack pointer is kept in memory, as the address in the long load
-  inside those routines. It takes no register, and is a full 16 bits.
-- The stack is at the top of memory and grows down.
+  inside those routines. To push is to run that load, which points `I` at
+  the top of the stack, store the registers there, and rewrite the address
+  to move the pointer down. It takes no register, and is a full 16 bits.
+- The stack is at the top of memory and grows down, towards the heap.
 
 ## The heap
 
@@ -567,8 +570,9 @@ size: cons cells that are freed can't become a structure of eight bytes.
 A block has to hold an address while it is free, so the smallest is two
 bytes.
 
-**Proposed.** The heap begins after the constants and the code kept in high
-memory, and grows up towards the stack.
+**Decided.** The heap grows up, towards the stack.
+
+**Proposed.** It begins after the constants and the code kept in high memory.
 
 **Open.** What happens when memory runs out. The heap and the stack growing
 into each other can't be ruled out when the program is compiled.
