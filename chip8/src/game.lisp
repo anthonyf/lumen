@@ -88,8 +88,9 @@
 (defun debugger-place (game)
   "Left, top, and how many lines of text there is room for, or NIL if the
 debugger isn't shown."
-  (cond ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 29))
-        ((emulator-debugging-p game) (values +margin+ +keys-top+ 26))))
+  ;; As many as reach down to where the keypad does.
+  (cond ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 32))
+        ((emulator-debugging-p game) (values +margin+ +keys-top+ 29))))
 
 (defun listing-rect (game)
   "Left, top, width, height and number of rows of the program listing, or
@@ -321,8 +322,8 @@ button that changes to it."
 
 (defun draw-debugger (session left top lines)
   "Registers and stack, with the sprite at I beside them, then the program
-around PC, or from where it was scrolled to. LINES is how many lines of text
-there is room for."
+with PC lit, or from where it was scrolled to. LINES is how many lines of
+text there is room for."
   (loop for line in (chip8:register-lines session)
         for y from top by 9
         do (say line left y *text*))
@@ -343,12 +344,12 @@ there is room for."
   (let* ((rows (- lines 9))
          (height (* +row+ rows))
          (size (chip8:memory-size (chip8:session-machine session)))
-         (start (first (first (chip8:program-rows session 1)))))
+         (start (chip8:session-view session)))
     (rect (+ left 152) (+ top 72) 2 height *dark*)
     (when start
       (rect (+ left 152)
             (+ top 72 (* (- height 6) (/ start (float size 1f0))))
-            2 6 (if (chip8:session-view session) *lit* *dim*)))))
+            2 6 (if (chip8:session-scrolled-p session) *lit* *dim*)))))
 
 (defmethod render ((game emulator) backend width height alpha)
   (declare (ignore alpha))

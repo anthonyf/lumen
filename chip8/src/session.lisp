@@ -15,8 +15,11 @@ platform that comes to be.")
    (paused :initarg :paused :initform nil :accessor session-paused-p)
    (steps :initform 0 :accessor session-steps) ; single steps since a tick
    (view :initform nil :accessor session-view
-         :documentation "The address that the program listing starts at
-after it was scrolled, or NIL while it follows PC.")))
+         :documentation "The address that the program listing starts at, or
+NIL before it was first listed.")
+   (scrolled :initform nil :accessor session-scrolled-p
+             :documentation "Whether the listing was scrolled, and so stays
+where it is whatever PC does.")))
 
 (defmethod initialize-instance :after ((session session)
                                        &key (platform :chip-8))
@@ -61,7 +64,8 @@ NIL and leave the reason as the title."
              (setf (session-rom session) rom
                    (session-title session) title
                    (session-steps session) 0
-                   (session-view session) nil)
+                   (session-view session) nil
+                   (session-scrolled-p session) nil)
              t)
     (error (condition)
       (setf (session-rom session) nil
@@ -161,19 +165,30 @@ still, and whoever plays the sound mustn't take them to be counting."
   (or (gethash op *assembly*)
       (setf (gethash op *assembly*) (or (disassemble-instruction op) ""))))
 
-(defun program-start (session before)
-  "The address of the listing's first row: where it was scrolled to, or else
-BEFORE rows above PC where there's room."
-  (let ((pc (machine-pc (session-machine session))))
-    (or (session-view session)
-        (max (logand pc 1) (- pc (* 2 before))))))
+(defun program-start (session count before)
+  "The address of the first of the listing's COUNT rows. The listing stays
+where it is while PC is on one of its rows, so that it is PC that is seen to
+move. When PC leaves it, it moves to put PC on row BEFORE, where there's
+room. A listing that was scrolled stays where it was put."
+  (let ((pc (machine-pc (session-machine session)))
+        (view (session-view session)))
+    (if (and view
+             (or (session-scrolled-p session)
+                 (and (<= view pc (+ view (* 2 (- count 1))))
+                      (evenp (- pc view)))))
+        view
+        (setf (session-view session)
+              (max (logand pc 1) (- pc (* 2 before)))))))
 
 (defun scroll-program (session rows &optional (before 4))
-  "Move the listing by ROWS rows, down the program if above zero. It then
-stays where it is put, whatever PC does, until FOLLOW-PROGRAM, or until the
-program is paused, continued, stepped or started again."
-  (let ((start (program-start session before)))
-    (setf (session-view session)
+  "Move the listing by ROWS rows, down the program if above zero, and pause
+the program: whoever scrolls wants to read it. The listing then stays where
+it is put until FOLLOW-PROGRAM, or until the program is continued, stepped
+or started again."
+  (let ((start (program-start session 1 before)))
+    (setf (session-paused-p session) t
+          (session-scrolled-p session) t
+          (session-view session)
           ;; Instructions are two bytes, so keep to odd or to even addresses.
           (max (logand start 1)
                (min (+ start (* 2 rows))
@@ -181,8 +196,8 @@ program is paused, continued, stepped or started again."
                        (logand start 1)))))))
 
 (defun follow-program (session)
-  "Let the listing follow PC again."
-  (setf (session-view session) nil))
+  "Let the listing go where PC is again, once PC is off it."
+  (setf (session-scrolled-p session) nil))
 
 (defun long-load-p (machine address)
   "Whether XO-CHIP's F000 is at ADDRESS. The two bytes after it are an
@@ -193,15 +208,14 @@ address, not an instruction."
        (= 0 (aref (machine-memory machine) (+ address 1)))))
 
 (defun program-rows (session count &optional (before 4))
-  "COUNT rows of the program, with PC on row BEFORE where there's room, or
-from where the listing was scrolled to. Each
+  "COUNT rows of the program, from where PROGRAM-START says. Each
 is a list: address, the two bytes, the instruction in assembly, and whether
 PC is here. Bytes that aren't an instruction have empty assembly; they are
 often sprites, so show the bytes as pixels too."
   (let* ((machine (session-machine session))
          (memory (machine-memory machine))
          (pc (machine-pc machine)))
-    (loop with start = (program-start session before)
+    (loop with start = (program-start session count before)
           ;; Whether the row before was XO-CHIP's F000, which the row above
           ;; the first may have been. That row can itself be an address that
           ;; happens to be F000, after an F000 above it, and so on: an odd
