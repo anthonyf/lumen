@@ -1141,9 +1141,11 @@ is passed such a closure is not a tail call, even if nothing is freed after
 it. The same holds for anything else lent to the call that lives in the
 function's own registers or memory.
 
-This is settled after inline functions are put in place. A closure given to
-an inline function is used up within the function that made it, and doesn't
-come into it.
+This is settled after inline functions are put in place, on the calls that
+are left. A closure that an inline function calls and does no more with is
+used up within the function that made it, and doesn't come into it. One
+that the inline function hands on to a call that is left is lent to that
+call, which is then not a tail call.
 
 **Decided.** There is no form to mark a call as one that must be a tail
 call. There was one, `tail`, which checked and compiled to nothing, and it
@@ -1158,19 +1160,23 @@ was dropped when recursion was refused:
 
 What the form gave was the reason, so the refusal has to give it. When a
 loop is refused, the compiler says which call in it is not a tail call and
-why: what is still to be done with its result, or which value is still owned
-and would be freed after it. For a list the function owns, that is put right
-by moving it into the call:
+why: what is still to be done with its result, which value is still owned
+and would be freed after it, or what is lent to it that lives in the
+function's own memory, such as the closure and the variables it captured.
+For a list the function owns, that is put right by moving it into the call:
 
 ```lisp
 (walk (move rest))
 ```
 
-**Open.**
-
-- The arguments of a tail call to the same function are worked out from the
-  variables they are about to replace, so the order in which they are put in
-  place matters.
+**Decided.** The arguments of a tail call are often worked out from the
+very places they are about to fill: always when a function calls itself,
+and also when the function jumped to has been given the same registers or
+memory, as it may be once the first is done. So for every tail call, no
+place is written while a value in it is still wanted for another argument.
+The compiler puts the arguments in place in an order that keeps to that,
+and where they go round, as when two are swapped, one goes by way of `V0`
+and `V1`.
 
 **Decided.** What the registers are for:
 
@@ -1225,11 +1231,21 @@ return is a `RET`. Nothing else keeps a return address.
 **Decided.** The compiler counts how deep the calls can nest. No loop has a
 `CALL` in it, since that would be recursion, so the calls can't nest without
 end, and the longest chain of them is known when the program is compiled.
-It counts the calls into the routines that are always in place: to copy a
-function down, and to follow a pointer. A program whose longest chain is
+It counts every `CALL` in the program, not only those a call in the source
+becomes:
+
+- **into the routines that are always in place**: to copy a function down,
+  to follow a pointer, to allocate and to free;
+- **in the code that frees**, which the compiler writes: see "The heap";
+- **in `asm` forms**, which the compiler reads. A `CALL` there to a function
+  or a routine is counted as a call to it, and comes into the check for
+  recursion as well. An `asm` form that calls something the compiler can't
+  name, or changes where a `RET` will go, is refused.
+ A program whose longest chain is
 more than the machine holds is refused, and the compiler shows the chain.
 
-So the machine's stack can't overflow as a program runs.
+So the machine's stack can't overflow as a program runs, so long as its
+`asm` forms do no more than their instructions show.
 
 **Open.** How many return addresses to count on. Sixteen is what the
 emulator here has.
@@ -1257,6 +1273,24 @@ of a closure has a size that is known.
 - **Freeing a list walks it**, freeing each cell and whatever the cell owns.
   The compiler writes that code for each type.
 
+**Decided.** Freeing never calls itself, and how deep it nests doesn't go
+by the data.
+
+- **Along a list** it is a loop.
+- **A type that owns another type** is freed by code that calls the code
+  for the other. How deep that goes is set by the types, which are known:
+  a list of lists of numbers is two. Those calls are counted with the rest
+  under "Return addresses".
+- **A type that can own itself**, such as a tree whose nodes own nodes,
+  could be any depth when the program runs, so its freeing can't be done
+  by calls. It is a loop that keeps its place in the blocks it is freeing,
+  which are no longer wanted for anything else, so it takes no other
+  memory and nests nothing.
+
+**Open.** How that loop keeps its place: by turning the pointers round as
+it goes down and back as it comes up, or by a list of blocks still to be
+freed, threaded through the blocks.
+
 A block that is freed fits the next allocation of its size exactly, so no
 gaps are left that nothing fits. What it costs is that memory stays with its
 size: cons cells that are freed can't become a structure of eight bytes.
@@ -1264,7 +1298,10 @@ size: cons cells that are freed can't become a structure of eight bytes.
 A block has to hold an address while it is free, so the smallest is two
 bytes.
 
-**Decided.** The heap grows up, to the top of memory.
+**Decided.** The heap grows up, towards the top of memory, and stops one
+byte short of it. The pointer that moves up is of 16 bits, and with the last
+byte left out it never has to hold the address after the last, which would
+wrap round to nought.
 
 **Decided.** It begins after the constants and the code kept in high memory.
 
@@ -1279,6 +1316,10 @@ stack of return addresses can't overflow: see "Return addresses".
 
 - **It is checked in one place**: where a new block is taken from the
   pointer that moves up. Taking a block from a free list needs no check.
+  The check is made before the pointer is moved: the size wanted is compared
+  with what is left between the pointer and the end, so no sum is made that
+  could wrap round. A block that fits exactly is given, and leaves nothing,
+  so the next is refused.
 - **The program stops in a routine that is always in place**, which
   allocates nothing. It clears the screen, draws a code for what went wrong
   in the machine's own font, which takes no room in the ROM, and then jumps
