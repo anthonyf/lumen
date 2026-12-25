@@ -383,10 +383,13 @@ In an array, structures are stored in place.
   element of an array.
 - A field's type can be left off where the starting value tells it.
 
-**Open.** What else of Common Lisp's `defstruct` to have: `copy-player`,
-which has to say what happens to what the fields own, and `:include`, to
-build one structure on another. There is no `player-p`: the type of every
-value is known when the program is compiled, so there is nothing to ask.
+**Decided.** There is no `:include`, to build one structure on another, for
+now. It would need one type to count as another, which nothing else in the
+language does. And there is no `player-p`: the type of every value is known
+when the program is compiled, so there is nothing to ask.
+
+**Open.** `copy-player`, which has to say what happens to what the fields
+own.
 
 **Decided.** A string is an array of bytes. It may have its own type name, so
 that the compiler knows which functions draw text, but it is laid out as a
