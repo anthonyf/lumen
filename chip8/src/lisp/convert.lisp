@@ -401,7 +401,8 @@ the function in place."
     (loop for var in vars
           do (unify (var-type var) (node-type (var-init var))
                     (node-form (var-init var))))
-    (let ((body (let ((*vars* (mapcar (lambda (var) (cons (var-name var) var)) vars))
+    (let ((body (let ((*outside* (append *vars* *outside*))
+                      (*vars* (mapcar (lambda (var) (cons (var-name var) var)) vars))
                       (*tags* '())
                       (*blocks* '())
                       (*function-values* functions)
@@ -425,6 +426,7 @@ the function in place."
           (*place* (fn-place fn))
           (*vars* (mapcar (lambda (var) (cons (var-name var) var))
                           (fn-parameters fn)))
+          (*outside* '())
           (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
       (let ((body (convert-block (block-name fn) (fn-source fn) :value
                                  (fn-name fn) :whole-p t)))
@@ -644,13 +646,15 @@ one of them, it is moved."
 (defun convert-block (name forms context form &key whole-p)
   "FORMS as a block called NAME, which RETURN-FROM can leave. WHOLE-P says
 that it is the whole body of a function, so that the variables in scope,
-which are its parameters, end where the block does."
+which are its parameters, end where the block does. The variables of a
+function it is put in place in do not."
   (multiple-value-bind (declarations forms) (parse-body forms)
     (when declarations
       (declare-variables declarations (mapcar #'cdr *vars*) form))
     (let* ((var (make-var :name (make-symbol "RESULT") :kind :local :fn *fn*))
            (label (make-label "END"))
-           (record (list name var label nil (if whole-p '() *vars*)))
+           (record (list name var label nil
+                         (if whole-p *outside* (append *vars* *outside*))))
            (body (let ((*blocks* (cons record *blocks*)))
                    (convert-body forms context form))))
       (cond ((not (fourth record)) body)

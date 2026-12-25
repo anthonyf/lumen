@@ -1289,6 +1289,19 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
          (car q))))
    xo-lisp:borrow-conflict xs))
 
+(define-heap-tests
+  ("a function given to an inline function lends the caller's variable, which stays"
+   ((declaim (inline through))
+    (defun through (g) (return-from through (funcall g)))
+    (defun main ()
+      (let ((total 0))
+        (dotimes (i 3)
+          (let ((xs (list 7)))
+            (through (lambda () xs))
+            (incf total (car xs))))
+        total)))
+   21 4))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
