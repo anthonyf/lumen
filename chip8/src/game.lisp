@@ -3,21 +3,27 @@
 ;;;; run and what to show, and lumen does the drawing, input and sound.
 ;;;;
 ;;;; Keys: 1234 QWER ASDF ZXCV are the keypad. Space pauses and continues,
-;;;; Enter runs one instruction, Backspace starts the program again.
+;;;; Enter runs one instruction, Backspace starts the program again. L shows
+;;;; and hides the debugger, with its listing of the program, and K the
+;;;; keypad: with neither, there is only the game.
 ;;;;
-;;;; The debugger's listing of the program follows PC until it is scrolled:
-;;;; with the wheel, by dragging it, or with Up, Down, Page Up and Page Down.
+;;;; The listing is scrolled with the wheel, by dragging it, or with Up,
+;;;; Down, Page Up and Page Down.
 (defpackage #:chip8/game
   (:use #:cl #:lumen)
-  (:export #:emulator #:emulator-session))
+  (:export #:emulator #:emulator-session
+           #:emulator-debugging-p #:emulator-keypad-p))
 (in-package #:chip8/game)
 
 (defclass emulator (game)
   ((session :initarg :session :initform (make-instance 'chip8:session)
             :reader emulator-session)
-   ;; On a tall screen the debugger takes the keypad's place when asked.
+   ;; What is shown besides the game's screen. The debugger is the registers
+   ;; and the listing, with the buttons that pause, step and start again.
+   (debugging :initarg :debugger :initform t :accessor emulator-debugging-p)
+   (keypad :initarg :keypad :initform t :accessor emulator-keypad-p)
+   ;; Whether the screen is tall, so that the debugger goes under the game.
    (portrait :initform nil :accessor emulator-portrait-p)
-   (debugging :initform nil :accessor emulator-debugging-p)
    (font :accessor emulator-font)
    (beeps :initform (make-array 256 :initial-element nil) :reader emulator-beeps)
    (beep-left :initform 0 :accessor emulator-beep-left)
@@ -36,41 +42,60 @@
 
 ;;; --- Layout -------------------------------------------------------------
 ;;;
-;;; Everything is measured in a view that is scaled to fit the screen: 484 by
-;;; 292 when the screen is wide, with the debugger beside the game, and 272
-;;; by 430 when it is tall.
+;;; Everything is measured in a view that is scaled to fit the screen. The
+;;; game's screen is at its top left, with the buttons under it, then the
+;;; keypad. The debugger is beside all that when the screen is wide, and
+;;; under it when it is tall. What isn't shown takes no room, so with neither
+;;; debugger nor keypad the game's screen fills the view.
 
 (defconstant +margin+ 8f0)
 (defconstant +screen-top+ 24f0)
 (defconstant +buttons-top+ 158f0)
-(defconstant +keys-top+ 186f0)
+(defconstant +row+ 8f0 "The height of a row of the program listing.")
 
 (defparameter *keypad* #(1 2 3 #xC  4 5 6 #xD  7 8 9 #xE  #xA 0 #xB #xF)
   "The keypad as it is laid out, row by row.")
 (defparameter *keyboard* #(:1 :2 :3 :4  :q :w :e :r  :a :s :d :f  :z :x :c :v)
   "The keyboard key for each position of the keypad.")
-(defparameter *shortcuts* '((:space :pause) (:enter :step) (:backspace :reset)))
+(defparameter *shortcuts* '((:space :pause) (:enter :step) (:backspace :reset)
+                            (:l :debugger) (:k :keypad)))
 
-(defun view-size (portrait)
-  (if portrait (values 272f0 430f0) (values 484f0 292f0)))
+(defun keypad-shown-p (game)
+  (emulator-keypad-p game))
+
+(defun keys-top (game)
+  "Where the keypad starts: under the buttons, or in their place."
+  (if (emulator-debugging-p game) 186f0 +buttons-top+))
+
+(defun key-height (game)
+  "The keys are big on a tall screen, unless the debugger needs the room."
+  (if (and (emulator-portrait-p game) (not (emulator-debugging-p game)))
+      56f0
+      22f0))
+
+(defun keypad-bottom (game)
+  "Where what is under the game's screen ends."
+  (if (keypad-shown-p game)
+      (+ (keys-top game) (* 4f0 (+ (key-height game) 4f0)))
+      (keys-top game)))
 
 (defun key-rect (game position)
   "Left, top, width and height of the keypad key at POSITION, 0 to 15."
   (multiple-value-bind (row column) (floor position 4)
-    (let ((height (if (emulator-portrait-p game) 56f0 22f0)))
+    (let ((height (key-height game)))
       (values (+ +margin+ (* column 65f0))
-              (+ +keys-top+ (* row (+ height 4f0)))
+              (+ (keys-top game) (* row (+ height 4f0)))
               61f0 height))))
 
 (defun buttons (game)
-  "The buttons under the screen, as (label action) lists."
-  (append (list (list (if (chip8:session-paused-p (emulator-session game))
-                          "RUN"
-                          "PAUSE")
-                      :pause)
-                '("STEP" :step) '("RESET" :reset))
-          (when (emulator-portrait-p game)
-            (list (list (if (emulator-debugging-p game) "KEYS" "DEBUG") :debug)))))
+  "The buttons under the screen, as (label action) lists. They are part of
+the debugger."
+  (when (emulator-debugging-p game)
+    (list (list (if (chip8:session-paused-p (emulator-session game))
+                    "RUN"
+                    "PAUSE")
+                :pause)
+          '("STEP" :step) '("RESET" :reset))))
 
 (defun button-rect (count index)
   (let ((width (/ (- 256f0 (* 4f0 (1- count))) count)))
@@ -80,17 +105,23 @@
   "The button over the screen that changes to the platform a program needs."
   (values (+ +margin+ 38f0) (+ +screen-top+ 78f0) 180f0 24f0))
 
-(defun keypad-shown-p (game)
-  (not (and (emulator-portrait-p game) (emulator-debugging-p game))))
-
-(defconstant +row+ 8f0 "The height of a row of the program listing.")
-
 (defun debugger-place (game)
   "Left, top, and how many lines of text there is room for, or NIL if the
 debugger isn't shown."
-  ;; As many as reach down to where the keypad does.
-  (cond ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 32))
-        ((emulator-debugging-p game) (values +margin+ +keys-top+ 29))))
+  (cond ((not (emulator-debugging-p game)) nil)
+        ;; Beside the game, as many lines as reach down to where the keypad
+        ;; does.
+        ((not (emulator-portrait-p game)) (values 276f0 +screen-top+ 32))
+        ;; Under the game, fewer if the keypad is there too.
+        ((keypad-shown-p game) (values +margin+ (+ (keypad-bottom game) 6f0) 23))
+        (t (values +margin+ (keys-top game) 29))))
+
+(defun view-size (game)
+  "The width and height of the view, for what is shown."
+  (multiple-value-bind (left top lines) (debugger-place game)
+    (cond ((null left) (values 272f0 (+ (max (keypad-bottom game) 156f0) 4f0)))
+          ((not (emulator-portrait-p game)) (values 484f0 292f0))
+          (t (values 272f0 (+ top 72f0 (* +row+ (- lines 9)) 12f0))))))
 
 (defun listing-rect (game)
   "Left, top, width, height and number of rows of the program listing, or
@@ -109,8 +140,10 @@ NIL."
       (:step (chip8:step-once session))
       (:reset (chip8:start-over session))
       (:switch (chip8:switch-platform session))
-      (:debug (setf (emulator-debugging-p game)
-                    (not (emulator-debugging-p game)))))))
+      (:debugger (setf (emulator-debugging-p game)
+                       (not (emulator-debugging-p game))))
+      (:keypad (setf (emulator-keypad-p game)
+                     (not (emulator-keypad-p game)))))))
 
 (defun scroll-listing (game backend)
   "Move the program listing by the wheel, a drag or the keys."
@@ -311,7 +344,7 @@ button that changes to it."
       (let ((key (aref *keypad* position)))
         (multiple-value-call #'button (chip8:hex key 1)
           (key-rect game position)
-          :size (if (emulator-portrait-p game) 3f0 2f0)
+          :size (if (> (key-height game) 40f0) 3f0 2f0)
           :down (chip8:key-down-p (emulator-machine game) key))))))
 
 (defun draw-bits (byte x y)
@@ -357,12 +390,15 @@ text there is room for."
          (session (emulator-session game))
          (machine (chip8:session-machine session)))
     (clear-screen backend 0.03f0 0.04f0 0.05f0)
+    ;; Tall or wide, whichever shows it bigger.
     (flet ((scale (portrait)
-             (multiple-value-bind (view-width view-height) (view-size portrait)
+             (setf (emulator-portrait-p game) portrait)
+             (multiple-value-bind (view-width view-height) (view-size game)
                (min (/ width view-width) (/ height view-height)))))
-      (setf (emulator-portrait-p game) (> (scale t) (scale nil))))
-    (multiple-value-bind (view-width view-height)
-        (view-size (emulator-portrait-p game))
+      ;; As big either way, it is tall: a narrow screen, with room under
+      ;; the game for big keys.
+      (setf (emulator-portrait-p game) (>= (scale t) (scale nil))))
+    (multiple-value-bind (view-width view-height) (view-size game)
       (fit-view (game-batch game) width height view-width view-height))
     (say (chip8:session-title session) +margin+ 8 *text* :size 1.5f0)
     (say (or (chip8:status session)
