@@ -405,12 +405,23 @@ goes, and NIL comes back if there is no MAIN yet."
               (*fresh-globals* (copy-list (program-global-order *program*))))
           ;; The start first: what it gives a global is that global's
           ;; first value.
-          ;; Where no ROM can come of this, in a file half written or with
-          ;; a mistake found, a function that comes to a call through a
-          ;; value with nothing yet to call is not checked: it would be
-          ;; refused for what is only not there yet.
-          (let ((left (and (or *refusals* (null start))
-                           (coming-to-nothing converted))))
+          ;; A function that comes to a call through a value with nothing
+          ;; yet to call is not checked, where no ROM can come of this, in
+          ;; a file half written or with a mistake found, or where the
+          ;; program never comes to it: it would be refused for what is
+          ;; only not there yet. One the program comes to is checked, and
+          ;; refused when the ROM is made.
+          (let ((left (let ((nothing (coming-to-nothing converted)))
+                        (if (or *refusals* (null start))
+                            nothing
+                            (let ((seen (list nil)))
+                              (labels ((visit (fn)
+                                         (unless (member fn (rest seen))
+                                           (push fn (rest seen))
+                                           (when (fn-body fn)
+                                             (mapc #'visit (raw-calls (fn-body fn)))))))
+                                (visit start))
+                              (set-difference nothing (rest seen)))))))
             (dolist (fn converted)
               (unless (member fn left)
                 (guarded (check-ownership fn)))))
