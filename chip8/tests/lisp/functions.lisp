@@ -793,3 +793,20 @@
       (inner f n))
     (defun main () (outer (lambda (x) (setq *n* x)) 9)))
    9))
+
+(define-run-tests
+  ("FUNCALL given as a function"
+   ((declaim (inline ap2))
+    (defun ap2 (f g x) (funcall f g x))
+    (defun main () (ap2 #'funcall #'1+ 3)))
+   4)
+  ("a function that gives a value, tested for where none is declared"
+   ((defvar *n* 0)
+    (defun note (y) (setq *n* y))
+    (declaim (inline run))
+    (defun run (x &key on-done)
+      (declare (type (function ((unsigned-byte 8))) on-done))
+      (when on-done (funcall on-done x))
+      x)
+    (defun main () (+ (run 4 :on-done #'note) *n*)))
+   8))

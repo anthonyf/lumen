@@ -394,7 +394,15 @@ once. It takes none that can be left out or are given by name."
                     (let ((node (convert (list 'function given)))
                           (declared (cdr (assoc name *function-types*))))
                       (when declared
-                        (unify declared (node-type node) name))
+                        ;; One declared to give nothing may be one that
+                        ;; gives something.
+                        (let ((declared (resolve declared))
+                              (found (resolve (node-type node))))
+                          (if (and (consp declared) (eq (first declared) :function)
+                                   (eq (third declared) :void)
+                                   (consp found) (eq (first found) :function))
+                              (unify declared (list :function (second found) :void) name)
+                              (unify declared found name))))
                       node))
                    ((function-name-p given)
                     (refuse 'not-built name
@@ -562,10 +570,11 @@ parameter NAME it is given to is declared to have."
                  (or (fn-key fn) (<= count (length positional))))
       (refuse 'type-mismatch form
               "~A is declared to take ~D argument~:P, and ~A, which it is ~
-               given, takes ~:[~D~;~:*~D to ~D~]."
+               given, takes ~:[~D~;~:*~D to ~D~]~:[~; or more~]."
               name count (fn-name fn)
               (and (not (fn-key fn)) (/= required (length positional)) required)
-              (if (fn-key fn) required (length positional))))
+              (if (fn-key fn) required (length positional))
+              (fn-key fn)))
     (loop for parameter in positional
           for wanted in (second type)
           do (unify wanted (var-type parameter) form))
@@ -1051,9 +1060,10 @@ when the ROM is made, and one that can't is none the worse."
 
 (defparameter *functions-written-as-macros*
   '("1+" "1-" "CADR" "CDDR" "CONSP" "ENDP" "EVENP" "FIRST" "LIST" "MINUSP"
-    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP")
-  "What the compiler has as a macro and Common Lisp has as a function: each
-works out each of its arguments, once.")
+    "NULL" "ODDP" "PLUSP" "REST" "SECOND" "THIRD" "ZEROP"
+    "FUNCALL" "COERCE" "MAKE-ARRAY")
+  "What the compiler has as a macro or a form of its own and Common Lisp
+has as a function: each works out each of its arguments, once.")
 
 (defun called-as-function-p (name)
   "Whether NAME is a function, to be given as one: not a macro, nor a form
