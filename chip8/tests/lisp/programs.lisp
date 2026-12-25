@@ -47,6 +47,19 @@
       (read-sequence bytes stream)
       bytes)))
 
+(defun call-with-scratch-directory (function)
+  "Call FUNCTION with a directory that is this run's alone, and is gone
+afterwards: two runs at once don't write over each other's files."
+  (let ((directory (uiop:ensure-directory-pathname
+                    (merge-pathnames
+                     (format nil "xo-lisp-test-~36R-~36R"
+                             (get-universal-time)
+                             (random (expt 36 8) (make-random-state t)))
+                     (uiop:temporary-directory)))))
+    (ensure-directories-exist directory)
+    (unwind-protect (funcall function directory)
+      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
+
 (defun text-file (directory name &rest lines)
   (let ((path (merge-pathnames name directory)))
     (with-open-file (stream path :direction :output :if-exists :supersede)
@@ -80,8 +93,8 @@ it failed."
        (when compiled
          (note-bytes "what check-program compiles" (xo-lisp:compiled-bytes compiled)))
        (and (null refusals) (plusp (length (xo-lisp:compiled-bytes compiled))))))
-   (uiop:with-temporary-file (:pathname marker :type "lisp")
-     (let ((directory (uiop:pathname-directory-pathname marker)))
+   (call-with-scratch-directory
+    (lambda (directory)
        (let ((bad (text-file directory "xo-lisp-test-bad.lisp"
                              "(in-package #:xo-lisp-user)"
                              "(defprogram bad)"
