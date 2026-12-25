@@ -1241,8 +1241,9 @@ becomes:
   or a routine is counted as a call to it, and comes into the check for
   recursion as well. An `asm` form that calls something the compiler can't
   name, or changes where a `RET` will go, is refused.
- A program whose longest chain is
-more than the machine holds is refused, and the compiler shows the chain.
+
+A program whose longest chain is more than the machine holds is refused,
+and the compiler shows the chain.
 
 So the machine's stack can't overflow as a program runs, so long as its
 `asm` forms do no more than their instructions show.
@@ -1567,8 +1568,11 @@ compiler:
 | `too-big` | the program, or a group kept together, doesn't fit | the sizes |
 | `missing-character` | a string has a character its font lacks | the character, the font |
 
-Mistakes inside an `asm` form are the assembler's, and its own
-`assembly-error` is passed on with the place added.
+Mistakes inside an `asm` form are found by the assembler, whose own
+condition is not one of these. It is wrapped in one that is,
+`bad-assembly`, which carries the assembler's condition as its cause along
+with the form, the definition and the place, so that one handler still
+serves for everything.
 
 **Decided.** One mistake stops one definition, not the compiling of the
 file. The others are still compiled and their mistakes reported, so that a
@@ -1593,6 +1597,11 @@ place is marked in the file, and the list of notes goes to each.
   everything defined so far. It is reported at the definition that brought
   it about, and names the others. So it turns up when the function that
   closes a loop is written, with the editor on it.
+- **A name that is not defined yet is not a mistake yet.** Two functions
+  that call each other can't both come first. A call to a function not yet
+  defined is kept, and the definitions that made such calls are looked at
+  again when the function is defined. If it never is, `unknown-name` is
+  reported at the form that builds the ROM.
 - **What can only be known at the end**, such as that the whole program
   doesn't fit, is reported at the form that builds the ROM, and the message
   gives the file and the place of each definition it names. Each definition
