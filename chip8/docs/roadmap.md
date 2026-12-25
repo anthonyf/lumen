@@ -63,6 +63,49 @@ tests of each of these:
   type of thing, which is what lists are today. A pair may want to be a
   structure of two fields, or the language a type for a cons of two types.
 
+## Closures
+
+A `lambda` that is kept: returned from a function, put in a variable or in
+a field of a structure, and called later, with the variables it took from
+where it was written. Today a `lambda` can only be given to an inline
+function, which puts its body in place of the call, so nothing of it is
+left when the program runs.
+
+The design is decided, in [lisp-design.md](lisp-design.md) under
+"Closures": a closure passed down borrows what it captures and needs no
+heap, and one that is returned or stored owns what it captures, in an
+environment on the heap. What is to be thought through to build it:
+
+- **What a closure is in memory.** A function and an environment: which
+  function to call, and a pointer to the block that holds what was
+  captured. That is three bytes where a function with no captures is one.
+- **How it is called.** A call through a value picks among the functions
+  of one type. A closure's function takes its environment as one more
+  argument, and a function with no captures, kept as the same type, has to
+  be callable the same way.
+- **What goes in the environment.** Numbers are copied in. A pointer is
+  moved in when the closure is kept, and the closure then owns it, so
+  letting the closure go frees the environment and what it owns: one
+  routine to free it for each `lambda`.
+- **Changing what is captured.** A number copied in is a copy: `setq` on
+  it inside the closure changes nothing outside. Whether that is refused,
+  or the closure keeps a number of its own between calls, as a counter
+  does.
+- **Ownership.** A kept closure is an owner like a list: it is moved,
+  lent, and freed once. Calling it lends its environment for the call.
+  A closure that borrows can't be kept, and the message has to say which
+  variable it borrows and how to move it in.
+- **Global variables.** A closure reaches a global by name, as a function
+  does, and what it may change counts toward what its caller may change.
+  A function that says which globals it changes, as a closure says what it
+  captures, could make that check one of each function alone.
+- **The cost.** Each call of a closure passes a pointer more, and each
+  kept closure takes a block of the heap. Code is below 4K, so the routine
+  to free an environment should be shared where the shapes are the same.
+- **Tests** of each: a counter, a function that makes functions, a closure
+  in a field of a structure called with that structure, one that owns a
+  list and frees it, and each refusal with its message.
+
 ## A repository of its own
 
 XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
