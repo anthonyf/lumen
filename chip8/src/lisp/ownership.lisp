@@ -326,6 +326,9 @@ that NODE in its turn ends with."
      ;; block is left: a LET that is put there ends where the block does.
      (let ((result (block-result node)))
        (when result
+         ;; and a jump to the block's end leaves what ends with the block.
+         (setf (gethash (first (series-forms (binding-body node))) *ending-with*)
+               node)
          (walk (lambda (inner)
                  (when (and (assignment-p inner)
                             (eq (assignment-var inner) result))
@@ -661,7 +664,12 @@ new arguments, and the variables made to own what was fresh."
          (owners (loop for entry in inside
                        when (eq (first entry) :owner) collect (second entry)))
          (releases (releases owners)))
-    (check-outlived owners outside (node-form node))
+    ;; A borrower that ends where the block being left does is done with.
+    (let ((done (and outside (ending-with (second (first outside))))))
+      (check-outlived owners
+                      (remove-if (lambda (entry) (member (second entry) done))
+                                 outside)
+                      (node-form node)))
     (when (listp *moved*)
       (let ((moved (remove-if (lambda (entry) (member (car entry) owners)) *moved*))
             (surely (set-difference *surely* owners)))
