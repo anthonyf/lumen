@@ -1241,10 +1241,26 @@ been. `(setf (pitch) p)` changes the pitch of what is playing.
 | Function | Gives back | Instructions |
 | --- | --- | --- |
 | `(random-bits mask)` | a random byte, ANDed with `mask` | `RND` |
+| `(random n)` | a random number from 0 up to but not `n` | `RND`, and a loop if need be |
 | `(store-decimal n array)` | | `LD I`, `LD B, Vx` |
 | `(save-flags array)` | | `LD R, Vx` |
 | `(load-flags array)` | | `LD Vx, R` |
 | `(exit)` | | `EXIT` |
+
+`random` is Common Lisp's, and is the one a program would mostly use. The
+machine can only give a random byte ANDed with a mask, which is even over a
+range whose size is a power of two and no other. So:
+
+- where `n` is a power of two, `(random 8)` is the one instruction, with a
+  mask of 7;
+- where it isn't, `(random 6)` takes a random number under the next power of
+  two, here 0 to 7, and tries again whenever it gets one that is 6 or more.
+  Every number from 0 to 5 is then as likely as any other, and fewer than
+  two tries are needed on average.
+
+Which of the two, and the mask, are settled when the program is compiled
+wherever `n` is known then, by an `if` whose test is known. A program never
+has to think about it.
 
 `store-decimal` puts the hundreds, tens and units of `n` into an array of
 three bytes, ready for `draw-digit`.
@@ -1296,7 +1312,6 @@ registers, so like `wait` they are small functions and not inline.
 
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
-- A random number below a limit that is not a power of two.
 
 ## What exists
 
