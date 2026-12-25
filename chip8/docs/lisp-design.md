@@ -100,6 +100,44 @@ from closures.
 
 Every form is an expression with a value, `if` included.
 
+### Inline functions
+
+**Decided.** Any function can be declared inline, one written in a program
+as much as one that comes with the language. A call to an inline function
+is replaced by the function's body, with the arguments in place of the
+parameters, so there is no call, no slot, and nothing passed.
+
+It needs no core form: a call to `(lambda (x) body)` with an argument is a
+`let`, and the compiler makes that change before anything is compiled.
+
+- **It changes nothing in what a program means.** An argument is still worked
+  out once, and borrowed or moved as it would be in a call.
+- **It costs room where a function is called from many places**, since the
+  body is repeated at each, and saves room where the body is shorter than a
+  call. That is why it is asked for and not done everywhere.
+- **A recursive function** can't be wholly inline, and a function whose value
+  is taken is still compiled once as a function, for the calls through the
+  value.
+
+**Proposed.** It is written as in Common Lisp, before the function:
+
+```lisp
+(declaim (inline half))
+(defun half (n) (ash n -1))
+```
+
+**Proposed.** The compiler may make a function inline unasked where that can
+only save room, as for a function called from one place.
+
+**Decided.** The functions for the machine, to draw, to read a key, to set a
+timer and to play a sound, are not built into the compiler. They are inline
+functions written in the language with `asm`, each an instruction or two, in
+a library that comes with it. A call to one compiles to those instructions
+and no more.
+
+**Open.** How `asm` names the registers that the compiler chose for
+variables, which those functions depend on.
+
 ## Types
 
 **Decided.** Types are static: the compiler knows the type of every value,
@@ -273,6 +311,30 @@ of the second.
 The kind of a sprite is part of its type, so the function that draws one
 knows how many rows it has, whether it is large, and which planes it needs.
 
+#### Sounds
+
+**Decided.** A sound is defined with `defsound`, as a sprite is with
+`defsprite`: a macro that does its work when the program is compiled and
+puts bytes in the ROM.
+
+The machine plays a pattern of 128 samples of one bit each, sixteen bytes,
+over and over at a pitch. A sound is drawn as its samples, `#` for high and
+`.` for low, in strings that come to 128 in all, with its pitch:
+
+```lisp
+(defsound buzz (:pitch 64)
+  "########........########........"
+  "########........########........"
+  "####....####....####....####...."
+  "####....####....####....####....")
+```
+
+The pitch is part of the sound's type, as a sprite's kind is, so the function
+that plays a sound sets it.
+
+**Proposed.** `defsound` can make the common waves itself, such as a square
+wave or noise, from a name in place of the drawing.
+
 **Open.**
 
 - Rows narrower than 8.
@@ -385,8 +447,9 @@ left until there are real programs, and their sizes are known.
 
 **Open**, all of it:
 
-- **Built-in functions** for the machine: drawing sprites, reading keys, the
-  two timers, and sound.
+- **The functions for the machine**: what they are called and what they take
+  and return, for drawing sprites, reading keys, the two timers, and sound.
+  They are inline functions: see "Inline functions".
 - **A name** for the language.
 
 ## Where code runs
