@@ -388,8 +388,9 @@ now. It would need one type to count as another, which nothing else in the
 language does. And there is no `player-p`: the type of every value is known
 when the program is compiled, so there is nothing to ask.
 
-**Open.** `copy-player`, which has to say what happens to what the fields
-own.
+**Decided.** There is no `copy-player` for now either. A copy of a structure
+whose fields own something would give what they own two owners, so it would
+have to copy those as well, or be kept to structures that own nothing.
 
 **Decided.** A string is an array of bytes. It may have its own type name, so
 that the compiler knows which functions draw text, but it is laid out as a
