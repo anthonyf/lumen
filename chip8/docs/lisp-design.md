@@ -360,6 +360,58 @@ the instructions for that kind: the number of rows, a large draw or not, and
 the planes. Nothing about the kind is passed or looked up as the program
 runs.
 
+**Decided.** The kind is known only to the compiler. As the program runs a
+sprite is the address of its bytes and nothing more, and once `draw` has
+become its instructions nothing of the kind is left in the program.
+
+**Decided.** Every sprite type names one exact kind. There is no type that
+means a sprite of any kind, so a parameter that takes a sprite takes one
+kind, found by the ordinary working out of types, and giving it another is
+an ordinary mismatch of types.
+
+**Decided.** Three functions read the kind from the type of a sprite, and
+the compiler works each out to a constant when the program is compiled:
+
+| Function | Gives |
+| --- | --- |
+| `(sprite-rows sprite)` | how many rows it has |
+| `(sprite-large-p sprite)` | whether it is the large kind |
+| `(sprite-planes sprite)` | 1 or 2 |
+
+They are what lets `draw` be an ordinary inline function and not something
+built into the compiler, and they let a program have functions of its own
+like it:
+
+```lisp
+(declaim (inline draw))
+(defun draw (sprite x y)
+  (the boolean
+       (if (sprite-large-p sprite)
+           (asm (ld i sprite)
+                (drw x y 0)                      ; 0 rows means 16 by 16
+                (ld v0 vf))
+           (asm (ld i sprite)
+                (drw x y (sprite-rows sprite))
+                (ld v0 vf)))))
+```
+
+For `(draw ball 10 20)`, with `ball` of six rows, `(sprite-large-p ball)` is
+false and `(sprite-rows ball)` is 6, both known when the program is
+compiled. The `if` has a test that is a constant, so only one branch is
+kept, and what is left is three instructions:
+
+```lisp
+(ld i (long ball))
+(drw v2 v3 6)
+(ld v0 vf)
+```
+
+with whatever registers hold the position in place of `v2` and `v3`. The
+planes are chosen the same way, from `sprite-planes`.
+
+**Proposed.** How a sprite type is written where it has to be: `(sprite 6)`
+for six rows, `(sprite :large)`, and a second number for two planes.
+
 **Decided.** The sprites that one variable or one array can hold are all of
 one kind, and a program that mixes kinds in one is refused. The number of
 rows is held in the draw instruction itself, so it can't come from a value
@@ -983,6 +1035,9 @@ three bytes, ready for `draw-digit`.
   and `V1`, and `the` says what type that is. With no `the`, it has no value.
 - **Inside `asm`**, `V0`, `V1` and `VF` can be used freely. Any other
   register is reached only by the name of a variable.
+- **In `asm`, a form can be written where an instruction takes a number**,
+  if the compiler can work it out to a constant, as `(sprite-rows sprite)`
+  is in `draw`.
 - **A number that an instruction holds in itself** has to be known when the
   program is compiled: the rows of `DRW`, the planes of `PLANE`, the mask of
   `RND`, and how far `SCD` and `SCU` scroll. The compiler refuses a call
@@ -993,8 +1048,6 @@ three bytes, ready for `draw-digit`.
 
 **Open.**
 
-- How the body of `draw` is written so as to read the number of rows and the
-  rest of the kind from the type. That it does is decided: see "Sprites".
 - `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
   compiler could make it the one skip.
 - The sixteen flags that outlast the program, `LD R, Vx` and `LD Vx, R`,
