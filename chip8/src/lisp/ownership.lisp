@@ -195,29 +195,58 @@ or from a place where the state was MOVED and SURELY."
         unless (member var *surely*)
           collect (make-release :var var :type :void)))
 
-(defun give-last (node owners)
-  "NODE is the value of a scope that OWNERS end with. Where that value is
-one of OWNERS itself it is moved out, as if (move x) had been written: the
-variable is gone when the scope ends, so nothing else could be meant."
-  (etypecase node
+;;; Where the value of a scope is a variable that ends with it, what the
+;;; variable owns is given on, as if (move x) had been written: nothing else
+;;; could be meant. That is put in before anything is checked, since what a
+;;; variable is given decides whether it owns.
+
+(defun block-value (node)
+  "If NODE is what a BLOCK that is left by RETURN-FROM is made into, the
+assignment of the block's value."
+  (let* ((body (binding-body node))
+         (forms (and (series-p body) (series-forms body)))
+         (first (first forms))
+         (last (first (last forms)))
+         (value (and (tags-p first) (first (tags-items first)))))
+    (and (moved-p last)
+         (member (moved-var last) (binding-vars node))
+         (assignment-p value)
+         (eq (assignment-var value) (moved-var last))
+         value)))
+
+(defun give-last (node ending)
+  "NODE is the value of a scope that the variables ENDING end with. Where
+that value is one of them, it is moved."
+  (typecase node
     (reference
-     (if (member (reference-var node) owners)
+     (if (member (reference-var node) ending)
          (make-moved :var (reference-var node) :form (node-form node)
-                     :type (node-type node))
+                     :type (node-type node) :implicit-p t)
          node))
     (series
      (let ((last (last (series-forms node))))
-       (setf (first last) (give-last (first last) owners)))
+       (setf (first last) (give-last (first last) ending)))
      node)
     (conditional
-     (setf (conditional-then node) (give-last (conditional-then node) owners)
-           (conditional-else node) (give-last (conditional-else node) owners))
+     (setf (conditional-then node) (give-last (conditional-then node) ending)
+           (conditional-else node) (give-last (conditional-else node) ending))
      node)
     (binding
-     ;; A variable of the same name bound further in is another variable.
-     (setf (binding-body node) (give-last (binding-body node) owners))
+     (let ((value (block-value node)))
+       (if value
+           (setf (assignment-value value) (give-last (assignment-value value) ending))
+           (setf (binding-body node) (give-last (binding-body node) ending))))
      node)
-    (node node)))
+    (t node)))
+
+(defun give-values (fn)
+  "Move, in FN's body, each variable that is the value of the scope it ends
+with: of its LET, or of FN if it is a parameter."
+  (setf (fn-body fn) (give-last (fn-body fn) (fn-parameters fn)))
+  (walk (lambda (node)
+          (when (binding-p node)
+            (give-last node (binding-vars node))))
+        (fn-body fn)))
 
 (defun finish-binding (node owners)
   "NODE is a binding whose body has been checked. Free what OWNERS own when
@@ -376,7 +405,8 @@ new arguments, and the variables made to own what was fresh."
                           (and (eq (var-kind var) :parameter) (var-name var))
                           :about (var-name var))
                   (reference-to var (node-form node))))
-             (t (check-unborrowed var (node-form node) "moved")
+             (t (check-unborrowed var (node-form node)
+                                  (if (moved-implicit-p node) "given on" "moved"))
                 (when (listp *moved*)
                   (push (cons var (node-form node)) *moved*)
                   (pushnew var *surely*))
@@ -413,8 +443,6 @@ new arguments, and the variables made to own what was fresh."
                   (push var owners)
                   (push (list :owner var) *scope*))
                  (class (push (list :borrow var) *scope*)))))
-       (unless (eq mode :effect)
-         (setf (binding-body node) (give-last (binding-body node) owners)))
        (setf (binding-body node) (visit (binding-body node) mode))
        (setf *scope* scope)
        (finish-binding node (nreverse owners))))
@@ -543,6 +571,7 @@ new arguments, and the variables made to own what was fresh."
 gives back."
   (unless (nth-value 1 (gethash fn *fn-kinds*))
     (setf (gethash fn *fn-kinds*) :working)
+    (give-values fn)
     (let* ((*fn* fn)
            (*definition* (fn-name fn))
            (*place* (fn-place fn))
@@ -554,7 +583,7 @@ gives back."
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
                                   (fn-parameters fn)))
            (*scope* (mapcar (lambda (var) (list :owner var)) owners))
-           (body (visit (give-last (fn-body fn) owners) :any))
+           (body (visit (fn-body fn) :any))
            (kind (kind-of body)))
       (when (consp kind)
         (dolist (root (rest kind))
