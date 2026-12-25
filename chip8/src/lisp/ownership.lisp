@@ -375,7 +375,14 @@ new arguments, and the variables made to own what was fresh."
      (let ((scope *scope*) (owners '()))
        (dolist (var (binding-vars node))
          (setf (var-init var)
-               (visit (var-init var) (if (eq :owner (var-class var)) :take :borrow))))
+               (visit (var-init var)
+                      ;; The parameter of an inline function that is declared
+                      ;; OWNED has to be given something to keep.
+                      (if (or (eq :owner (var-class var))
+                              (and (eq :owned (var-ownership var))
+                                   (owned-type-p (var-type var))))
+                          :take
+                          :borrow))))
        (dolist (var (binding-vars node))
          (let ((class (var-class var)))
            (cond ((eq class :owner)

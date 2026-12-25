@@ -119,3 +119,8 @@
 (defvar *tags* '() "The tags in scope: (name . label).")
 (defvar *blocks* '() "The blocks in scope: (name result-VAR label used-p).")
 (defvar *inlining* '() "The inline functions being put in place.")
+(defvar *function-values* '()
+  "The parameters of the inline function being put in place that were given
+a function: (name target vars tags blocks function-values inlining). TARGET
+is the name of a function or a LAMBDA form, and the rest is what was in
+scope where it was written.")

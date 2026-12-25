@@ -951,6 +951,78 @@ is drawn as the machine's SCREEN-ROWS draws it: . # o and @."
    (progn (asm (frob v0)) 0)
    xo-lisp:bad-assembly))
 
+(define-heap-tests
+  ("length"                             (let ((xs (list 1 2 3))) (length xs)) 3 12)
+  ("nth"                                (let ((xs (list 10 20 30))) (nth 2 xs)) 30 12)
+  ("last"                               (let ((xs (list 10 20 30))) (car (last xs))) 30 12)
+  ("member finds the cell"              (let ((xs (list 10 20 30))) (second (member 20 xs))) 30 12)
+  ("member finds nothing"               (let ((xs (list 10 20 30))) (if (member 5 xs) 1 0)) 0 12)
+  ("reduce with a function by name"     (let ((xs (list 1 2 3 4))) (reduce #'+ xs 0)) 10 16)
+  ("reduce with a lambda"
+   (let ((xs (list 1 2 3 4))) (reduce (lambda (a b) (+ a (* b b))) xs 0))
+   30 16)
+  ("mapc with a lambda that changes a variable outside it"
+   (let ((xs (list 1 2 3)) (total 0))
+     (mapc (lambda (x) (incf total x)) xs)
+     total)
+   6 12)
+  ("a lambda reads a variable from where it is written"
+   (let ((xs (list 1 2 3)) (offset 10))
+     (reduce (lambda (a b) (+ a b offset)) xs 0))
+   36 12)
+  ("count-if"
+   (let ((xs (list 1 5 2 8))) (count-if (lambda (x) (> x 3)) xs))
+   2 16)
+  ("some and every"
+   (let ((xs (list 1 5 2 8)))
+     (+ (if (some (lambda (x) (> x 7)) xs) 1 0)
+        (if (every (lambda (x) (> x 1)) xs) 2 0)))
+   1 16)
+  ("mapcar makes a new list"
+   (let ((xs (list 1 2 3)))
+     (let ((ys (mapcar (lambda (x) (* x 10)) xs)))
+       (+ (first ys) (third ys))))
+   40 24)
+  ("reverse makes a new list"
+   (let ((xs (list 1 2 3)))
+     (let ((ys (reverse xs)))
+       (+ (* 10 (first ys)) (first xs))))
+   31 24)
+  ("nreverse takes the list it is given"
+   (let ((xs (list 1 2 3)))
+     (let ((ys (nreverse (move xs))))
+       (first ys)))
+   3 12)
+  ("a function of my own that takes a function"
+   ((declaim (inline twice))
+    (defun twice (function x) (funcall function (funcall function x)))
+    (defun main () (twice (lambda (n) (* n 3)) 2)))
+   18 0)
+  ("a function is passed on to another"
+   ((declaim (inline sum-with))
+    (defun sum-with (function list) (reduce (lambda (a b) (+ a (funcall function b))) list 0))
+    (defun main () (let ((xs (list 1 2 3))) (sum-with (lambda (n) (* n n)) xs))))
+   14 12)
+  ("a lambda returns from the function it is written in"
+   ((defun first-over (limit xs)
+      (mapc (lambda (x) (when (> x limit) (return-from first-over x))) xs)
+      0)
+    (defun main () (let ((xs (list 1 5 2 8))) (first-over 4 xs))))
+   5 16)
+  ("funcall of a function by name"      (funcall #'+ 1 2) 3 0))
+
+(define-refusal-tests
+  ("a function kept in a variable"
+   (let ((f (lambda (x) x))) (funcall f 1))
+   xo-lisp:malformed-form)
+  ("a function called that is only a variable"
+   ((defun apply-it (f x) (funcall f x))
+    (defun main () (apply-it 1 2)))
+   xo-lisp:malformed-form)
+  ("nreverse given a list without move"
+   (let ((xs (list 1 2 3))) (let ((ys (nreverse xs))) (first ys)))
+   xo-lisp:move-missing xs))
+
 ;;; --- A whole program ----------------------------------------------------
 
 (defun example-with (name &rest more)
