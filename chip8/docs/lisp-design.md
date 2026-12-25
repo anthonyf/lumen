@@ -1690,7 +1690,9 @@ leaves one branch, a call to an inline function has no `CALL`, `draw` of a
 six-row sprite is three instructions, a program of one plane has no `PLANE`.
 These check a property of the output, such as that no `CALL` is in it, and
 not the output byte for byte, which would break at every improvement of the
-compiler.
+compiler. (The record of what every test's program compiles to, in
+`roms.sexp`, is another thing: it is there to show what a change altered,
+and is written again when the output is meant to change.)
 
 **Leaves memory as it was.** After a run, everything allocated should be
 free again. Other tests of this kind: a tail call that goes round a
