@@ -318,13 +318,8 @@ left until there are real programs, and their sizes are known.
 
 **Open**, all of it:
 
-- **Registers.** Sixteen 8-bit registers, with `VF` taken by the machine for
-  carry and collision. Which hold what: one proposal is that every expression
-  leaves its value in `V0`, with a second register for the high byte of a
-  16-bit value.
-- **The stack.** The machine's own stack holds return addresses only, and
-  can't be read. Arguments and local variables need a stack in memory,
-  reached through `I`, with registers set aside for its pointer.
+- **The stack**, for recursive functions: where it is, how it is reached, and
+  what happens when it is full. See "Registers and variables".
 - **The heap.** A free list of cons cells, and an area for arrays and for the
   environments of closures.
 - **Built-in functions** for the machine: drawing sprites, reading keys, the
@@ -475,6 +470,66 @@ same work unasked, and a hint to group functions gives back the control.
   fewest bytes for each function.
 - How much is always in place, and so how much room is left to share.
 - Whether the first 512 bytes, below where a program starts, can hold code.
+
+## Registers and variables
+
+What the machine gives:
+
+- Sixteen registers of 8 bits. `VF` is written by arithmetic, comparison and
+  drawing, so it can't hold a value.
+- Memory is read and written through the low registers: the plain load and
+  store move `V0` up to some `Vx`. XO-CHIP adds a form for any run of
+  registers.
+- `I` can be set only to a constant, and have one register added to it.
+  There is no instruction that sets `I` from registers. To follow a pointer
+  held in registers, as every `car` and `cdr` does, its two bytes are written
+  into a long load and the load is run: one routine, always in place, of
+  about five instructions.
+- The machine's own stack holds return addresses only and can't be read.
+
+The last two make a stack in memory dear: a variable at the stack pointer
+plus an offset needs arithmetic on `I` each time it is read. So variables are
+kept off the stack wherever they can be.
+
+**Decided.** Where a variable lives, in order of choice:
+
+1. **In a register.** The compiler gives out registers over the whole
+   program, as it gives out addresses for code. A function and the functions
+   it calls get different registers, so nothing is saved around a call.
+   Functions that are never active together can use the same ones. A
+   function that calls nothing, and the short chains of calls that lead to
+   one, can run without touching memory.
+2. **At a fixed address in memory**, when the registers run out. The values
+   used least go there first. Reading one is two instructions, with a
+   constant address and no arithmetic. Functions that are never active
+   together can share this memory as well.
+3. **On a stack**, for recursive functions only. Each time one is entered
+   anew, the values of the one before have to be put somewhere.
+
+**Decided.** A function is recursive if a path of calls leads from it back
+to itself, however long: `a` calls `b`, `b` calls `c`, `c` calls `a`. The
+compiler finds every such loop from which function calls which, and every
+function in a loop is recursive. A call through a value is taken to reach
+any function of that type whose value is taken, so some functions will be
+marked recursive that aren't, and none will be missed.
+
+**Decided.** What the registers are for:
+
+- **`V0` and `V1` are the working pair.** Memory moves through them and a
+  result comes back in them. A value of 16 bits has its high byte in `V0` and
+  its low byte in `V1`, the order it has in memory.
+- **`VF`** never holds a value.
+- **`V2` to `VE`** are given out to variables. A value that lives long goes
+  in a high register, clear of the low ones that memory moves through.
+- **`I`** is never taken to hold what it held before a call.
+
+**Open.**
+
+- How arguments are passed: in the registers the called function was given
+  for them, or in fixed ones. A call through a value needs the same registers
+  for every function it might reach, and `V0` is taken by the call itself.
+- How a recursive function saves its values, and where the stack pointer is
+  kept.
 
 ## What exists
 
