@@ -39,7 +39,7 @@ is a new macro, with no change to the compiler.
 Macros run in the host Lisp when the program is compiled, so `defmacro` costs
 nothing in the ROM.
 
-**Decided.** The eleven core forms:
+**Decided.** The ten core forms:
 
 | Form | What it is for |
 | --- | --- |
@@ -52,7 +52,6 @@ nothing in the ROM.
 | function call | `(f x y)` |
 | `the` | saying a type where it can't be worked out |
 | `move` | giving up ownership of a variable; see below |
-| `tail` | a call that must be a tail call; see "Tail calls" |
 | `asm` | assembler forms written directly, as the way out |
 
 `move` has to be in the core, because the borrow checker sees only core forms
@@ -60,9 +59,8 @@ and no macro could turn it into something the checker already understands. It
 costs nothing in the ROM: `(move x)` is the value of `x`, and tells the
 checker that `x` can't be used again.
 
-`tail` is in the core for the same reason. It is not part of `lambda`,
-because it marks one call and not a function. With `the`, these are the three
-forms that produce no code of their own and only tell the compiler something.
+With `the`, it is one of the two forms that produce no code of their own
+and only tell the compiler something.
 
 **Decided.** What the checker and the compiler must be told about a variable
 is said with `declare`, as in Common Lisp. `declare` is not a form of its own
@@ -217,8 +215,8 @@ It needs no core form: a call to `(lambda (x) body)` with an argument is a
 **Considered and set aside.** A defining form of its own, such as
 `definline`, which every other definer would then need a twin of. A
 declaration inside the function, which in Common Lisp means something else:
-that calls made in the body are to be inline. And a form around one call, as
-`tail` is, to make that call alone inline, which could be added later
+that calls made in the body are to be inline. And a form around one call,
+to make that call alone inline, which could be added later
 beside `declaim` if the room a program takes calls for it.
 
 **Decided.** The compiler may make a function inline unasked where that can
@@ -1126,36 +1124,26 @@ does.
 So a call is a tail call only if nothing the function owns is still alive
 when it is made: all of it freed already, or moved into the call.
 
-**Decided.** `(tail call)` says that a call must be a tail call. It is
-written around the call, and is a core form.
+**Decided.** There is no form to mark a call as one that must be a tail
+call. There was one, `tail`, which checked and compiled to nothing, and it
+was dropped when recursion was refused:
+
+- **In a loop, the check is made anyway.** A call that goes round and has
+  stopped being a tail call after a change is recursion, and the program is
+  refused.
+- **Outside a loop, it does little harm.** The call becomes a `CALL`, which
+  takes one place among the machine's return addresses, and the compiler
+  counts those.
+
+What the form gave was the reason, so the refusal has to give it. When a
+loop is refused, the compiler says which call in it is not a tail call and
+why: what is still to be done with its result, or which value is still owned
+and would be freed after it. For a list the function owns, that is put right
+by moving it into the call:
 
 ```lisp
-(defun count-down (n)
-  (if (zerop n)
-      0
-      (tail (count-down (- n 1)))))
+(walk (move rest))
 ```
-
-- **It is never needed.** Every call that is a tail call is compiled as a
-  jump, marked or not.
-- **It only checks.** If the call inside it is not a tail call, the program
-  is refused, and the compiler says why: which value is still owned and
-  would be freed after the call. Without it, a call in a loop that stops being a
-  tail call after a change is still caught, as recursion, but one outside a
-  loop goes unnoticed, and costs a place among the machine's return
-  addresses and the room its function's code could have given up.
-- **It costs nothing** in the ROM.
-
-A number is never owned, so passing one needs no `move`, and the call above
-is a tail call as it stands. A list that the function owns has to be moved
-into the call:
-
-```lisp
-(tail (walk (move rest)))
-```
-
-There is no declaration on a function that all its calls to itself must be
-tail calls. The mark goes on the call.
 
 **Open.**
 
@@ -1478,7 +1466,7 @@ emulator already run programs on it that way, and these join them under
 | --- | --- | --- |
 | **Runs to a value** | runs a program to its end and reads its result | the meaning of every form |
 | **Draws a screen** | runs a program and compares the screen, as text | sprites, planes, fonts, scrolling |
-| **Is refused** | compiles a program that must not compile, and checks the reason | the borrow checker, types, recursion, `tail`, limits |
+| **Is refused** | compiles a program that must not compile, and checks the reason | the borrow checker, types, recursion, limits |
 | **Makes this code** | looks at the assembler forms that come out | what is promised about the code itself |
 | **Leaves memory as it was** | checks the heap after the run | leaks, and frees done twice |
 | **Expands to** | checks what a macro turns a form into | macros, apart from the compiler |
@@ -1498,7 +1486,7 @@ compares them with the lines expected, as the tests of the emulator do now.
 **Is refused.** Half of what the borrow checker does is to refuse, so half
 of its tests are programs that must not compile. Each checks which mistake
 was reported and which variable it named, not only that something failed:
-a use after a `move`, a change to what is borrowed, a `tail` that isn't one,
+a use after a `move`, a change to what is borrowed, a loop of calls in which one waits,
 a sprite of the wrong kind.
 
 **Makes this code.** Kept for what the design promises about the code and
@@ -1545,7 +1533,7 @@ test is adding a line:
 
 ### What is covered
 
-- **Each of the eleven core forms**, alone and with the others.
+- **Each of the ten core forms**, alone and with the others.
 - **Each rule of ownership**, by a program that keeps it and runs, and by
   one that breaks it and is refused.
 - **Each type of number**, at its edges: wrapping, carrying from the low
