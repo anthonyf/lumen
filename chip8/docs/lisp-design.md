@@ -100,6 +100,34 @@ from closures.
 
 Every form is an expression with a value, `if` included.
 
+### Parameters
+
+So far a function takes a fixed number of arguments, each one written at
+every call.
+
+**Open**, and to be talked through:
+
+- **`&optional`**: a parameter that can be left out, with a value to use
+  when it is. For a call by name the compiler can put that value in where
+  the call is compiled, which costs nothing as the program runs.
+- **`&key`**: arguments given by name, in any order. For a call by name the
+  compiler can match the names to the parameters where the call is
+  compiled, and nothing of the names is left in the ROM.
+- **`&rest`**: any number of further arguments, gathered into a list. The
+  list has to be made each time the function is called, on the heap, and
+  freed after. A macro can often stand in: `(+ a b c)` can become
+  `(+ (+ a b) c)` with no list at all.
+- **A call through a value** knows only the type of the function it reaches,
+  not which function, so whatever of these is allowed there has to be part
+  of the type.
+- **`apply`**: calling a function with its arguments in a list. `funcall` is
+  already there, as a call through a value. There are no symbols as the
+  program runs, so `apply` would take a function and not a name. And the
+  length of a list isn't known until the program runs, while a function
+  takes a fixed number of arguments, so a mismatch could be found only
+  then. `apply` fits a function that takes `&rest`, or a list whose length
+  the compiler can see.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program
@@ -142,8 +170,15 @@ functions written in the language with `asm`, each an instruction or two, in
 a library that comes with it. A call to one compiles to those instructions
 and no more.
 
-**Open.** How `asm` names the registers that the compiler chose for
-variables, which those functions depend on.
+**Proposed.** In `asm`, the name of a variable is written where a register
+goes, and the compiler puts in the register that holds it, loading the
+variable into one first if it lives in memory:
+
+```lisp
+(declaim (inline draw-at))
+(defun draw-at (x y)
+  (asm (drw x y 5)))
+```
 
 ## Types
 
