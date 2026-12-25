@@ -218,6 +218,66 @@ ordinary array.
 **Open.** The machine's own font has only the hexadecimal digits. Drawing
 text needs a font of letters in the ROM, included only when text is drawn.
 
+#### Sprites
+
+**Decided.** A sprite is defined with `defsprite`: a name, and the rows of
+the sprite drawn as strings.
+
+```lisp
+(defsprite ball
+  "..####.."
+  ".######."
+  "########"
+  "########"
+  ".######."
+  "..####..")
+```
+
+`defsprite` is a macro, and does its work when the program is compiled. Each
+row becomes a byte, and the bytes go in the ROM as a constant. A sprite takes
+no time to make as the program runs and never touches the heap. Its name
+stands for the address of its bytes, ready to be drawn.
+
+**Decided.** All the kinds of sprite the machine has can be defined, and the
+compiler tells which from the drawing:
+
+| Drawing | Sprite |
+| --- | --- |
+| rows of 8, from 1 to 15 of them | the ordinary kind |
+| 16 rows of 16 | the large kind |
+| anything else | refused when the program is compiled |
+
+**Decided.** A sprite is in one colour or in several, by the characters it is
+drawn with:
+
+| Character | Pixel |
+| --- | --- |
+| `.` | dark |
+| `#` | lit, in a sprite of one colour |
+| `1` | lit in the first plane |
+| `2` | lit in the second plane |
+| `3` | lit in both |
+
+```lisp
+(defsprite flag
+  "11111111"
+  "11333311"
+  "22333322"
+  "22222222")
+```
+
+A sprite drawn with `1`, `2` and `3` has two planes. Its bytes are laid out
+as the machine reads them: all the rows of the first plane, then all the rows
+of the second.
+
+The kind of a sprite is part of its type, so the function that draws one
+knows how many rows it has, whether it is large, and which planes it needs.
+
+**Open.**
+
+- Rows narrower than 8.
+- Making a sprite from a picture in a file, when the program is compiled.
+
 ## Memory: ownership and borrowing
 
 **Decided.** No garbage collector and no reference counts. Every value on the
