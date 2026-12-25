@@ -14,7 +14,8 @@
 (defun run (path &rest options
             &key (platform :chip-8) speed paused (debugger t) (keypad t) colors
             &allow-other-keys)
-  "Run the ROM at PATH. PLATFORM is :CHIP-8, :SUPER-CHIP or :XO-CHIP. SPEED
+  "Run the ROM at PATH, or PATH itself if it is a program's bytes, as
+CHIP8:ASSEMBLE makes them. PLATFORM is :CHIP-8, :SUPER-CHIP or :XO-CHIP. SPEED
 is in instructions per sixtieth of a second, and is what suits the platform
 if it isn't given. PAUSED starts the program stopped at its first
 instruction. DEBUGGER and KEYPAD say whether those are shown at first; the
@@ -30,7 +31,9 @@ options go to LUMEN/GL:RUN."
     (remf options :debugger)
     (remf options :keypad)
     (remf options :colors)
-    (chip8:load-program session (read-rom path) (pathname-name path))
+    (if (typep path '(or string pathname))
+        (chip8:load-program session (read-rom path) (pathname-name path))
+        (chip8:load-program session path "PROGRAM"))
     (let ((game (make-instance 'chip8/game:emulator :session session
                                                     :debugger debugger
                                                     :keypad keypad)))
