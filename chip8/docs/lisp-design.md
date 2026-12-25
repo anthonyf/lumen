@@ -489,9 +489,6 @@ left until there are real programs, and their sizes are known.
 
 **Open**, all of it:
 
-- **The functions for the machine**: what they are called and what they take
-  and return, for drawing sprites, reading keys, the two timers, and sound.
-  They are inline functions: see "Inline functions".
 - **A name** for the language.
 
 ## Where code runs
@@ -840,6 +837,130 @@ bytes.
 
 **Open.** What happens when memory runs out. The heap and the stack growing
 into each other can't be ruled out when the program is compiled.
+
+## The machine functions
+
+**Proposed**, all of this section: the names, and what each takes and gives
+back. They are inline functions written with `asm`, in a library, as
+"Inline functions" says. A call to one compiles to the instructions shown
+and no more.
+
+### The screen
+
+| Function | Gives back | Instructions |
+| --- | --- | --- |
+| `(clear-screen)` | | `CLS` |
+| `(draw sprite x y)` | whether it hit something lit | `LD I`, `DRW` |
+| `(draw-on planes sprite x y)` | the same | `PLANE`, `LD I`, `DRW` |
+| `(draw-digit n x y)` | the same | `LD F`, `DRW` |
+| `(draw-big-digit n x y)` | the same | `LD HF`, `DRW` |
+| `(high-resolution)` | | `HIGH` |
+| `(low-resolution)` | | `LOW` |
+| `(scroll-down n)` `(scroll-up n)` | | `SCD`, `SCU` |
+| `(scroll-left)` `(scroll-right)` | | `SCL`, `SCR` |
+
+`draw` takes the number of rows, and whether the sprite is large, from the
+sprite's type. A sprite of one colour is drawn in the first plane, and a
+sprite of two planes in both. `draw-on` draws a sprite of one colour in the
+planes given: 1, 2, or 3 for both.
+
+The machine can't be asked which planes are being drawn on, so the compiler
+keeps track. A program that only ever draws in the first plane has no `PLANE`
+instruction in it at all.
+
+`draw-digit` draws one of the sixteen hexadecimal digits from the machine's
+own font, five rows tall, and `draw-big-digit` one of the ten of the big
+font, ten rows tall.
+
+### The keys
+
+| Function | Gives back | Instructions |
+| --- | --- | --- |
+| `(key-down-p key)` | whether key 0 to 15 is down | `SKP` |
+| `(wait-for-key)` | the key pressed, 0 to 15 | `LD Vx, K` |
+
+### The timers
+
+Both count down sixty times a second and stop at nought.
+
+| Function | Gives back | Instructions |
+| --- | --- | --- |
+| `(delay-timer)` | what is left on the delay timer | `LD Vx, DT` |
+| `(setf (delay-timer) n)` | | `LD DT, Vx` |
+| `(wait n)` | | a loop on the delay timer |
+
+`wait` is not inline: it is a small function that sets the delay timer to
+`n` and goes round until it is nought, so `(wait 1)` waits for the next
+sixtieth of a second. It is how a game keeps to a steady speed.
+
+### Sound
+
+| Function | Instructions |
+| --- | --- |
+| `(play sound n)` | `LD I`, `AUDIO`, `PITCH`, `LD ST, Vx` |
+| `(buzz n)` | `LD ST, Vx` |
+| `(setf (pitch) p)` | `PITCH` |
+| `(stop-sound)` | `LD ST, Vx` with nought |
+
+`play` plays a sound made with `defsound` for `n` sixtieths of a second, at
+the pitch the sound was defined with. `buzz` sounds for `n` sixtieths with
+whatever was last played, or with the machine's own tone if nothing has
+been. `(setf (pitch) p)` changes the pitch of what is playing.
+
+### The rest
+
+| Function | Gives back | Instructions |
+| --- | --- | --- |
+| `(random-bits mask)` | a random byte, ANDed with `mask` | `RND` |
+| `(store-decimal n array)` | | `LD I`, `LD B, Vx` |
+| `(exit)` | | `EXIT` |
+
+`store-decimal` puts the hundreds, tens and units of `n` into an array of
+three bytes, ready for `draw-digit`.
+
+### How they are written
+
+```lisp
+(declaim (inline clear-screen))
+(defun clear-screen ()
+  (asm (cls)))
+
+(declaim (inline delay-timer))
+(defun delay-timer ()
+  (the (unsigned-byte 8)
+       (asm (ld v0 dt))))
+
+(declaim (inline key-down-p))
+(defun key-down-p (key)
+  (the boolean
+       (asm (ld v0 1)
+            (skp key)            ; skips the next when the key is down
+            (ld v0 0))))
+```
+
+**Proposed.** What these lean on:
+
+- **The value of `asm`** is what its instructions leave in `V0`, or in `V0`
+  and `V1`, and `the` says what type that is. With no `the`, it has no value.
+- **Inside `asm`**, `V0`, `V1` and `VF` can be used freely. Any other
+  register is reached only by the name of a variable.
+- **A number that an instruction holds in itself** has to be known when the
+  program is compiled: the rows of `DRW`, the planes of `PLANE`, the mask of
+  `RND`, and how far `SCD` and `SCU` scroll. The compiler refuses a call
+  where one of these is worked out as the program runs.
+- **A sprite or a sound where `I` is set**: if it is a constant, the compiler
+  writes a long load of its address, and if it is a value worked out as the
+  program runs, the routine that follows a pointer.
+
+**Open.**
+
+- How a function such as `draw` reads the kind of sprite from its type, to
+  choose its instructions.
+- `(if (key-down-p key) ...)` as written sets `V0` and then tests it. The
+  compiler could make it the one skip.
+- The sixteen flags that outlast the program, `LD R, Vx` and `LD Vx, R`,
+  which could keep a high score.
+- A random number below a limit that is not a power of two.
 
 ## What exists
 
