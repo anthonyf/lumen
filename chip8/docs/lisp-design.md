@@ -1183,6 +1183,17 @@ can come to call every other, by calls of any kind, tail calls included.
   `f` makes a tail call to `g`, both do, though only `g` has values to save.
 - **A loop of tail calls alone** nests nothing. It is jumps, and its
   functions use the machine's stack like any other.
+- **All the functions of one type whose value is taken go together.** A
+  call through a value can reach any of them, so they have to be called and
+  to return the same way. If one keeps its return address in memory, all do.
+
+One rule can bring in a function that another rule then has to follow: a
+function made to keep its address in memory by its type may be in a loop of
+tail calls with others, which must then do the same, and those may be of a
+type that brings in more. The compiler goes on applying the rules until
+nothing changes. What is left is sets of functions, each all of one kind,
+where no function of one set is in a loop with, or of a type with, a
+function of another.
 
 **Decided.** How a function that keeps its return address in memory is
 called and returns:
@@ -1214,10 +1225,11 @@ difference, and nothing builds up on either stack:
   for each function that is called this way: a `CALL` to it, and a jump to
   the code that returns through memory. The first function jumps to them.
   One place on the machine's stack is held while the call lasts.
-- **For calls through a value**, all the functions of one type are called
-  the same way. If any of them keeps its return address in memory, the call
-  is made that way, and one that doesn't is entered through such
-  instructions.
+
+These instructions are only ever used between one set and another, never
+within a set, and calls from set to set can't come back round: if they
+could, the functions would be in one loop and so in one set. So nothing can
+go through them again and again without returning.
 
 **Decided.** The compiler counts the machine's stack. A `CALL` is now only
 ever made from one loop to another, or between functions in no loop, never
@@ -1497,9 +1509,11 @@ emulator already run programs on it that way, and these join them under
 
 **Runs to a value.** A test program ends by handing back a value, which is
 left in `V0`, or `V0` and `V1`, and then stops with `EXIT`. The test reads
-the registers. A run is given a limit of instructions, and reaching it is a
-failure, as is any fault of the machine: an instruction it doesn't know, a
-return with no call, a seventeenth call inside another.
+the registers. The machine reports why it stopped, and `EXIT` is reported
+as "The program ended": a run that stopped for that reason passed, and one
+that stopped for any other failed, such as an instruction the machine
+doesn't know, a return with no call, or a seventeenth call inside another.
+A run is also given a limit of instructions, and reaching it is a failure.
 
 **Draws a screen.** The machine gives its screen as lines of text,
 `screen-rows`, with a character for each of the four colours. A test
