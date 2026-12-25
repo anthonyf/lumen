@@ -11,6 +11,9 @@
      covers the keypad. */
   canvas { display: block; width: 100vw; height: calc(100vh - 56px); touch-action: none;
            height: calc(100dvh - 56px - env(safe-area-inset-bottom)); }
+  /* The Tab key can come back to the game from the buttons. */
+  canvas:focus { outline: none; }
+  canvas:focus-visible { outline: 2px solid #9df2b8; outline-offset: -2px; }
   #info { z-index: 1; position: fixed; top: 8px; right: 8px; max-width: 70vw; padding: 4px 8px; border-radius: 4px;
           pointer-events: none; font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000a; white-space: pre-wrap; }
   #info:empty { display: none; }
@@ -39,7 +42,7 @@
   /* The panel opens upward from the button. */
   details[open] { display: flex; flex-direction: column-reverse; align-items: flex-end; }
 </style>
-<canvas id="lumen"></canvas>
+<canvas id="lumen" tabindex="0" aria-label="The emulator: the game's screen, and its keys"></canvas>
 <div id="info">Loading…</div>
 <div id="bar">
   <a href="./">Gallery</a>
