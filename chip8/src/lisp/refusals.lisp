@@ -82,6 +82,20 @@ be, further on.")
   (bad-assembly "The assembler refused what an ASM form came to."
    (cause bad-assembly-cause)))
 
+(defvar *held* (make-symbol "HELD")
+  "The head of a form the compiler writes, (held type form): FORM, whose
+value has to be of TYPE. No name that can be written is this symbol.")
+
+(defun as-written (form)
+  "FORM without what the compiler wrote into it to hold a value to a type."
+  (cond ((atom form) form)
+        ((eq (first form) *held*) (as-written (third form)))
+        (t (let ((first (as-written (car form)))
+                 (rest (as-written (cdr form))))
+             (if (and (eq first (car form)) (eq rest (cdr form)))
+                 form
+                 (cons first rest))))))
+
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
 and after them can come keywords for the slots of CLASS."
@@ -90,8 +104,8 @@ and after them can come keywords for the slots of CLASS."
          (for-message (if cut (subseq arguments 0 cut) arguments))
          (initargs (and cut (subseq arguments cut))))
     (apply #'error class
-           :form form :definition *definition* :place *place*
-           :within *within*
+           :form (as-written form) :definition *definition* :place *place*
+           :within (as-written *within*)
            :message (apply #'format nil control for-message)
            initargs)))
 
