@@ -4,7 +4,9 @@ XO-Lisp is a small Lisp that compiles to programs for XO-CHIP, the largest
 of the CHIP-8 family of machines. It has no garbage collector:
 memory is managed by ownership and borrowing, checked when the program is
 compiled. This document records what has been decided, what has only been
-proposed, and what is still open. Nothing here is built yet.
+proposed, and what is still open. A first compiler is built, in `src/lisp/`:
+"What exists", at the end, says what of this it does and what it doesn't
+yet.
 
 Each item is marked:
 
@@ -1742,5 +1744,83 @@ test is adding a line:
 
 ## What exists
 
-- `chip8:assemble`, which this compiler will produce forms for.
+- `chip8:assemble`, which the compiler produces forms for.
 - The emulator and its debugger, to run and step through what is compiled.
+- A first compiler, the system `chip8/lisp`, in `src/lisp/`.
+  `(xo-lisp:compile-program forms)` takes a list of definitions and gives
+  the bytes of a ROM; `tools/xo-lisp.lisp` does it for a file. The program
+  begins in `main`, and ends when `main` returns.
+- Its tests, `tests/lisp-tests.lisp`, which are tables: programs that are
+  run with no window and must leave a value, a heap of a given size or a
+  screen, and programs that must be refused with a given condition.
+- `examples/snake.lisp`, a game written in it.
+
+### What the compiler does
+
+- The ten core forms and the macros on them, `&optional` and `&key`, inline
+  functions, `defmacro`, `defconstant`, `defvar`.
+- The four integers, worked out and checked; arithmetic that wraps;
+  multiplication, division of numbers without a sign, shifts by a constant.
+- No recursion, with the loop shown; tail calls as jumps, with their
+  arguments moved all at once; the count of calls against sixteen.
+- Every variable in a register or at a fixed address.
+- The heap: a free list for each size, the pointer that moves up, and the
+  halt when memory runs out, which draws the size that was wanted.
+- Cons cells and lists, structures, arrays of numbers, quoted lists of
+  numbers as constants in the ROM.
+- Ownership and borrowing: `move`, `owned`, `mutable`, the freeing put in
+  where an owner's scope ends, and the refusals `used-after-move`,
+  `move-missing`, `borrow-conflict` and `borrow-outlives`.
+- `asm`, and the machine functions written with it: the screen, the keys,
+  the timers, `buzz`, `random` and `exit`.
+- `defsprite`, with the kind of a sprite in its type.
+- A function given to an inline function, as `#'name` or a `lambda`, is put
+  in place where it is called. `mapc`, `reduce`, `mapcar` and the other list
+  functions are inline functions in the library.
+
+### What it doesn't do yet
+
+- **Code kept in high memory and copied down.** A program whose code passes
+  4K is refused. Data can lie anywhere.
+- **Functions kept as values**, and so closures that are stored or returned.
+  A function can only be given to an inline function.
+- **The editor.** A program is a list of forms or a file, compiled all at
+  once, and the first mistake stops it. The definitions are not yet macros
+  of Common Lisp, so a refusal carries the form and the name of the
+  definition, and doesn't yet point Slime at the place in the file.
+- **Strings, fonts and text; sounds made with `defsound`; `store-decimal`,
+  `save-flags` and `load-flags`.**
+- **Structures stored in an array**, and arrays of anything but numbers.
+- **A type that can own itself**, such as a tree: it is refused.
+- **Division of numbers with a sign.**
+
+### Where it differs from the design, or adds to it
+
+These were settled in the building, and none has been agreed:
+
+- **A constant in the ROM is told from the heap as the program runs**, by
+  comparing the pointer with where the heap begins, where the design says
+  the compiler knows. It lets a quoted list go wherever a list goes, and
+  costs a few instructions in each routine that frees.
+- **`(move x)` leaves `x` holding NIL**, so that freeing `x` afterwards is
+  harmless. The compiler leaves the freeing out where it can see that the
+  variable was moved.
+- **A block gives back what it owns only by `move`**: `(let ((xs (list 1 2)))
+  (move xs))`, where `xs` alone is refused with `borrow-outlives`.
+- **A function may give back part of what it was lent**, as `(cdr xs)`. The
+  value then borrows from the arguments of the call.
+- **A borrow lasts as long as the variable that holds it is in scope**, not
+  until its last use.
+- **`coerce` makes one kind of integer of another**, with the type quoted.
+  Numbers of 8 and of 16 bits are never mixed without it.
+- **A number of 8 bits in a cons is in the second byte of its slot.**
+- **V2 to VB hold variables, and VC, VD and VE are for working in.**
+  Variables that don't fit, and global variables, are in the 240 bytes below
+  the program that the fonts leave free.
+- **The list functions are inline**, since that is how one definition
+  serves lists of every type.
+- **`array-length`** gives the size of an array, which is in its type.
+
+What the checker doesn't catch: a function that moves or frees a global
+variable while its caller holds a borrow from that variable. And nothing
+checks that an index is inside its array.
