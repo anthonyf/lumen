@@ -74,6 +74,25 @@
                 // A file from the gallery page stays the program.
                 ...(query.has('file') ? { file: '1' } : {}) };
   if (!(now.platform in platforms)) now.platform = 'chip-8';
+  // A file chosen here goes the same way as one from the gallery: into the
+  // tab's storage, and to this page again. So it is still the program
+  // after the machine or the speed is changed, and it is shown as a file
+  // of your own is, not as the game that was running. It needs nothing
+  // that is fetched below, so it works while that is still on its way.
+  document.getElementById('file').onchange = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length > 65536) throw new Error('it is too big to be a CHIP-8 ROM');
+      let data = '';
+      for (const byte of bytes) data += String.fromCharCode(byte);
+      sessionStorage.setItem('chip8.file', JSON.stringify({ name: file.name, data: btoa(data) }));
+      location.href = '?' + new URLSearchParams({ platform: now.platform, speed: now.speed, file: '1' });
+    } catch (error) {
+      info.textContent = `${file.name} could not be opened: ${error.message}`;
+    }
+  };
   function link(row, text, settings) {
     const a = document.createElement('a');
     a.textContent = text;
@@ -171,24 +190,6 @@
       if (file) loadFile(Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0)), file.name);
       else say('That file is gone: choose it again from the gallery.');
     }
-    // A file chosen here goes the same way as one from the gallery: into the
-    // tab's storage, and to this page again. So it is still the program
-    // after the machine or the speed is changed, and it is shown as a file
-    // of your own is, not as the game that was running.
-    document.getElementById('file').onchange = async (event) => {
-      const file = event.target.files[0];
-      if (!file) return;
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (bytes.length > 65536) throw new Error('it is too big to be a CHIP-8 ROM');
-        let data = '';
-        for (const byte of bytes) data += String.fromCharCode(byte);
-        sessionStorage.setItem('chip8.file', JSON.stringify({ name: file.name, data: btoa(data) }));
-        location.href = '?' + new URLSearchParams({ platform: now.platform, speed: now.speed, file: '1' });
-      } catch (error) {
-        say(`${file.name} could not be opened: ${error.message}`);
-      }
-    };
 
     // What is shown besides the game's screen. A game starts with only the
     // game, and anything else with the debugger; the keypad is there where
