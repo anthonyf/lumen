@@ -125,6 +125,18 @@
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 4))))
    16)
+  ("a global of the same name doesn't hide the function an inline function was given"
+   ((defun square (n) (declare (type (unsigned-byte 8) n)) (* n n))
+    (defun next (n) (declare (type (unsigned-byte 8) n)) (+ n 1))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defvar f #'next)
+    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+    (declaim (inline twice))
+    (defun twice (f n) (call-it f n))
+    (defun main () (twice #'square 3)))
+   9)
   ("a function that calls through a value, and is never called"
    ((defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
@@ -179,7 +191,27 @@
         (car (through #'rest-of xs)))))
    2 12))
 
+(define-heap-tests
+  ("a kept function that gives a global a list doesn't make the start free it"
+   ;; The global's first value is the one the start gives it: nothing is
+   ;; freed before, whatever order the functions are checked in.
+   ((defvar *g* (list 1 2))
+    (defun keep (xs) (setq *g* (list 5 6 7)) (cdr xs))
+    (defun through (g xs)
+      (declare (type (function ((list (unsigned-byte 8))) (list (unsigned-byte 8))) g))
+      (car (funcall g xs)))
+    (defun use (xs) (through #'keep xs))
+    (defun main () (let ((xs (list 9 8))) (car xs))))
+   9 16))
+
 (define-refusal-tests
+  ("a mistake in a kept function is said of that function"
+   ((defun make (xs) (let ((ys (list 1 2))) (let ((zs (cons 0 ys))) zs)))
+    (defun through (g xs)
+      (declare (type (function ((list (unsigned-byte 8))) (list (unsigned-byte 8))) g))
+      (let ((r (funcall g xs))) (car r)))
+    (defun main () (let ((xs (list 1 2))) (through #'make xs))))
+   xo-lisp:move-missing ys "(move YS)")
   ("a call through a variable whose type isn't said"
    ((defun apply-it (f x) (funcall f x))
     (defun square (n) (* n n))

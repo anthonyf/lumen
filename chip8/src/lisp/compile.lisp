@@ -216,23 +216,6 @@ name, and write the functions that call them. Gives back those."
                (convert-reachable callee seen)))
         when (fn-body fn) collect fn))
 
-(defun check-kept (fn type)
-  "Check what FN, which calls the functions of TYPE kept as values, does
-with what it is lent, and say what is wrong in the program's own terms."
-  (handler-case (check-ownership fn)
-    (move-missing ()
-      (let ((*definition* nil))
-        (refuse 'move-missing (third (assoc type (program-dispatchers *program*)
-                                            :test #'equal))
-                "The functions of the type ~A that are kept as values can't ~
-                 be called through one: ~{~A~^, ~}. Some give back something ~
-                 new, which whoever calls would have to free, and others give ~
-                 back part of what they were lent, which it must not. Make ~
-                 them all do the same."
-                (type-words type)
-                (mapcar (lambda (entry) (fn-name (car entry)))
-                        (kept-of-type type)))))))
-
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
 where that can be."
@@ -393,14 +376,10 @@ goes, and NIL comes back if there is no MAIN yet."
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
-          ;; Those that call through a value first, so that what is wrong
-          ;; with one is said of it, and not of whatever asks about it.
-          (loop for (type fn) in (reverse (program-dispatchers *program*))
-                do (when (member fn dispatchers)
-                     (guarded (check-kept fn type))))
+          ;; The start first: what it gives a global is that global's
+          ;; first value.
           (dolist (fn converted)
-            (unless (member fn dispatchers)
-              (guarded (check-ownership fn)))))
+            (guarded (check-ownership fn))))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded
