@@ -38,6 +38,9 @@
                (bad))
              (list :sprite rows planes)))
           ((named-p (first spec) "FUNCTION")
+           (unless (and (proper-list-p spec) (<= 2 (length spec) 3)
+                        (proper-list-p (second spec)))
+             (bad))
            (list :function
                  (mapcar (lambda (argument) (parse-type argument form)) (second spec))
                  (if (cddr spec) (parse-type (third spec) form) :void)))
@@ -451,6 +454,24 @@ that was given one."
       (list (if (named-p (first form) "FUNCTION") (second form) form)
             *vars* *tags* *blocks* *function-values* *inlining*)))
 
+(defun undeclare (declaration names)
+  "DECLARATION as it applies where an inline function is put in place: with
+nothing of who owns what, which is the caller's to say, and no types for
+NAMES, the parameters that were given a function and so are no variables.
+NIL if nothing of it is left."
+  (cond ((not (and (consp declaration) (proper-list-p declaration)))
+         declaration)
+        ((named-p (first declaration) "OWNED" "MUTABLE") nil)
+        (t (let* ((typed (named-p (first declaration) "TYPE"))
+                  (head (if typed 2 1)))
+             (if (or typed (type-spec-p (first declaration)))
+                 (let ((left (remove-if (lambda (name) (member name names))
+                                        (nthcdr head declaration))))
+                   (and (or left (null (nthcdr head declaration)))
+                        (append (subseq declaration 0 (min head (length declaration)))
+                                left)))
+                 declaration)))))
+
 (defun inline-call (fn arguments form context)
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
@@ -465,10 +486,9 @@ the function in place."
                        collect (make-var :name (var-name parameter) :kind :local
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
-    (declare-variables (remove-if (lambda (declaration)
-                                    (and (consp declaration)
-                                         (named-p (first declaration) "OWNED" "MUTABLE")))
-                                  (fn-declarations fn))
+    (declare-variables (loop for declaration in (fn-declarations fn)
+                             for kept = (undeclare declaration (mapcar #'first functions))
+                             when kept collect kept)
                        vars form)
     (loop for var in vars
           do (unify (var-type var) (node-type (var-init var))

@@ -204,17 +204,36 @@ name, and write the functions that call them. Gives back those."
         while waiting
         do (dolist (fn waiting)
              (guarded (convert-reachable fn seen))))
-  ;; If something was refused, what is kept is not all known, and what a
-  ;; call through a value would do with it would only be refused again.
-  (loop with usable = (null *refusals*)
-        for (type fn) in (reverse (program-dispatchers *program*))
-        do (guarded
+  (flet ((write-it (type fn usable)
+           (guarded
              (write-dispatcher type fn usable)
              (setf (fn-converted-p fn) nil)
              (convert-function fn)
              (dolist (callee (raw-calls (fn-body fn)))
-               (convert-reachable callee seen)))
-        when (fn-body fn) collect fn))
+               (convert-reachable callee seen)))))
+    (loop with before = *refusals*
+          for (type fn) in (reverse (program-dispatchers *program*))
+          do (write-it type fn t)
+             ;; If something was refused before, what is refused of this
+             ;; would only be that again: it is left to go round.
+             (when (and before (not (eq before *refusals*)))
+               (setf *refusals* before)
+               (write-it type fn nil))
+          when (fn-body fn) collect fn)))
+
+(defun coming-to-nothing (fns)
+  "Those of FNS that can come to a call through a value with nothing it
+could call. What such a call gives back is not known."
+  (let ((found (loop for (nil fn) in (program-dispatchers *program*)
+                     when (and (fn-body fn) (nothing-kept-p fn)) collect fn)))
+    (loop for more = (loop for fn in fns
+                           when (and (not (member fn found))
+                                     (fn-body fn)
+                                     (intersection found (raw-calls (fn-body fn))))
+                             collect fn)
+          while more
+          do (setf found (append more found)))
+    found))
 
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
@@ -378,8 +397,15 @@ goes, and NIL comes back if there is no MAIN yet."
               (*fresh-globals* (copy-list (program-global-order *program*))))
           ;; The start first: what it gives a global is that global's
           ;; first value.
-          (dolist (fn converted)
-            (guarded (check-ownership fn))))
+          ;; Where no ROM can come of this, in a file half written or with
+          ;; a mistake found, a function that comes to a call through a
+          ;; value with nothing yet to call is not checked: it would be
+          ;; refused for what is only not there yet.
+          (let ((left (and (or *refusals* (null start))
+                           (coming-to-nothing converted))))
+            (dolist (fn converted)
+              (unless (member fn left)
+                (guarded (check-ownership fn))))))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded
