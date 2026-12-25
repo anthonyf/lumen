@@ -179,8 +179,14 @@ which arguments it passes:
 (mapcar (lambda (n) (draw-score n 8)) scores)
 ```
 
-**Open.** Whether a function can tell that an optional argument was left
-out, as Common Lisp's third part of a parameter allows.
+**Decided.** A parameter that names no value for when it is left out gets
+`nil`, as in Common Lisp. `nil` is nought, so for a parameter that is a
+number, an argument left out looks the same as 0.
+
+**Decided.** A function can't tell whether an argument was left out or
+given: there is no third part to a parameter, as Common Lisp's
+`supplied-p` is. Where it matters, the parameter names a value that no
+caller would give.
 
 ### Inline functions
 
