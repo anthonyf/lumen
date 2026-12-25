@@ -230,6 +230,9 @@ of the form and the context.")
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
   pure-p          ; whether it only works a value out
+  spreader        ; function of the operator and the arguments, for when
+                  ; there aren't LEAST of them: the form that means the
+                  ; same, and whether there is one
   teller          ; function of the node, which gives its value and whether
                   ; that is known, whatever is known of its arguments
   hold-all-p      ; whether every argument must be at rest before it starts
@@ -238,6 +241,29 @@ of the form and the context.")
                   ; of the list serves for any arguments after it
   gives)          ; what its value is, if a pointer: :FRESH, or :BORROW,
                   ; which is part of its first argument
+
+(defun in-turn (operator arguments)
+  "(op a b c) as (op (op a b) c)."
+  (reduce (lambda (a b) (list operator a b)) arguments))
+
+(defun any-number (identity)
+  "The spreader of an operator that takes any number of arguments, and is
+IDENTITY of none."
+  (lambda (operator arguments)
+    (values (case (length arguments)
+              (0 identity)
+              (1 (first arguments))
+              (t (in-turn operator arguments)))
+            t)))
+
+(defun one-or-more (from)
+  "The spreader of an operator that takes one argument or more, and with
+one is that taken from FROM: as (- x) is (- 0 x)."
+  (lambda (operator arguments)
+    (case (length arguments)
+      (0 (values nil nil))
+      (1 (values (list operator from (first arguments)) t))
+      (t (values (in-turn operator arguments) t)))))
 
 (defvar *primitives* (make-hash-table :test #'equal))
 
@@ -439,22 +465,12 @@ the function in place."
          (arguments (rest form))
          (count (length arguments)))
     ;; (+ a b c) is (+ (+ a b) c), and so on.
-    (cond ((and (member name '("+" "*" "LOGAND" "LOGIOR" "LOGXOR") :test #'string=)
-                (/= count 2))
-           (return-from convert-primitive
-             (case count
-               (0 (convert (if (member name '("*" "LOGAND") :test #'string=)
-                               (if (string= name "*") 1 -1)
-                               0)))
-               (1 (convert (first arguments)))
-               (t (convert (reduce (lambda (a b) (list (first form) a b))
-                                   arguments))))))
-          ((and (string= name "-") (= count 1))
-           (return-from convert-primitive
-             (convert (list (first form) 0 (first arguments)))))
-          ((and (string= name "-") (> count 2))
-           (return-from convert-primitive
-             (convert (reduce (lambda (a b) (list (first form) a b)) arguments)))))
+    (when (and (primitive-info-spreader info)
+               (/= count (primitive-info-least info)))
+      (multiple-value-bind (spread found)
+          (funcall (primitive-info-spreader info) (first form) arguments)
+        (when found
+          (return-from convert-primitive (convert spread)))))
     (unless (and (>= count (primitive-info-least info))
                  (or (null (primitive-info-most info))
                      (<= count (primitive-info-most info))))
