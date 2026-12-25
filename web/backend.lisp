@@ -388,8 +388,8 @@
                                 (+ now (/ (length (web-sound-samples sound))
                                           (* pitch +sample-rate+)))))
                       (remove-if (lambda (playing) (< (cdr playing) now))
-                                 (web-sound-playing sound))))))))
-  nil)
+                                 (web-sound-playing sound)))))
+        t))))
 
 (defmethod stop-sound ((backend web-backend) sound)
   (when sound

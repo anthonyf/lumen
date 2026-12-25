@@ -13,7 +13,8 @@
 (defgeneric play-sound (backend sound &key volume pitch loop)
   (:documentation "Start SOUND and return at once. VOLUME is 0 to 1. A PITCH of
 2 is an octave up and twice as fast. With LOOP it goes round, its end joined
-to its beginning, until STOP-SOUND.")
+to its beginning, until STOP-SOUND. Says whether it started: it doesn't where
+there is no sound, or none yet, as on a page that nobody has tapped.")
   (:method (backend sound &key volume pitch loop)
     (declare (ignore backend sound volume pitch loop))
     nil))
