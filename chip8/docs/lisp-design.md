@@ -1853,7 +1853,9 @@ These were settled in the building, and none has been agreed:
   refused even if the function would only change the variable on a path it
   doesn't take, or after it is done with what it was lent; and adding to
   the front of a global list counts as changing it, though nothing is
-  freed.
+  freed. A global variable is one thing in this: if a structure holds two
+  lists, a function that empties one can't be called while the other is
+  gone through. Two global variables can be.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.

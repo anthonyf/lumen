@@ -230,3 +230,31 @@
     (defun between (b) (declare (mutable b)) (clear b (box-items *b*)))
     (defun main () (between *b*)))
    xo-lisp:borrow-conflict *b*))
+
+(define-heap-tests
+  ("an argument that has a number put in what an earlier argument borrows from"
+   ((defvar *xs* (list 1 2 3 4))
+    (defun two (a b) (+ (car a) b))
+    (defun bump (p) (declare (mutable p)) (setf (car p) 9) 1)
+    (defun main () (two (cdr *xs*) (bump (cdr *xs*)))))
+   10 16))
+
+(define-refusal-tests
+  ("an argument that has what an earlier argument borrows from cut"
+   ((defvar *xs* (list 1 2 3 4))
+    (defun two (a b) (+ (car a) b))
+    (defun cut (p) (declare (mutable p)) (setf (cdr p) nil) 1)
+    (defun main () (two (cdr (cdr *xs*)) (cut *xs*))))
+   xo-lisp:borrow-conflict *xs* "given to CUT to be changed")
+  ;; The whole of a global variable is one thing: a field of it is not told
+  ;; from another.
+  ("one list of a global structure gone through while another is emptied"
+   ((defstruct game
+      (enemies nil :type (list (unsigned-byte 8)))
+      (shots nil :type (list (unsigned-byte 8))))
+    (defvar *game* (make-game :enemies (list 1 2) :shots (list 3)))
+    (defun clear-shots () (setf (game-shots *game*) nil) 0)
+    (defun main ()
+      (dolist (e (game-enemies *game*)) (clear-shots))
+      0))
+   xo-lisp:borrow-conflict *game*))

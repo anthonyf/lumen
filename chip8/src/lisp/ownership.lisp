@@ -34,8 +34,13 @@
 
 (defvar *changes* nil "FN -> the global variables that it changes itself.")
 (defvar *lendings* '()
-  "(called held form definition place) for each call made while something
-of a global variable is borrowed: HELD is those variables.")
+  "(called held lent form definition place) for each call made while
+something of a global variable is borrowed: HELD is those variables, and
+LENT those of them that the call's own arguments borrow from.")
+(defvar *pending-given* '()
+  "(parameter var form definition place): VAR, which something worked out
+just before still borrows from, is given to a function to change, as its
+PARAMETER.")
 (defvar *parameter-holds* nil
   "parameter -> the global variables that are borrowed from in its function
 while what the parameter was lent is changed. What it was lent may be part
@@ -56,17 +61,18 @@ function to change, as its PARAMETER.")
   "What the arguments already worked out borrow from, of the calls that the
 node being looked at is a later argument of.")
 
-(defun note-change (var form what &optional given)
-  "VAR, an owner, is WHAT here: given a new value, changed, moved. If GIVEN,
-it is only given to a function to change, and whether that changes it is
-for that function to say."
+(defun refuse-pending (var form what)
+  (refuse 'borrow-conflict form
+          "~A can't be ~A here: something worked out just before this, ~
+           for the same call or the same LET, still borrows from it. Do ~
+           this first, and bind what it gives to a variable."
+          (var-name var) what :about (var-name var)))
+
+(defun note-change (var form what)
+  "VAR, an owner, is WHAT here: given a new value, changed, moved."
   (when (member var *pending*)
-    (refuse 'borrow-conflict form
-            "~A can't be ~A here: something worked out just before this, ~
-             for the same call or the same LET, still borrows from it. Do ~
-             this first, and bind what it gives to a variable."
-            (var-name var) what :about (var-name var)))
-  (when (and *changes* (not given) (eq (var-kind var) :global))
+    (refuse-pending var form what))
+  (when (and *changes* (eq (var-kind var) :global))
     (pushnew var (gethash *fn* *changes*))))
 
 (defun held-globals (arguments)
@@ -110,6 +116,9 @@ GIVEN, given to a function to change, in a call with ARGUMENTS."
           do (when (eq :mutate (parameter-mode parameter))
                (let ((roots (remove :dead (roots-of argument))))
                  (dolist (root roots)
+                   (when (member root *pending*)
+                     (push (list parameter root form *definition* *place*)
+                           *pending-given*))
                    (when (eq (var-kind root) :parameter)
                      (push (cons root parameter) *parameter-passes*)
                      ;; What another argument of this call borrows from is
@@ -189,6 +198,15 @@ to a function that may change that variable. FNS are all the functions."
                                    borrow is over."
                                   name (fn-name called) name name (fn-name called)
                                   :about name))))))))
+    (loop for (parameter var form definition place) in (reverse *pending-given*)
+          do (when (gethash parameter cuts)
+               (call-guarded
+                (lambda ()
+                  (let ((*definition* definition) (*place* place))
+                    (refuse-pending
+                     var form
+                     (format nil "given to ~A to be changed"
+                             (fn-name (var-fn parameter)))))))))
     (progn
       (loop for (parameter globals form definition place)
               in (reverse *mutable-lendings*)
@@ -468,8 +486,7 @@ global variable or a parameter is noted where the call is."
                   (var-name root) (var-name root) (fn-name *fn*)
                   :about (var-name root)))
         (check-unborrowed root (node-form node) "changed" through)
-        (cond ((eq harmless :given)
-               (note-change root (node-form node) "changed" t))
+        (cond ((eq harmless :given))
               ((not harmless)
                (note-change root (node-form node) "changed")
                (note-parameter-change root)))))))
