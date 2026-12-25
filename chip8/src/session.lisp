@@ -73,9 +73,13 @@ NIL and leave the reason as the title."
       nil)))
 
 (defun start-over (session)
-  "Start the loaded program from the beginning."
+  "Start the loaded program from the beginning. The listing stays where it
+is, if the program's start is on it."
   (when (session-rom session)
-    (load-program session (session-rom session) (session-title session))))
+    (let ((view (session-view session)))
+      (prog1 (load-program session (session-rom session)
+                           (session-title session))
+        (setf (session-view session) view)))))
 
 (defun toggle-pause (session)
   (follow-program session)
