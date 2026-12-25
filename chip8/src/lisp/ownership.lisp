@@ -13,6 +13,10 @@
 
 (defvar *fn-kinds* nil "FN -> the kind of what it gives back.")
 (defvar *classes* nil "VAR -> :OWNER, or (:BORROW root ...).")
+(defvar *working* nil
+  "While classes are being worked out, VAR -> its class as far as is known.")
+(defvar *visited* nil "The variables looked at in this round of it.")
+(defvar *changed* nil "Whether this round changed any class.")
 (defvar *sources* nil "VAR -> the nodes whose values are put in it.")
 (defvar *transit* nil "VAR -> the kind of the value it carries past a freeing.")
 (defvar *moved* '() "(VAR . form) for each variable that may have been moved, or :DEAD where the program can't come.")
@@ -28,6 +32,10 @@
         ((eq b :none) a)
         ((and (eq a :fresh) (eq b :fresh)) :fresh)
         ((and (consp a) (consp b)) (cons :borrow (union (rest a) (rest b))))
+        ;; While the classes are still being worked out, a branch that seems
+        ;; to borrow may yet turn out to own, and what is given this has to
+        ;; own in any case. It is looked at again after.
+        (*working* :fresh)
         (t (refuse 'move-missing form
                    "One branch here owns its value and the other only borrows ~
                     one, so there is no saying whether it is to be freed. Make ~
@@ -40,31 +48,112 @@ none."
   (cond ((not (owned-type-p (var-type var))) nil)
         ((eq (var-kind var) :global) :owner)
         (t (multiple-value-bind (class found) (gethash var *classes*)
-             (if found
-                 class
-                 (progn
-                   ;; While it is worked out, it borrows nothing.
-                   (setf (gethash var *classes*) (list :borrow))
-                   (setf (gethash var *classes*) (compute-class var))))))))
+             (cond (found class)
+                   (*working* (working-class var))
+                   (t (settle-classes var)
+                      (gethash var *classes*)))))))
+
+;;; What a variable borrows from can depend on what another does, and that
+;;; on the first: a cursor and the one behind it, each given the other. So
+;;; the classes of all the variables one depends on are worked out together,
+;;; again and again until none of them changes. They only ever grow.
+
+(defun same-class-p (a b)
+  (or (eq a b)
+      (and (consp a) (consp b)
+           (null (set-exclusive-or (rest a) (rest b))))))
+
+(defun working-class (var)
+  "VAR's class in this round: worked out, unless that is under way, when
+it is what the round before made it."
+  (multiple-value-bind (known found) (gethash var *working*)
+    (cond ((member var *visited*) (if found known (list :borrow)))
+          (t (push var *visited*)
+             (let ((class (compute-class var)))
+               (unless (and found (same-class-p class known))
+                 (setf *changed* t
+                       (gethash var *working*) class))
+               class)))))
+
+(defun settle-classes (var)
+  "Work out the class of VAR and of every variable it depends on."
+  (let ((*working* (make-hash-table :test #'eq)))
+    (loop (let ((*visited* '()) (*changed* nil))
+            (working-class var)
+            (unless *changed* (return))))
+    (maphash (lambda (each class) (setf (gethash each *classes*) class))
+             *working*)))
 
 (defun compute-class (var)
   (let ((parameter-p (eq (var-kind var) :parameter)))
     (if (and parameter-p (eq (var-ownership var) :owned))
         :owner
-        (let ((roots (and parameter-p (list var))))
+        (let ((roots (and parameter-p (list var)))
+              (owner-p nil))
+          ;; Every source is looked at, even once one is found to be fresh,
+          ;; so that each variable it depends on is worked out in this round.
           (dolist (source (append (and (var-init var) (list (var-init var)))
                                   (gethash var *sources*))
-                          (cons :borrow roots))
+                          (if owner-p :owner (cons :borrow roots)))
             (let ((kind (kind-of source)))
-              (cond ((eq kind :fresh) (return :owner))
+              (cond ((and (eq kind :fresh) parameter-p)
+                     (refuse 'borrow-conflict (node-form source)
+                             "~A is lent to this function, so it can't be ~
+                              given something new to own: what it was lent ~
+                              is the caller's. Bind a variable of the ~
+                              function's own, or say (declare (owned ~A)) if ~
+                              the function is meant to keep it."
+                             (var-name var) (var-name var)
+                             :about (var-name var)))
+                    ((eq kind :fresh) (setf owner-p t))
                     ((consp kind) (setf roots (union roots (rest kind)))))))))))
+
+(defvar *asked-early* '()
+  "(FN . asker): ASKER wanted the kind of what FN gives back while FN was
+still being checked, as happens when functions end by calling each other,
+and was told it is no pointer.")
 
 (defun fn-kind (fn)
   (multiple-value-bind (kind found) (gethash fn *fn-kinds*)
     (cond ((null (fn-body fn)) :none) ; it was refused
           ((not found) (check-ownership fn) (gethash fn *fn-kinds*))
-          ((eq kind :working) :none)
+          ((eq kind :working)
+           (push (cons fn *fn*) *asked-early*)
+           :none)
           (t kind))))
+
+(defun check-early-answers (fn body kind)
+  "FN gives back KIND, the kind of BODY. Something may have asked before
+that was known, and been told it is no pointer: put that right, or refuse."
+  (let ((askers (loop for (asked . asker) in *asked-early*
+                      when (eq asked fn) collect asker)))
+    (flet ((same-p (a b)
+             (if (and (consp a) (consp b))
+                 (null (set-exclusive-or (rest a) (rest b)))
+                 (eq a b)))
+           (give-up (control)
+             (refuse 'borrow-outlives nil control
+                     (fn-name fn)
+                     (mapcar #'fn-name (remove-duplicates (remove fn askers)))
+                     :about (fn-name fn))))
+      (cond ((null askers))
+            ;; Another function was told, and has been checked with that.
+            ((remove fn askers)
+             (unless (eq kind :none)
+               (give-up "~A~{ and ~A~} call each other, and give back a ~
+                         pointer: whose it is can't be worked out round ~
+                         such a loop. Have one function do the going ~
+                         round, with a loop or by calling itself.")))
+            ;; FN asked about itself, as its last thing: what it gives back
+            ;; is then worked out again until it stays the same.
+            ;; It can only come to borrow from more of the parameters.
+            (t (loop repeat (+ 2 (length (fn-parameters fn)))
+                     for again = (kind-of body)
+                     do (when (same-p again (gethash fn *fn-kinds*))
+                          (return))
+                        (setf (gethash fn *fn-kinds*) again)
+                     finally (give-up "What ~A gives back, calling itself, ~
+                                       can't be worked out.~*")))))))
 
 (defun kind-of (node)
   "The kind of the value of NODE."
@@ -150,13 +239,34 @@ or from a place where the state was MOVED and SURELY."
   (dolist (entry *scope*)
     (when (eq (first entry) :borrow)
       (let ((borrower (second entry)))
+        ;; A lent parameter stands for what it was lent, and is no
+        ;; borrower of itself.
         (when (and (not (eq borrower except))
+                   ;; unless it has been pointed somewhere since, which may
+                   ;; be further into the same thing
+                   (not (and (eq borrower var) (null (gethash var *sources*))))
                    (member var (rest (var-class borrower))))
-          (refuse 'borrow-conflict form
-                  "~A can't be ~A here, while ~A still borrows from it. Do it ~
-                   after the LET of ~A has ended."
-                  (var-name var) what (var-name borrower) (var-name borrower)
-                  :borrower (var-name borrower) :about (var-name var)))))))
+          ;; A variable the compiler made, as for a block's value, has no
+          ;; name to show.
+          (cond
+            ((eq borrower var)
+             (refuse 'borrow-conflict form
+                     "What ~A was lent can't be ~A here except through ~A ~
+                      itself: ~A has been pointed further into it, and ~
+                      has to stay good."
+                     (var-name var) what (var-name var) (var-name var)
+                     :borrower (var-name borrower) :about (var-name var)))
+            ((symbol-package (var-name borrower))
+              (refuse 'borrow-conflict form
+                      "~A can't be ~A here, while ~A still borrows from it. ~
+                       Do it after the LET of ~A has ended."
+                      (var-name var) what (var-name borrower) (var-name borrower)
+                      :borrower (var-name borrower) :about (var-name var)))
+            (t
+              (refuse 'borrow-conflict form
+                      "~A can't be ~A here, while the value of a block round ~
+                       this still borrows from it. Do it after that block."
+                      (var-name var) what :about (var-name var)))))))))
 
 (defun check-mutable (node)
   "Refuse if what NODE points to can't be changed here."
@@ -195,9 +305,81 @@ or from a place where the state was MOVED and SURELY."
         unless (member var *surely*)
           collect (make-release :var var :type :void)))
 
+;;; Where the value of a scope is a variable that ends with it, what the
+;;; variable owns is given on, as if (move x) had been written: nothing else
+;;; could be meant. That is put in before anything is checked, since what a
+;;; variable is given decides whether it owns.
+
+(defvar *ending-with* nil
+  "A LET -> the LET round it that ends where it does, since it is that
+one's last form.")
+
+(defun note-last (node outer)
+  "NODE is the last thing in the LET that is OUTER. Note that of each LET
+that NODE in its turn ends with."
+  (typecase node
+    (series (note-last (first (last (series-forms node))) outer))
+    (conditional (note-last (conditional-then node) outer)
+                 (note-last (conditional-else node) outer))
+    (binding
+     (setf (gethash node *ending-with*) outer)
+     ;; A block's value is whatever is put in its result, after which the
+     ;; block is left: a LET that is put there ends where the block does.
+     (let ((result (block-result node)))
+       (when result
+         ;; and a jump to the block's end leaves what ends with the block.
+         (setf (gethash (first (series-forms (binding-body node))) *ending-with*)
+               node)
+         (walk (lambda (inner)
+                 (when (and (assignment-p inner)
+                            (eq (assignment-var inner) result))
+                   (note-last (assignment-value inner) node)))
+               (binding-body node)))))))
+
+(defun ending-with (node)
+  "The variables of the LETs round NODE that end where NODE does."
+  (loop for outer = (gethash node *ending-with*) then (gethash outer *ending-with*)
+        while outer
+        append (binding-vars outer)))
+
+(defun give-values (fn)
+  "Move, in FN's body, each variable that is the value of the scope it ends
+with: of its LET, or of FN if it is a parameter."
+  (setf (fn-body fn) (give-last (fn-body fn) (fn-parameters fn)))
+  ;; The parameters end where the body does, as a LET's variables do.
+  (note-last (fn-body fn) (make-binding :vars (fn-parameters fn)))
+  (walk (lambda (node)
+          (when (binding-p node)
+            (give-last node (binding-vars node))
+            (note-last (binding-body node) node)))
+        (fn-body fn)))
+
+(defun check-outlived (owners scope form)
+  "Refuse if a variable in SCOPE borrows from one of OWNERS, which are
+about to be freed."
+  (dolist (entry scope)
+    (when (eq (first entry) :borrow)
+      (let* ((borrower (second entry))
+             (owner (find-if (lambda (root) (member root owners))
+                             (rest (var-class borrower)))))
+        (when owner
+          (refuse 'borrow-outlives form
+                  "~:[What this gives is~;~:*~A still holds~] part of what ~A ~
+                   owns, which is freed here. ~A has to last as long as ~
+                   that is used."
+                  ;; A variable the compiler made has no name to show.
+                  (and (symbol-package (var-name borrower)) (var-name borrower))
+                  (var-name owner) (var-name owner)
+                  :borrower (var-name borrower) :about (var-name owner)))))))
+
 (defun finish-binding (node owners)
   "NODE is a binding whose body has been checked. Free what OWNERS own when
 it ends, and refuse a value that borrows from them."
+  ;; A borrower whose own scope ends here too is done with.
+  (let ((done (ending-with node)))
+    (check-outlived owners
+                    (remove-if (lambda (entry) (member (second entry) done)) *scope*)
+                    (node-form node)))
   (let* ((body (binding-body node))
          (kind (kind-of body))
          (roots (and (consp kind) (rest kind))))
@@ -206,11 +388,9 @@ it ends, and refuse a value that borrows from them."
         (refuse 'borrow-outlives (node-form body)
                 "This is part of what ~:[something made here~;~:*~A~] owns, ~
                  which is freed where this ends, so it can't be the value. ~
-                 ~:[Bind what is made to a variable that lasts as long as ~
-                 this is used.~;Write (move ~:*~A) to give the whole of it.~]"
+                 Bind what is made to a variable that lasts as long as ~
+                 this is used."
                 (and (var-p root) (symbol-package (var-name root)) (var-name root))
-                (and (reference-p body) (eq root (reference-var body))
-                     (var-name root))
                 :about (and (var-p root) (var-name root)))))
     (let ((releases (releases owners)))
       (when releases
@@ -345,7 +525,7 @@ new arguments, and the variables made to own what was fresh."
        (cond ((null class) (reference-to var (node-form node)))
              ((gethash var *transit*) (reference-to var (node-form node)))
              ((not (eq class :owner))
-              (if (symbol-package (var-name var))
+              (if (and (symbol-package (var-name var)) (not (moved-implicit-p node)))
                   (refuse 'borrow-conflict (node-form node)
                           "~A is only borrowed here, so it is not this ~
                            function's to give up.~@[ Say (declare (owned ~A)) ~
@@ -354,7 +534,8 @@ new arguments, and the variables made to own what was fresh."
                           (and (eq (var-kind var) :parameter) (var-name var))
                           :about (var-name var))
                   (reference-to var (node-form node))))
-             (t (check-unborrowed var (node-form node) "moved")
+             (t (check-unborrowed var (node-form node)
+                                  (if (moved-implicit-p node) "given on" "moved"))
                 (when (listp *moved*)
                   (push (cons var (node-form node)) *moved*)
                   (pushnew var *surely*))
@@ -484,6 +665,19 @@ new arguments, and the variables made to own what was fresh."
          (owners (loop for entry in inside
                        when (eq (first entry) :owner) collect (second entry)))
          (releases (releases owners)))
+    ;; A borrower that ends where the block being left does is done with.
+    ;; Not so the variable a block's value is kept in: that is read as
+    ;; soon as the jump lands, and what it holds has to be good.
+    (let ((done (and outside
+                     (loop for outer = (gethash (second (first outside)) *ending-with*)
+                             then (gethash outer *ending-with*)
+                           while outer
+                           unless (binding-block-p outer)
+                             append (binding-vars outer)))))
+      (check-outlived owners
+                      (remove-if (lambda (entry) (member (second entry) done))
+                                 outside)
+                      (node-form node)))
     (when (listp *moved*)
       (let ((moved (remove-if (lambda (entry) (member (car entry) owners)) *moved*))
             (surely (set-difference *surely* owners)))
@@ -520,16 +714,22 @@ gives back."
   (unless (nth-value 1 (gethash fn *fn-kinds*))
     (setf (gethash fn *fn-kinds*) :working)
     (let* ((*fn* fn)
+           (*ending-with* (make-hash-table :test #'eq))
+           (*working* nil)
            (*definition* (fn-name fn))
            (*place* (fn-place fn))
-           (*sources* (collect-sources (fn-body fn)))
+           (*sources* (progn (give-values fn) (collect-sources (fn-body fn))))
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
            (*moved* '()) (*surely* '())
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))
                                   (fn-parameters fn)))
-           (*scope* (mapcar (lambda (var) (list :owner var)) owners))
+           ;; A parameter that was lent may come to hold part of what a
+           ;; variable of the function owns, and is watched like any other.
+           (*scope* (mapcar (lambda (var)
+                              (list (if (member var owners) :owner :borrow) var))
+                            (fn-parameters fn)))
            (body (visit (fn-body fn) :any))
            (kind (kind-of body)))
       (when (consp kind)
@@ -540,18 +740,19 @@ gives back."
                                 (not (member root owners)))))
             (refuse 'borrow-outlives (node-form body)
                     "~A gives back part of what ~:[something made in it~;~:*~A~] ~
-                     owns, which is freed when ~A returns.~@[ Write (move ~A) ~
-                     to give back the whole of it.~]"
+                     owns, which is freed when ~A returns."
                     (fn-name fn)
                     (and (var-p root) (var-name root))
                     (fn-name fn)
-                    (and (reference-p body) (var-p root) (var-name root))
                     :about (and (var-p root) (var-name root))))))
       (setf (fn-body fn)
             (if (releases owners)
-                (finish-binding (make-binding :vars '() :body body
-                                              :type (node-type body)
-                                              :form (node-form body))
-                                owners)
+                ;; Every parameter ends here, so none outlasts another.
+                (let ((*scope* '()))
+                  (finish-binding (make-binding :vars '() :body body
+                                                :type (node-type body)
+                                                :form (node-form body))
+                                  owners))
                 body))
-      (setf (gethash fn *fn-kinds*) kind))))
+      (setf (gethash fn *fn-kinds*) kind)
+      (check-early-answers fn body kind))))

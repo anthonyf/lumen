@@ -95,13 +95,14 @@
   (reference var)
   (assignment var value)
   (conditional test then else)
-  (binding vars body)           ; LET: each VAR has its INIT; BODY is a node
+  (binding vars body block-p)   ; LET: each VAR has its INIT; BODY is a node.
+                                ; BLOCK-P if it was made of a BLOCK
   (series forms)                ; PROGN
   (tags items)                  ; TAGBODY: labels and nodes
   (jump label releases)         ; GO, after freeing what RELEASES own
   (call fn arguments tail-p)    ; a call to a function by name
   (primitive name arguments data) ; something the compiler knows how to do
-  (moved var)                   ; (MOVE x)
+  (moved var implicit-p)        ; (MOVE x); IMPLICIT-P if it was not written
   (assembly forms variables)    ; ASM
   (release var))                ; free what VAR owns; put in by the checker
 
@@ -116,8 +117,12 @@
 
 (defvar *fn* nil "The function whose body is being converted.")
 (defvar *vars* '() "The variables in scope, innermost first: (name . VAR).")
+(defvar *outside* '()
+  "The variables of the functions this one is being put in place in, which
+are not in scope by name, but which a function it was given may use.")
 (defvar *tags* '() "The tags in scope: (name . label).")
-(defvar *blocks* '() "The blocks in scope: (name result-VAR label used-p).")
+(defvar *blocks* '()
+  "The blocks in scope: (name result-VAR label used-p VARS-outside).")
 (defvar *inlining* '() "The inline functions being put in place.")
 (defvar *function-values* '()
   "The parameters of the inline function being put in place that were given
