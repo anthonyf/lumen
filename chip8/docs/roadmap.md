@@ -81,12 +81,27 @@ environment on the heap. What is to be thought through to build it:
   was captured. The value that is kept and passed about is a pointer to
   that block, of two bytes, so it comes back from a function as any
   pointer does.
-- **One type, two shapes.** A function with no captures is one byte in the
-  design, and not built yet; a closure would be a pointer of two. A field that can hold either
-  needs them to be one shape: every function value a pointer, with a block
-  of one byte, in the data and never freed, for a function that captures
-  nothing; or two types, and a closure can't go where a plain function is
-  wanted.
+- **Two types. Decided.** A function that captures nothing, named or a
+  `lambda`, stays a function value of one byte, called by picking among
+  the functions of its type: most functions capture nothing, and they
+  shouldn't pay for those that do. A `lambda` that captures is a closure,
+  a pointer of two bytes, and its type is a different one. The compiler
+  knows which a `lambda` is when it compiles it.
+- **A plain function where a closure is wanted. Decided.** A field or a
+  parameter that is to hold either is given the closure's type, and a
+  plain function put there is made a closure without being asked: a
+  pointer to a block of one byte, in the data and never freed, with
+  nothing captured. A closure can't go where a plain function is wanted.
+  A closure is called with the pointer to its block as an argument the
+  caller doesn't write, and a plain function takes no such argument. So
+  that one call serves both, the pointer is passed in a place of its own
+  that no written parameter uses: a plain function never reads it, and
+  needs no second entry. If no such place can be kept, the compiler
+  writes a few bytes for each plain function made a closure, which drop
+  the pointer and jump to it.
+  To be settled: which of those two it is, how the two types are written,
+  and how letting go of a closure tells a block in the data from one on
+  the heap.
 - **How it is called.** A call through a value picks among the functions
   of one type. A closure's function takes the pointer to its block as one
   more argument, which the caller doesn't write.
