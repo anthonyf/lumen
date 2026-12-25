@@ -29,6 +29,7 @@
   #about { display: block; max-width: min(92vw, 60ch); padding: 8px 12px; border-radius: 6px; text-align: left;
            font: 13px/1.4 ui-monospace, monospace; color: #fff; background: #000c; white-space: pre-wrap; }
   #about:empty { display: none; }
+  #about:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
   /* Out of sight, but still there for the Tab key and for screen readers. */
   nav input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
   nav label { position: relative; }
@@ -41,7 +42,7 @@
 <details>
   <summary>ROMs</summary>
   <nav>
-    <div id="about"></div>
+    <div id="about" tabindex="0"></div>
     <div id="programs"></div>
     <div id="roms"></div>
     <div id="platforms"></div>
@@ -143,13 +144,17 @@
         document.getElementById('about').textContent = `${about}\n${keyboard}`;
       }
     }
+    // A key pressed in the panel is for the panel: to scroll it, or to follow
+    // a link. The emulator, which listens on the window, is not to take it.
+    document.querySelector('details').addEventListener('keydown', (event) => event.stopPropagation());
     document.getElementById('file').onchange = async (event) => {
       const file = event.target.files[0];
       if (file) {
         const bytes = new Uint8Array(await file.arrayBuffer());
         // Only now, as until the file was read the old program is still on.
         document.getElementById('about').textContent = '';
-        load(bytes, file.name.replace(/\.[^.]*$/, ''));
+        // The old program's note goes too, unless LOAD put its complaint there.
+        if (load(bytes, file.name.replace(/\.[^.]*$/, ''))) say('');
         // A file of your own gets none of the listed program's speed or
         // quirks, and the platform that the address says. This comes after
         // the load, as it starts again whichever program is loaded.
