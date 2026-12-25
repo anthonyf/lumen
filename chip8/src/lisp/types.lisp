@@ -100,7 +100,6 @@ least that will do: a byte for a number, a boolean for NIL."
                                (type-words (second type)) (third type)))
                (:sprite (format nil "(sprite ~D~@[ ~D~])" (second type)
                                 (and (/= 1 (third type)) (third type))))
-               (:sound "a sound")
                (:function (format nil "(function (~{~A~^ ~}) ~A)"
                                   (mapcar #'type-words (second type))
                                   (type-words (third type)))))))))
@@ -122,7 +121,7 @@ least that will do: a byte for a number, a boolean for NIL."
              (:struct (unless (eq (second a) (second b)) (type-clash form a b)))
              (:array (unless (eql (third a) (third b)) (type-clash form a b))
               (unify (second a) (second b) form))
-             ((:sprite :sound)
+             (:sprite
               (unless (equal a b) (type-clash form a b)))
              (:function
               (unless (= (length (second a)) (length (second b)))

@@ -18,21 +18,14 @@
 
 (defun var-alias (var)
   "The node that VAR always is, if it never needs a place of its own: a
-constant, an address, or for the parameter of an inline function the
-caller's own variable."
+constant or an address."
   (let ((init (var-init var)))
     (and init
          (not (var-assigned-p var))
-         (member (var-kind var) '(:local :inline))
+         (eq (var-kind var) :local)
          (cond ((address-p init) init)
                ((nth-value 1 (constant-value init))
-                (constant (constant-value init) (node-type init) (node-form init)))
-               ((and (eq (var-kind var) :inline)
-                     (reference-p init)
-                     (not (eq :global (var-kind (reference-var init))))
-                     (not (pointer-type-p (var-type var))))
-                (let ((deeper (var-alias (reference-var init))))
-                  (or deeper init)))))))
+                (constant (constant-value init) (node-type init) (node-form init)))))))
 
 (defun constant-value (node)
   "The value of NODE, and whether it is known now."
@@ -56,7 +49,7 @@ caller's own variable."
                                              (values nil nil)))
                                          value))))
              (multiple-value-bind (value known)
-                 (funcall (primitive-info-folder info) node values)
+                 (funcall (primitive-info-folder info) values)
                (if known
                    (values (wrap-integer value (node-type node)) t)
                    (values nil nil))))

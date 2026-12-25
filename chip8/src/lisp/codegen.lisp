@@ -626,7 +626,7 @@ COPY they are VD and VE, and can be changed."
            (let ((op (cdr (assoc name '(("LOGAND" . and) ("LOGIOR" . or) ("LOGXOR" . xor))
                                  :test #'string=))))
              (loop for register in (registers)
-                   for mine from (if (= size 1) 0 0)
+                   for mine from 0
                    do (emit op (v mine) register))))
           ((string= name "*")
            (registers :copy t)
@@ -739,7 +739,6 @@ COPY they are VD and VE, and can be changed."
                  (emit 'ld (v +vc+) 128)
                  (emit 'xor (v (first mine)) (v +vc+))
                  (setf operand (cons :registers mine))))
-           (unless (eq :constant (first operand)) nil)
            (emit 'ld (v +vc+) 128)
            (emit 'xor (v 0) (v +vc+)))
          (cond
@@ -776,14 +775,10 @@ COPY they are VD and VE, and can be changed."
 
 (defun folder (function)
   "A folder that applies FUNCTION to the values of the arguments."
-  (lambda (node values)
-    (declare (ignore node))
-    (values (apply function values) t)))
+  (lambda (values) (values (apply function values) t)))
 
 (defun truth-folder (function)
-  (lambda (node values)
-    (declare (ignore node))
-    (values (if (apply function values) 1 0) t)))
+  (lambda (values) (values (if (apply function values) 1 0) t)))
 
 (defmacro define-arithmetic (&rest names-and-functions)
   `(progn
@@ -840,6 +835,6 @@ COPY they are VD and VE, and can be changed."
   :pure-p t)
 
 (define-primitive "COERCE" (1)
-  :folder (lambda (node values) (declare (ignore node)) (values (first values) t))
+  :folder (lambda (values) (values (first values) t))
   :generator #'gen-coerce
   :pure-p t)
