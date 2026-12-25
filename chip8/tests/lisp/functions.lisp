@@ -137,6 +137,15 @@
     (defun twice (f n) (call-it f n))
     (defun main () (twice #'square 3)))
    9)
+  ("an inline function says the type of the function it is given"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f)
+               (type (unsigned-byte 8) n))
+      (funcall f n))
+    (defun square (n) (* n n))
+    (defun main () (+ (call-it #'square 3) (call-it (lambda (x) (+ x 1)) 3))))
+   13)
   ("a function that calls through a value, and is never called"
    ((defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
@@ -255,6 +264,12 @@
   ("a list of itself has a type with no end"
    (let ((xs nil)) (setq xs (list xs)) 0)
    xo-lisp:type-mismatch nil "itself as a part")
+  ("a function type whose arguments are not a list"
+   (let ((a 1)) (declare (type (function 8) a)) 3)
+   xo-lisp:malformed-form)
+  ("a function type with too much in it"
+   (let ((a nil)) (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8) 3) a)) 3)
+   xo-lisp:malformed-form)
   ("a call through a value with too many arguments"
    ((defun square (n) (* n n))
     (defun main ()
@@ -324,3 +339,28 @@
           (setq r (through #'rest-of xs)))
         (car r))))
    xo-lisp:borrow-outlives xs))
+
+;;; While mistakes are gathered, one mistake is not to bring others that
+;;; are only its consequence.
+
+(define-test "a mistake elsewhere doesn't make a call through a value seem wrong"
+  (let ((refusals
+          (xo-lisp:check-program
+           '((defun fresh (xs) (list (car xs) 2))
+             (defun user (g xs)
+               (declare (type (function ((list (unsigned-byte 8))) (list (unsigned-byte 8))) g))
+               (let ((r (funcall g xs))) (pop r) (car r)))
+             (defun broken () (+ 1 nosuch))
+             (defun main () (let ((xs (list 1 2))) (user #'fresh xs)))))))
+    (values (and (= 1 (length refusals))
+                 (typep (first refusals) 'xo-lisp:unknown-name))
+            (format nil "~{~A~^; ~}" refusals))))
+
+(define-test "a file half written, that calls through a value nothing is kept for yet"
+  (let ((refusals
+          (xo-lisp:check-program
+           '((defun user (g xs)
+               (declare (type (function ((list (unsigned-byte 8))) (list (unsigned-byte 8))) g))
+               (let ((r (funcall g xs))) (pop r) (car r))))
+           :partial t)))
+    (values (null refusals) (format nil "~{~A~^; ~}" refusals))))
