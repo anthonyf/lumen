@@ -202,8 +202,12 @@ It needs no core form: a call to `(lambda (x) body)` with an argument is a
   body is repeated at each, and saves room where the body is shorter than a
   call. That is why it is asked for and not done everywhere.
 - **A function that calls itself**, which it can only do in a tail call,
-  can't be wholly inline, and a function whose value is taken is still
-  compiled once as a function, for the calls through the value.
+  can't be wholly inline, whether it calls itself directly or through
+  other inline functions. Putting a body in place stops at a call to a
+  function whose body is already being put in place there, and leaves that
+  call as a call. The check for recursion then sees it like any other.
+- **A function whose value is taken** is still compiled once as a function,
+  for the calls through the value.
 
 **Decided.** It is written as in Common Lisp, before the function:
 
@@ -819,8 +823,10 @@ it. The work is done in the compiler, on the host, to save room in the ROM.
   nothing is patched: the bytes kept in high memory are the bytes that run.
 - **Functions that are never active together can have the same address**, or
   ones that overlap. A function is active from when it is called until
-  it returns, so two functions can be active together only if one can come to call the
-  other, directly or through others. The compiler has the whole program and
+  it returns or makes a tail call, whichever is first: after a tail call
+  nothing comes back to it, though whatever called it is still waiting. So
+  two functions can be active together only if one can come to call the
+  other and wait, directly or through others. The compiler has the whole program and
   works this out from which function calls which. It is the allocation of
   registers, done for code.
 - **A call makes sure of the function first.** If its bytes are in place the
@@ -1066,7 +1072,10 @@ shows the loop and which call in it waits.
   function and calls it, used inside the function given to another use of
   itself, as one loop over a list inside another, would be entered while
   it waits. Declared inline, or written as a macro, each use is its own
-  code and nothing is entered twice.
+  code and it is not entered twice. A function written at the call, as a
+  `lambda`, is then called directly and not through a value. One that is
+  still called through a value after that is checked like any other such
+  call, and the program is taken only if what is left passes.
 
 What this buys:
 
@@ -1123,6 +1132,18 @@ does.
 
 So a call is a tail call only if nothing the function owns is still alive
 when it is made: all of it freed already, or moved into the call.
+
+**Decided.** What is lent to the call comes into it as well. A closure
+passed down borrows its environment, which is in the memory of the function
+that made it, and that memory is given up at a tail call: the next time
+round would write its own closure over the one still in use. So a call that
+is passed such a closure is not a tail call, even if nothing is freed after
+it. The same holds for anything else lent to the call that lives in the
+function's own registers or memory.
+
+This is settled after inline functions are put in place. A closure given to
+an inline function is used up within the function that made it, and doesn't
+come into it.
 
 **Decided.** There is no form to mark a call as one that must be a tail
 call. There was one, `tail`, which checked and compiled to nothing, and it
