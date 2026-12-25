@@ -796,9 +796,16 @@ known.
 
 `JP` and `CALL` take a 12-bit address on every platform, XO-CHIP included,
 and both are absolute. Only `(ld i (long address))` reaches the whole 64K,
-and that reaches data, not code. So code can run only below `#x1000`: 3584
-bytes, about a twentieth of memory. Everything above is for data, and code
-kept there can't be run where it is.
+and that reaches data, not code. So nothing above `#x0FFF` can be jumped to
+or called.
+
+That is a limit on where a jump or a call can aim, not on where the machine
+can run. Its program counter is of 16 bits: it will run on past `#x0FFF` if
+the code before leads there, and `RET` will go back to an address above it.
+But a function has to be called, and a loop or an `if` has to jump, so this
+design keeps all the code that runs below `#x1000`: 3584 bytes, about a
+twentieth of memory. Everything above is for data, and for code that is kept
+there until it is copied down.
 
 **Decided.** Code can be kept above `#x1000` and copied down to be run. The
 compiler arranges all of it, and a program is written with no thought for
@@ -890,10 +897,16 @@ place it jumps straight to the function.
 A function called by name is not in the table, and its slot can be anywhere
 in low memory.
 
-An offset of one byte reaches 128 entries. That is how many functions in the
-whole program can have their value taken, not how many can be loaded at
-once. A program with more can have a second table with its own two bytes to
-call through.
+An offset of one byte reaches 128 entries, so a table holds 128 functions.
+That is how many can have their value taken, not how many can be loaded at
+once.
+
+**Decided.** There is a table for each type of function, with its own two
+bytes to call through. Types are static, so a call through a value knows the
+type of the function it calls, and with it which table: the offset alone
+never has to say. A function value of one type can't reach a call made for
+another. The limit is then 128 functions of any one type whose value is
+taken, and a program with more of one type is refused when it is compiled.
 
 `V0` is taken at the moment of such a call, so it can't carry an argument to
 a function called through a value. See "Arguments and results".
@@ -1098,17 +1111,27 @@ tail calls. The mark goes on the call.
 
 - **A function called only by name** takes each argument where its parameter
   lives. The compiler has already chosen that place, so the caller works the
-  argument out straight into it, and most often nothing is moved.
+  argument out straight into it where that is safe, and most often nothing
+  is moved. It is not safe where working out a later argument could write
+  the same place: in `(f 1 (f 2 3))` the inner call puts 2 where the outer
+  call's 1 would be. An argument at that risk is kept somewhere else until
+  all the arguments are worked out, and put in its place last.
 - **A function whose value is taken** takes its arguments in registers that
   are the same for all such functions, because a call through a value can't
   know which function it will reach. They begin at `V2`: `V0` holds the
   offset for the jump, and `V0` and `V1` are the working pair. The pointer
   to what a closure captured comes first, as an argument that isn't written,
   and the written arguments follow. Such a function is called the same way
-  by name. It can leave its parameters where they came, unless it makes a
-  call through a value itself and still needs them after.
-- **Arguments that don't fit in registers** go to the fixed memory of the
-  function that is called, or onto the stack if it is recursive.
+  by name. It can leave its parameters where they came, unless it still
+  needs them after a call that uses those registers: a call through a value,
+  or a call by name to any function whose value is taken.
+- **Arguments that don't fit in registers**, to a function called only by
+  name, go to the fixed memory of that function, or onto the stack if it is
+  recursive. A function whose value is taken can't have them: a call through
+  a value doesn't know which function it reaches, so it can't know that
+  function's memory. Such a function takes what fits in `V2` to `VE`,
+  thirteen bytes with the pointer to what was captured, and one that needs
+  more is refused when the program is compiled.
 - **For a tail call** the arguments are put in the places of the function
   that is jumped to, before the jump.
 - **A result** comes back in `V0`, or in `V0` and `V1` if it is of 16 bits.
@@ -1126,6 +1149,42 @@ tail calls. The mark goes on the call.
   the top of the stack, store the registers there, and rewrite the address
   to move the pointer down. It takes no register, and is a full 16 bits.
 - The stack is at the top of memory and grows down, towards the heap.
+
+### Return addresses
+
+The machine keeps the addresses to return to on a stack of its own, which a
+program can't read and which is short: sixteen in the emulator here. The
+seventeenth call inside another is a fault. Saving values on the stack in
+memory does nothing for that, so recursion a few calls deep would fail with
+memory to spare.
+
+**Proposed.**
+
+- **A recursive function doesn't use the machine's stack.** To call one, the
+  address to come back to, which is known when the program is compiled, is
+  pushed on the stack in memory with the values that are saved, and the call
+  is a jump. To return, the function pops that address and jumps to it,
+  through two bytes in low memory that are rewritten as a `JP`. So how deep
+  recursion can go is bounded by memory alone, and running out is the halt
+  described under "Running out of memory".
+- **Every call to a recursive function is made that way**, by name or
+  through a value. For calls through a value that means all the functions of
+  one type are called the same way: if any of them is recursive, all are
+  called so, and one that isn't recursive is entered through a few
+  instructions that make up the difference.
+- **Calls to other functions use `CALL` and `RET`**, and the compiler counts.
+  With recursive functions out of it, the calls that are left can't form a
+  loop, so the longest chain of them is known when the program is compiled,
+  counting the calls into the routines that are always in place: to copy a
+  function down, to follow a pointer, to push and to pop. A program whose
+  longest chain is more than the machine holds is refused, and the compiler
+  shows the chain.
+
+A call to a recursive function costs several instructions more than a
+`CALL`. A tail call is a jump either way and costs nothing more.
+
+**Open.** How many return addresses to count on. Sixteen is what the
+emulator here has.
 
 ## The heap
 
@@ -1165,7 +1224,8 @@ bytes.
 
 The heap and the stack growing into each other can't be ruled out when the
 program is compiled. It is the one thing in this design that can fail as a
-program runs.
+program runs. The machine's own stack of return addresses can't overflow:
+see "Return addresses".
 
 **Decided.** When it happens the program halts, and says so.
 
@@ -1204,27 +1264,47 @@ memory are what the compiler makes of ordinary code.
 
 | Function | Gives back | Instructions |
 | --- | --- | --- |
-| `(clear-screen)` | | `CLS` |
-| `(draw sprite x y)` | whether it hit something lit | `LD I`, `DRW` |
-| `(draw-on planes sprite x y)` | the same | `PLANE`, `LD I`, `DRW` |
+| `(clear-screen)` | | `PLANE` if need be, `CLS` |
+| `(draw sprite x y)` | whether it hit something lit | `PLANE` if need be, `LD I`, `DRW` |
+| `(draw-on planes sprite x y)` | the same | `PLANE`, `LD I`, `DRW`, once or twice |
+| `(draw-pixel x y)` | whether the pixel was lit | as `draw` |
 | `(draw-digit n x y)` | the same | `LD F`, `DRW` |
 | `(draw-big-digit n x y)` | the same | `LD HF`, `DRW` |
 | `(high-resolution)` | | `HIGH` |
 | `(low-resolution)` | | `LOW` |
-| `(scroll-down n)` `(scroll-up n)` | | `SCD`, `SCU` |
-| `(scroll-left)` `(scroll-right)` | | `SCL`, `SCR` |
+| `(scroll-down n)` `(scroll-up n)` | | `PLANE` if need be, `SCD`, `SCU` |
+| `(scroll-left)` `(scroll-right)` | | `PLANE` if need be, `SCL`, `SCR` |
 
 `draw` takes the number of rows, and whether the sprite is large, from the
 sprite's type. A sprite of one colour is drawn in the first plane, and a
-sprite of two planes in both. `draw-on` draws a sprite of one colour in the
-planes given: 1, 2, or 3 for both.
+sprite of two planes in both.
 
-The machine can't be asked which planes are being drawn on, so the compiler
-keeps track. A program that only ever draws in the first plane has no `PLANE`
-instruction in it at all.
+`draw-on` draws a sprite of one colour in the planes given: 1, 2, or 3 for
+both. With both planes selected the machine reads a drawing for each, one
+after the other, and a sprite of one colour has only one. So for 3 the
+sprite is drawn twice, once in each plane, with `I` set again between, and
+what comes back is whether either hit something.
 
-`clear-screen` and the scrolls act on the whole picture: in a program that
-draws in both planes, on both.
+The machine draws only sprites. `draw-pixel` draws a sprite of one row with
+one pixel lit, which comes with the library. Drawing turns over what is
+there, so a pixel that was lit goes dark, and what comes back says that it
+was lit.
+
+**Decided.** Which planes are selected. The machine can't be asked, and
+`CLS`, the scrolls and `DRW` all act only on the planes selected, so each
+function selects the planes it needs with `PLANE` before it acts:
+
+- `draw` and `draw-pixel` the first plane, or both for a sprite of two
+  planes; `draw-on` the planes it is given;
+- `clear-screen` and the scrolls both planes, since they are meant to act on
+  the whole picture.
+
+The compiler keeps track of what was selected last, and leaves the `PLANE`
+out where it can tell that the planes wanted are selected already. Where it
+can't tell, after a call or where two paths meet, it puts the `PLANE` in.
+A program that only ever draws sprites of one colour with `draw` uses the
+first plane alone throughout, the plane the machine starts with, and has no
+`PLANE` instruction in it at all: there `clear-screen` is the one `CLS`.
 
 `draw-digit` draws one of the sixteen hexadecimal digits from the machine's
 own font, five rows tall, and `draw-big-digit` one of the ten of the big
