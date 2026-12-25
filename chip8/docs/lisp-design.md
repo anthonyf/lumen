@@ -1904,9 +1904,11 @@ These were settled in the building, and none has been agreed:
   types declared, and what it gives to the type declared, whether the
   function is a `lambda`, has a name, or is passed on by another inline
   function. What follows from it:
-  - A macro, or a form of the language, given as the function takes its
-    arguments as they are written, since one may be a place, as for
-    `#'push`. Only what it gives is held to the declaration.
+  - A macro or a form of the language, such as `push` or `and`, is no
+    function and can't be given as one, as in Common Lisp: a `lambda` that
+    uses it is given. What the compiler has as a macro and Common Lisp as a
+    function can be: `1+`, `first`, `list` and the like, and what
+    `defstruct` makes.
   - The value of a function declared to give none can't be used. It is
     refused wherever a value is wanted, which includes the last form of a
     function, the value of a `return`, and the first form of a `prog1`,
