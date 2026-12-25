@@ -170,6 +170,10 @@ are not in scope by name, but which a function it was given may use.")
 (defvar *blocks* '()
   "The blocks in scope: (name result-VAR label used-p VARS-outside).")
 (defvar *inlining* '() "The inline functions being put in place.")
+(defvar *function-types* '()
+  "(name . type) for those of *FUNCTION-VALUES* whose type the inline
+function declares. A LAMBDA is held to it where it is put in place.")
+
 (defvar *function-values* '()
   "The parameters of the inline function being put in place that were given
 a function: (name target vars tags blocks function-values inlining). TARGET

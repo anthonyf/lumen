@@ -474,30 +474,41 @@ NIL if nothing of it is left."
 
 (defun check-given-functions (declarations functions form)
   "Hold each function with a name that an inline function was given to the
-type DECLARATIONS say its parameter has. A LAMBDA is checked where it is
-put in place."
-  (dolist (declaration declarations)
-    (when (and (consp declaration) (proper-list-p declaration)
-               (or (named-p (first declaration) "TYPE")
-                   (type-spec-p (first declaration))))
-      (let* ((typed (named-p (first declaration) "TYPE"))
-             (spec (if typed (second declaration) (first declaration))))
-        (dolist (name (if typed (cddr declaration) (rest declaration)))
-          (let* ((given (second (assoc name functions)))
-                 (fn (and given (symbolp given)
-                          (or (gethash given (program-functions *program*))
-                              (known (program-functions *program*) given)))))
-            (when fn
-              (unify (parse-type spec declaration)
-                     (list :function (mapcar #'var-type (fn-parameters fn))
-                           (fn-result fn))
-                     form))))))))
+type DECLARATIONS say its parameter has. Gives back (name . type) for each
+parameter that was given a function and has a type declared: a LAMBDA is
+held to it where it is put in place."
+  (let ((types '()))
+    (dolist (declaration declarations)
+      (when (and (consp declaration) (proper-list-p declaration)
+                 (or (named-p (first declaration) "TYPE")
+                     (type-spec-p (first declaration))))
+        (let* ((typed (named-p (first declaration) "TYPE"))
+               (spec (if typed (second declaration) (first declaration))))
+          (dolist (name (if typed (cddr declaration) (rest declaration)))
+            (when (assoc name functions)
+              (let* ((type (parse-type spec declaration))
+                     (given (second (assoc name functions)))
+                     (fn (and given (symbolp given)
+                              (or (gethash given (program-functions *program*))
+                                  (known (program-functions *program*) given)))))
+                (unless (and (consp type) (eq (first type) :function))
+                  (refuse 'type-mismatch form
+                          "~A is given a function here, and is declared to be ~A."
+                          name (type-words type) :found (type-words type)))
+                (push (cons name type) types)
+                (when fn
+                  (unify type
+                         (list :function (mapcar #'var-type (fn-parameters fn))
+                               (fn-result fn))
+                         form))))))))
+    types))
 
 (defun inline-call (fn arguments form context)
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
 the function in place."
-  (let* ((functions (loop for parameter in (fn-parameters fn)
+  (let* ((types '())
+         (functions (loop for parameter in (fn-parameters fn)
                           for argument in arguments
                           when (function-form-p argument)
                             collect (cons (var-name parameter) (capture argument))))
@@ -507,7 +518,7 @@ the function in place."
                        collect (make-var :name (var-name parameter) :kind :local
                                          :fn *fn* :init (convert argument)
                                          :ownership (var-ownership parameter)))))
-    (check-given-functions (fn-declarations fn) functions form)
+    (setf types (check-given-functions (fn-declarations fn) functions form))
     (declare-variables (loop for declaration in (fn-declarations fn)
                              for kept = (undeclare declaration (mapcar #'first functions))
                              when kept collect kept)
@@ -520,6 +531,7 @@ the function in place."
                       (*tags* '())
                       (*blocks* '())
                       (*function-values* functions)
+                      (*function-types* types)
                       (*inlining* (cons fn *inlining*)))
                   (convert-block (block-name fn) (fn-source fn) context form
                                  :whole-p t))))
@@ -945,6 +957,8 @@ when the ROM is made, and one that can't is none the worse."
     (if (not (function-form-p function))
         (call-value function arguments form)
         (destructuring-bind (target vars tags blocks functions inlining) (capture function)
+      (let ((declared (and (symbolp function)
+                           (cdr (assoc function *function-types*)))))
       (if (symbolp target)
           (convert (cons target arguments) context)
           (with-parts (parameters &rest body) ((rest target) form)
@@ -960,6 +974,16 @@ when the ROM is made, and one that can't is none the worse."
                                                :init (convert argument)))))
               (multiple-value-bind (declarations forms) (parse-body body)
                 (declare-variables declarations new form)
+                ;; What the inline function says it takes, the LAMBDA takes.
+                (when declared
+                  (unless (= (length new) (length (second declared)))
+                    (refuse 'type-mismatch form
+                            "~A is declared to take ~D argument~:P, and the ~
+                             LAMBDA it was given takes ~D."
+                            function (length (second declared)) (length new)))
+                  (loop for var in new
+                        for type in (second declared)
+                        do (unify type (var-type var) form)))
                 (dolist (var new)
                   (unify (var-type var) (node-type (var-init var))
                          (node-form (var-init var))))
@@ -972,10 +996,13 @@ when the ROM is made, and one that can't is none the worse."
                                   (*function-values* functions)
                                   (*inlining* inlining))
                               (convert-body forms context form))))
+                  (when (and declared (not (eq context :effect))
+                             (not (eq (third declared) :void)))
+                    (unify (third declared) (node-type node) form))
                   (if new
                       (make-binding :vars new :body node :form form
                                     :type (node-type node))
-                      node))))))))))
+                      node)))))))))))
 
 (defun function-name-p (name)
   "Whether NAME is (SETF symbol), the name of a function that SETF calls."

@@ -272,6 +272,20 @@
     (defun wide (n) (declare (type (unsigned-byte 16) n)) (+ n 1000))
     (defun main () (call-it #'wide 3)))
    xo-lisp:type-mismatch)
+  ("an inline function given a lambda that doesn't give what it declares"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (call-it (lambda (x) 1000) 3)))
+   xo-lisp:type-mismatch)
+  ("an inline function given a lambda that doesn't take what it declares"
+   ((declaim (inline call-it))
+    (defun call-it (f n)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (call-it (lambda (x) (declare (type (unsigned-byte 16) x)) 1) 3)))
+   xo-lisp:type-mismatch)
   ("a function type whose arguments are not a list"
    (let ((a 1)) (declare (type (function 8) a)) 3)
    xo-lisp:malformed-form)
