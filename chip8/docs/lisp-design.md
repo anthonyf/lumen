@@ -38,7 +38,7 @@ is a new macro, with no change to the compiler.
 Macros run in the host Lisp when the program is compiled, so `defmacro` costs
 nothing in the ROM.
 
-**Decided.** The ten core forms:
+**Decided.** The eleven core forms:
 
 | Form | What it is for |
 | --- | --- |
@@ -51,12 +51,17 @@ nothing in the ROM.
 | function call | `(f x y)` |
 | `the` | saying a type where it can't be worked out |
 | `move` | giving up ownership of a variable; see below |
+| `tail` | a call that must be a tail call; see "Tail calls" |
 | `asm` | assembler forms written directly, as the way out |
 
 `move` has to be in the core, because the borrow checker sees only core forms
 and no macro could turn it into something the checker already understands. It
 costs nothing in the ROM: `(move x)` is the value of `x`, and tells the
 checker that `x` can't be used again.
+
+`tail` is in the core for the same reason. It is not part of `lambda`,
+because it marks one call and not a function. With `the`, these are the three
+forms that produce no code of their own and only tell the compiler something.
 
 **Decided.** What the checker and the compiler must be told about a variable
 is said with `declare`, as in Common Lisp. `declare` is not a form of its own
@@ -554,12 +559,37 @@ does.
 So a call is a tail call only if nothing the function owns is still alive
 when it is made: all of it freed already, or moved into the call.
 
+**Decided.** `(tail call)` says that a call must be a tail call. It is
+written around the call, and is a core form.
+
+```lisp
+(defun count-down (n)
+  (if (zerop n)
+      0
+      (tail (count-down (- n 1)))))
+```
+
+- **It is never needed.** Every call that is a tail call is compiled as a
+  jump, marked or not.
+- **It only checks.** If the call inside it is not a tail call, the program
+  is refused, and the compiler says why: which value is still owned and
+  would be freed after the call. Without it, a call that stops being a tail
+  call after a change goes unnoticed until the stack fills.
+- **It costs nothing** in the ROM.
+
+A number is never owned, so passing one needs no `move`, and the call above
+is a tail call as it stands. A list that the function owns has to be moved
+into the call:
+
+```lisp
+(tail (walk (move rest)))
+```
+
+There is no declaration on a function that all its calls to itself must be
+tail calls. The mark goes on the call.
+
 **Open.**
 
-- A way to say that a call must be a tail call, so that the compiler refuses
-  the program if it isn't one. Without it, a call that stops being a tail
-  call, because of a value freed after it, goes unnoticed until the stack
-  fills.
 - The arguments of a tail call to the same function are worked out from the
   variables they are about to replace, so the order in which they are put in
   place matters.
