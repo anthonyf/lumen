@@ -976,7 +976,9 @@ function it is put in place in do not."
 ;;; A function that is kept, in a variable or a field, is a number: which
 ;;; of the functions the program keeps it is. A call through one goes to a
 ;;; function the compiler writes for each type of function, which looks at
-;;; the number and calls the function it stands for, as its last thing.
+;;; the number and calls the function it stands for, as its last thing
+;;; unless the function gives something and the type nothing: see
+;;; WRITE-DISPATCHER.
 ;;; Everything else is then as for any call: where arguments go, what is
 ;;; lent, how deep calls nest, and that nothing is entered twice.
 
