@@ -2011,6 +2011,21 @@ place:
 - A plain function put where a closure can be.
 - A `lambda` that uses a variable from two `lambda`s out.
 - A `funcall` of what a call gives back, with no type written for it.
+- An `incf` or `decf` of part of a list or a structure, where the amount
+  or a later part of the place gives the variable that holds it another:
+  what the variable held is kept for the place while the rest is worked
+  out, and the variable can't be given a new value then. For a global
+  variable in a place that a function of the program sets, that goes by
+  what the functions called there could do, on any
+  path through them, whether or not they do it: one that gives the
+  variable a new value in a branch it doesn't take counts, and so does
+  assembly, and a call through a value if any function kept of that type
+  does it.
+- An `incf` or `decf` of a place that a function of the program reads or
+  sets, where the function keeps an argument (`owned`) and the argument
+  is a list made there: it is made once, as Common Lisp makes it, and one
+  list can't be kept by the setter and still read. Bind the list to a
+  variable first.
 - A value for a parameter that is left out, that uses a parameter before
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the

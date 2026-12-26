@@ -310,3 +310,192 @@
    (mod -5 2)
    xo-lisp:malformed-form nil "with a sign")
   ("minus of nothing" (-) xo-lisp:malformed-form))
+
+;;; INCF and DECF work out the parts of the place once and in their turn,
+;;; then the amount, and read the place after that, as Common Lisp does.
+(define-run-tests
+  ("incf reads its variable after the amount is worked out"
+   (let ((k 10)) (incf k (setq k 50)) k)
+   100)
+  ("decf reads its variable after the amount is worked out"
+   (let ((k 10)) (decf k (progn (setq k 50) 1)) k)
+   49)
+  ("incf of a global variable that the amount changes"
+   ((defvar *g* 10)
+    (defun bump () (setq *g* 50) 1)
+    (defun main () (incf *g* (bump)) *g*))
+   51)
+  ("incf of 16 bits reads its variable after the amount"
+   (let ((n 1000))
+     (declare (type (unsigned-byte 16) n))
+     (incf n (progn (setq n 5000) 1))
+     (if (= n 5001) 1 0))
+   1)
+  ("incf works out a part of its place once"
+   ((defvar *k* 0)
+    (defun bump () (setq *k* (+ *k* 1)) *k*)
+    (defun main ()
+      (let ((a (make-array 4 :initial-element 0)))
+        (incf (aref a (bump)) 5)
+        (+ (* 100 *k*) (* 10 (aref a 1)) (aref a 2)))))
+   150)
+  ("incf holds a part of its place that the amount changes"
+   (let ((a (make-array 4 :initial-element 10)) (i 1))
+     (incf (aref a i) (progn (setq i 3) 1))
+     (+ (* 10 (- (aref a 1) 10)) (- (aref a 3) 10)))
+   10)
+  ("incf of a part of a list, by another part of it"
+   (let ((xs (list 1 20 3)))
+     (incf (car (cdr xs)) (car xs))
+     (decf (car (cdr xs)) 2)
+     (car (cdr xs)))
+   19)
+  ("incf of a global array, by what a function gives"
+   ((defvar *a* (make-array 4 :initial-element 0))
+    (defun four () 4)
+    (defun main ()
+      (let ((i 2))
+        (incf (aref *a* i) (four))
+        (incf (aref *a* i) (four))
+        (aref *a* 2))))
+   8))
+
+(define-run-tests
+  ("incf through a variable that borrows, by what it reads through it"
+   (let ((zs (list 1 2 3)))
+     (let ((xs zs)) (incf (car xs) (+ (car xs) 1)))
+     (do ((xs zs (cdr xs))) ((null xs)) (incf (car xs) (* 2 (car xs))))
+     (+ (car zs) (second zs) (third zs)))
+   24)
+  ("incf of a place that the amount writes to"
+   (let ((a (make-array 4 :initial-element 1)) (i 1))
+     (incf (aref a i) (progn (setf (aref a i) 20) 3))
+     (aref a 1))
+   23)
+  ("incf by an incf of the same variable"
+   (let ((k 10)) (incf k (incf k (incf k))) k)
+   44)
+  ("incf at an index that a closure in the amount changes its copy of"
+   ((defun app (f)
+      (declare (type (function () (unsigned-byte 8)) f))
+      (funcall f))
+    (defun main ()
+      (let ((k 1) (a (make-array 4 :initial-element 0)))
+        (incf (aref a k) (app (lambda () (setq k 3) 5)))
+        (aref a 1))))
+   5)
+  ("incf of a place that functions put in place read and set by a LAMBDA"
+   ((defvar *a* (make-array 4 :initial-element 3))
+    (defun four () 4)
+    (declaim (inline pick (setf pick)))
+    (defun pick (f) (aref *a* (funcall f)))
+    (defun (setf pick) (v f) (setf (aref *a* (funcall f)) v))
+    (defun main ()
+      (incf (pick (lambda () 1)))
+      (incf (pick (lambda () 1)) (four))
+      (aref *a* 1)))
+   8)
+  ("incf of a place whose reader changes the variable it is given"
+   ((defvar *a* (make-array 4 :initial-element 3))
+    (defvar *g* 1)
+    (defun rd (i) (setq *g* 2) (aref *a* i))
+    (defun (setf rd) (v i) (setf (aref *a* i) v))
+    (defun main () (incf (rd *g*)) (+ (aref *a* 1) (* 10 (aref *a* 2)))))
+   34)
+  ("incf by a variable that the place's reader changes"
+   ((defvar *a* (make-array 4 :initial-element 3))
+    (defvar *g* 1)
+    (defun rd (i) (setq *g* 2) (aref *a* i))
+    (defun (setf rd) (v i) (setf (aref *a* i) v))
+    (defun main () (incf (rd 1) *g*) (decf (rd 2) *g*) (+ (aref *a* 1) (* 10 (aref *a* 2)))))
+   14)
+  ("incf by a variable that a LAMBDA in the place changes when it is called"
+   ((defvar *a* (make-array 4 :initial-element 3))
+    (declaim (inline pick (setf pick)))
+    (defun pick (f) (aref *a* (funcall f)))
+    (defun (setf pick) (v f) (setf (aref *a* (funcall f)) v))
+    (defun main ()
+      (let ((k 0))
+        (incf (pick (lambda () (setq k (+ k 1)) k)) k)
+        (+ (aref *a* 0) (* 4 (aref *a* 1)) (* 16 (aref *a* 2)) (* 2 (aref *a* 3))))))
+   69)
+  ("incf of a place that a function put in place sets in a global list"
+   ((defvar *xs* (list 1 2 3))
+    (declaim (inline (setf rd)))
+    (defun rd (xs) (car xs))
+    (defun (setf rd) (v xs) (setf (car xs) v))
+    (defun main () (incf (rd *xs*)) (incf (rd *xs*) (second *xs*)) (car *xs*)))
+   4)
+  ("incf of a place given a list and a function, set by a function put in place"
+   ((declaim (inline pk (setf pk)))
+    (defun one () 1)
+    (defun pk (xs f) (+ (car xs) (funcall f)))
+    (defun (setf pk) (v xs f)
+      (declare (mutable xs))
+      (setf (car xs) (+ v (funcall f))))
+    (defun main ()
+      (let ((xs (list 1 2 3)) (k 0))
+        (incf (pk xs #'one) 1)
+        (incf (pk xs (lambda () (setq k (+ k 1)) k)) k)
+        (car xs))))
+   7)
+  ("incf of a place in a global list, by what a function gives"
+   ((defvar *xs* (list 1 2 3))
+    (declaim (inline (setf rd)))
+    (defun one () 1)
+    (defun rd (xs) (car xs))
+    (defun (setf rd) (v xs) (setf (car xs) v))
+    (defun main () (incf (rd *xs*) (one)) (incf (rd *xs*) (rd *xs*)) (car *xs*)))
+   4)
+  ("incf through a parameter whose type is not written"
+   ((defun one () 1)
+    (defun bump (ys)
+      (declare (mutable ys))
+      (let ((xs ys)) (incf (car xs) (one)) 0))
+    (defun main () (let ((l (list 2 3))) (bump l) (car l))))
+   3))
+
+(define-refusal-tests
+  ("incf of a list by an amount that gives its variable another, in a macro"
+   ((defmacro reset () '(progn (setq xs (list 9 9)) 1))
+    (defun main () (let ((xs (list 1 2 3))) (incf (car xs) (reset)) (car xs))))
+   xo-lisp:borrow-conflict)
+  ("incf of the first of a list by what is popped off it"
+   (let ((xs (list 1 2 3))) (incf (car xs) (pop xs)) (car xs))
+   xo-lisp:borrow-conflict)
+  ("the same, of a global, popped in a function put in place"
+   ((defvar *xs* (list 1 2 3))
+    (declaim (inline off))
+    (defun off () (pop *xs*))
+    (defun main () (incf (car *xs*) (off)) (car *xs*)))
+   xo-lisp:borrow-conflict)
+  ("incf of a place written with too much shows it as written"
+   ((defun one () 1)
+    (defun main ()
+      (let ((a (make-array 4 :initial-element 1)))
+        (incf (aref a (one) (one)) (one)))))
+   xo-lisp:malformed-form nil "too many elements")
+  ("incf of a place in a global list by a function that gives it another"
+   ((defvar *xs* (list 1 2 3))
+    (defun swap () (setq *xs* (list 9 9)) 1)
+    (defun main () (incf (car *xs*) (swap)) (car *xs*)))
+   xo-lisp:borrow-conflict)
+  ("incf of what is no place"
+   ((defun one () 1)
+    (defun main () (incf (one) (one))))
+   xo-lisp:malformed-form nil "is not a place that can be set")
+  ("incf by what is no number names what was written"
+   (let ((xs (list 1 2)) (k 1)) (incf k (cdr xs)) k)
+   xo-lisp:type-mismatch))
+
+(define-test "a mistake in what an INCF calls brings no refusal of the INCF"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *xs* (list 1 2 3))
+                     (declaim (inline (setf rd)))
+                     (defun rd (xs) (car xs))
+                     (defun (setf rd) (v xs) (setf (car xs) v))
+                     (defun one () (+ 1 nosuch))
+                     (defun main () (incf (rd *xs*) (one)) (car *xs*))))))
+    (values (and (= 1 (length refusals))
+                 (typep (first refusals) 'xo-lisp:unknown-name))
+            (format nil "~{~A~^; ~}" refusals))))
