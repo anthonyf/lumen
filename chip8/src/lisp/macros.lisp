@@ -185,35 +185,21 @@ arguments and the value, which gives the form that sets it.")
 
 ;;; INCF and DECF read a place and write it. As Common Lisp has it, the
 ;;; parts of the place are worked out first and once, each in its turn,
-;;; then the amount, and only then is the place read. So where anything
-;;; has to be worked out, what came before it is held in a variable: its
-;;; value, which is what is wanted of a number, and is the same thing still
-;;; of a list or a structure. A variable of this function that holds one of
-;;; those, and that nothing after it names, can't be given another by
-;;; what comes after, and is left as it is written.
+;;; then the amount, and only then is the place read.
+;;;
+;;; So what has to be worked out is worked out into a variable, and so is
+;;; a variable that something after it may give a new value. A variable
+;;; that nothing after it changes is left as it is written, to be read
+;;; where the place is: that is the same, and a list or a structure is
+;;; then reached as the program reaches it, by the name that owns it or
+;;; borrows it.
 
-(defun mentions-p (name form)
-  "Whether the symbol NAME is anywhere in FORM."
-  (if (consp form)
-      (or (mentions-p name (car form)) (mentions-p name (cdr form)))
-      (eq name form)))
-
-(defun same-later-p (part later)
-  "Whether PART, a part of a place, is sure to be the same after the forms
-LATER have been worked out as before, so that it need not be held."
-  (cond ((written-out-p part) t)
-        ;; What is worked out is worked out once.
-        ((consp part) nil)
-        ((notany #'consp later) t)
-        (t (let ((local (cdr (assoc part *vars*))))
-             (and local
-                  (pointer-type-p (var-type local))
-                  (notany (lambda (form) (mentions-p part form)) later))))))
-
-(defun place-as-written (place form)
-  "PLACE with the macros it is written with expanded, so that its parts are
-forms that are worked out."
-  (loop while (and (consp place) (symbolp (first place))
+(defun modified-place (place)
+  "PLACE with the macros it is written with expanded, if its parts are
+forms that are worked out, which they are in a variable and in what a
+setter of the language or of the program takes. NIL if it is neither."
+  (loop repeat 200
+        while (and (consp place) (symbolp (first place))
                    (not (gethash (first place) (program-functions *program*)))
                    (not (gethash (list 'setf (first place))
                                  (program-functions *program*)))
@@ -225,43 +211,89 @@ forms that are worked out."
                  (expand (or (gethash (first place) (program-macros *program*))
                              (gethash (symbol-name (first place)) *macros*))
                          place)))
-  (unless (or (symbolp place) (and (consp place) (proper-list-p place)))
-    (refuse 'malformed-form form "~S is not a place that can be set." place))
-  place)
+  (cond ((and place (symbolp place) (not (keywordp place)) (not (eq place t)))
+         place)
+        ((not (and (consp place) (proper-list-p place)
+                   (symbolp (first place))))
+         nil)
+        ((or (gethash (list 'setf (first place)) (program-functions *program*))
+             (known (program-setters *program*) (first place))
+             (and (not (gethash (first place) (program-functions *program*)))
+                  (gethash (symbol-name (first place)) *setters*)))
+         place)
+        (t (let ((word (find-symbol (symbol-name (first place)) '#:xo-lisp)))
+             (and word
+                  (gethash (list 'setf word) (program-functions *program*))
+                  place)))))
 
-(defun expand-modify (operator place by form)
-  "The form that puts in PLACE what OPERATOR makes of what is there and BY."
-  (let* ((place (place-as-written place form))
-         (parts (if (consp place) (rest place) '()))
-         (bindings '())
-         (held (loop for (part . later) on (append parts (list by))
-                     for last-p = (null later)
-                     collect (cond ;; The amount is worked out last, and is
-                                   ;; held only so that the place is read
-                                   ;; after it.
-                                   (last-p (if (consp part) nil part))
-                                   ((same-later-p part later) part)
-                                   (t nil))
-                       into kept
-                     collect part into written
-                     finally
-                        (return
-                          (loop for part in written
-                                for same in kept
-                                collect (or same
-                                            (and (written-out-p part) part)
-                                            (let ((name (gensym "PART")))
-                                              (push (list name part) bindings)
-                                              name))))))
-         (place (if (consp place)
-                    (cons (first place) (butlast held))
-                    place))
-         (set `(setf ,place (,operator ,place ,(first (last held))))))
-    (if bindings
-        `(let* ,(reverse bindings) ,set)
-        set)))
+(defun held-part (part node)
+  "A variable to hold what NODE gives, which PART was converted to: a part
+of a place, or the amount. A refusal that would show the variable shows
+PART."
+  (let* ((name (stands-for (make-symbol "PART") part))
+         (var (make-var :name name :kind :local :fn *fn* :init node)))
+    (unify (var-type var) (node-type node) part)
+    var))
 
-(define-macro incf (place &optional (by 1))
-  (expand-modify '+ place by (list 'incf place by)))
-(define-macro decf (place &optional (by 1))
-  (expand-modify '- place by (list 'decf place by)))
+(defun convert-modify (operator form context)
+  "The node for FORM, an INCF or DECF: OPERATOR is + or -."
+  (with-parts (written &optional (by 1)) ((rest form) form)
+    (let ((place (modified-place written)))
+      (if (null place)
+          ;; What is refused of it is refused as of a SETF.
+          (convert (stands-for `(setf ,written (,operator ,written ,by))
+                               form)
+                   context)
+          (let* ((parts (append (if (consp place) (rest place) '())
+                                (list by)))
+                 (nodes (loop for part in parts
+                              collect (and (not (written-out-p part))
+                                           (convert part))))
+                 (vars '())
+                 (names
+                   (loop for (part . later-parts) on parts
+                         for (node . later) on nodes
+                         for last-p = (null later-parts)
+                         collect
+                         (if (cond ((null node) nil)
+                                   ((consp part) t)
+                                   ;; The amount is the last thing worked
+                                   ;; out: a variable there is read then.
+                                   (last-p nil)
+                                   ((reference-p node)
+                                    (some (lambda (each)
+                                            (and each
+                                                 (assigns-p (reference-var node)
+                                                            each)))
+                                          later))
+                                   ((or (literal-p node) (address-p node)) nil)
+                                   ;; Something that is read by name and is
+                                   ;; no variable of this function: a
+                                   ;; number, which is safe to hold.
+                                   (t (some #'consp later-parts)))
+                             (let ((var (held-part part node)))
+                               (push var vars)
+                               (var-name var))
+                             part)))
+                 (vars (reverse vars))
+                 (place (if (consp place)
+                            (cons (first place) (butlast names))
+                            place))
+                 (node (let ((*vars* (append
+                                      (mapcar (lambda (var)
+                                                (cons (var-name var) var))
+                                              (reverse vars))
+                                      *vars*)))
+                         (convert (stands-for
+                                   `(setf ,place
+                                          (,operator ,place
+                                                     ,(first (last names))))
+                                   form)
+                                  context))))
+            (if vars
+                (make-binding :vars vars :body node :form form
+                              :type (node-type node))
+                node))))))
+
+(define-special "INCF" (form context) (convert-modify '+ form context))
+(define-special "DECF" (form context) (convert-modify '- form context))

@@ -2012,9 +2012,9 @@ place:
 - A `lambda` that uses a variable from two `lambda`s out.
 - A `funcall` of what a call gives back, with no type written for it.
 - An `incf` or `decf` of part of a list or a structure, where the amount
-  gives the variable that holds it another: the variable is held for the
-  place while the amount is worked out, and can't be given a new value
-  then.
+  or a later part of the place gives the variable that holds it another:
+  what the variable held is kept for the place while the rest is worked
+  out, and the variable can't be given a new value then.
 
 ### Where it differs from the design, or adds to it
 

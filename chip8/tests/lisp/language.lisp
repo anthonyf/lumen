@@ -359,3 +359,39 @@
         (incf (aref *a* i) (four))
         (aref *a* 2))))
    8))
+
+(define-run-tests
+  ("incf through a variable that borrows, by what it reads through it"
+   (let ((zs (list 1 2 3)))
+     (let ((xs zs)) (incf (car xs) (+ (car xs) 1)))
+     (do ((xs zs (cdr xs))) ((null xs)) (incf (car xs) (* 2 (car xs))))
+     (+ (car zs) (second zs) (third zs)))
+   24)
+  ("incf of a place that the amount writes to"
+   (let ((a (make-array 4 :initial-element 1)) (i 1))
+     (incf (aref a i) (progn (setf (aref a i) 20) 3))
+     (aref a 1))
+   23)
+  ("incf by an incf of the same variable"
+   (let ((k 10)) (incf k (incf k (incf k))) k)
+   44)
+  ("incf through a parameter whose type is not written"
+   ((defun one () 1)
+    (defun bump (ys)
+      (declare (mutable ys))
+      (let ((xs ys)) (incf (car xs) (one)) 0))
+    (defun main () (let ((l (list 2 3))) (bump l) (car l))))
+   3))
+
+(define-refusal-tests
+  ("incf of a list by an amount that gives its variable another, in a macro"
+   ((defmacro reset () '(progn (setq xs (list 9 9)) 1))
+    (defun main () (let ((xs (list 1 2 3))) (incf (car xs) (reset)) (car xs))))
+   xo-lisp:borrow-conflict)
+  ("incf of what is no place"
+   ((defun one () 1)
+    (defun main () (incf (one) (one))))
+   xo-lisp:malformed-form nil "is not a place that can be set")
+  ("incf by what is no number names what was written"
+   (let ((xs (list 1 2)) (k 1)) (incf k (cdr xs)) k)
+   xo-lisp:type-mismatch))
