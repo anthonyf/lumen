@@ -56,6 +56,7 @@ a window, and checks what they leave."
                (:file "functions")
                (:file "closures")
                (:file "programs")
+               (:file "catalog")
                (:static-file "roms.sexp"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))
 
