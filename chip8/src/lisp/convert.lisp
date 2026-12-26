@@ -420,16 +420,11 @@ once. It takes none that can be left out or are given by name."
                     ;; declared to have.
                     (let ((node (convert (list 'function given)))
                           (declared (cdr (assoc name *function-types*))))
+                      ;; One declared to give nothing may be one that
+                      ;; gives something: it is kept, here, as one that
+                      ;; gives nothing.
                       (when declared
-                        ;; One declared to give nothing may be one that
-                        ;; gives something.
-                        (let ((declared (resolve declared))
-                              (found (resolve (node-type node))))
-                          (if (and (consp declared) (eq (first declared) :function)
-                                   (eq (third declared) :void)
-                                   (consp found) (eq (first found) :function))
-                              (unify declared (list :function (second found) :void) name)
-                              (unify declared found name))))
+                        (unify declared (node-type node) name))
                       node))
                    ((function-name-p given)
                     (refuse 'not-built name

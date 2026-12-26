@@ -1195,3 +1195,37 @@
         (setq *g* h)
         0)))
    xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a parameter declared to give nothing back, put where none is given back"
+   ((defvar *n* 0)
+    (defstruct op (run #'note :type (function ((unsigned-byte 8)))))
+    (defun note (x) (declare (type (unsigned-byte 8) x)) (setq *n* x))
+    (defun twice (x) (declare (type (unsigned-byte 8) x)) (setq *n* (+ x x)) 300)
+    (defvar *o* (make-op))
+    (declaim (inline register))
+    (defun register (f)
+      (declare (type (function ((unsigned-byte 8))) f))
+      (setf (op-run *o*) f)
+      0)
+    (defun main ()
+      (register #'twice)
+      (funcall (op-run *o*) 3)
+      *n*))
+   6))
+
+(define-refusal-tests
+  ("a parameter declared to give nothing back, put where a value is given back"
+   ((defvar *n* 0)
+    (defstruct calc (run #'note :type (function ((unsigned-byte 8)) (unsigned-byte 8))))
+    (defun note (x) (declare (type (unsigned-byte 8) x)) (setq *n* x))
+    (defvar *c* (make-calc))
+    (declaim (inline register))
+    (defun register (f)
+      (declare (type (function ((unsigned-byte 8))) f))
+      (setf (calc-run *c*) f)
+      0)
+    (defun main ()
+      (register #'note)
+      (funcall (calc-run *c*) 3)))
+   xo-lisp:type-mismatch))
