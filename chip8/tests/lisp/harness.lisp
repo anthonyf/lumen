@@ -436,41 +436,56 @@ that; and if SAYS is, one whose message has that in it."
 
 (defun as-common-lisp (forms)
   "What MAIN gives when FORMS are run as Common Lisp, in a package of
-their own so that nothing here is defined again, or (:signals text) if
-that signals, never ends, or runs out of room. MOVE gives its argument,
-and what is declared of owning is passed over."
+their own so that nothing here is defined again. If that signals an error
+it is (:signals text); if it has not ended in two seconds, (:never-ends);
+if it runs out of room, (:exhausted). MOVE gives its argument, and what is
+declared of owning is passed over."
   (let ((package (make-package (gensym "CATALOG") :use '(#:cl)))
-        (ours (find-package '#:xo-lisp/tests)))
+        (ours (list (find-package '#:xo-lisp/tests) (find-package '#:xo-lisp))))
     (unwind-protect
-         (labels ((copy (thing)
-                    (cond ((and (consp thing) (eq (car thing) 'declare))
-                           (cons 'declare
-                                 (remove-if (lambda (each)
-                                              (and (consp each)
-                                                   (member (car each)
-                                                           '(owned mutable))))
-                                            (copy-rest (cdr thing)))))
-                          ((consp thing) (cons (copy (car thing)) (copy (cdr thing))))
-                          ((and (symbolp thing)
-                                (or (eq (symbol-package thing) ours)
-                                    (eq thing 'move)))
-                           (intern (symbol-name thing) package))
+         (labels ((name (symbol)
+                    (if (member (symbol-package symbol) ours)
+                        (intern (symbol-name symbol) package)
+                        symbol))
+                  (data (thing)
+                    ;; What is quoted is only given its names.
+                    (cond ((consp thing) (cons (data (car thing)) (data (cdr thing))))
+                          ((symbolp thing) (name thing))
                           (t thing)))
-                  (copy-rest (things)
-                    (if (consp things) (mapcar #'copy things) things)))
-           (let ((*package* package)
+                  (copy (thing)
+                    (cond ((symbolp thing) (name thing))
+                          ((atom thing) thing)
+                          ((eq (car thing) 'quote) (data thing))
+                          ((and (eq (car thing) 'declare) (listp (cdr thing))
+                                (null (cdr (last thing))))
+                           (cons 'declare
+                                 (mapcar #'data
+                                         (remove-if (lambda (each)
+                                                      (and (consp each)
+                                                           (member (car each)
+                                                                   '(owned mutable))))
+                                                    (cdr thing)))))
+                          (t (cons (copy (car thing))
+                                   (loop for rest = (cdr thing) then (cdr rest)
+                                         while (consp rest)
+                                         collect (copy (car rest)) into copied
+                                         finally (return (append copied
+                                                                 (copy rest)))))))))
+           (let ((form `(progn
+                          (defmacro ,(intern "MOVE" package) (thing) thing)
+                          ,@(mapcar #'copy forms)
+                          (,(intern "MAIN" package))))
+                 (*package* package)
                  (*error-output* (make-broadcast-stream))
                  (*standard-output* (make-broadcast-stream))
                  (*trace-output* (make-broadcast-stream)))
              (handler-case
                  (handler-bind ((warning #'muffle-warning))
-                   (#+sbcl sb-ext:with-timeout #+sbcl 10 #-sbcl progn
-                    (eval `(progn
-                             (defmacro ,(intern "MOVE" package) (thing) thing)
-                             ,@(copy forms)
-                             (,(intern "MAIN" package))))))
-               (serious-condition (condition)
-                 (list :signals (princ-to-string condition))))))
+                   (#+sbcl sb-ext:with-timeout #+sbcl 2 #-sbcl progn
+                    (eval form)))
+               (error (condition) (list :signals (princ-to-string condition)))
+               #+sbcl (sb-ext:timeout () (list :never-ends))
+               (storage-condition () (list :exhausted)))))
       (delete-package package))))
 
 (defparameter *catalog-keys*
@@ -488,10 +503,16 @@ and what is declared of owning is passed over."
     (flet ((lisp-must (ok &rest saying)
              (unless ok
                (return-from catalogued
-                 (values nil (format nil "~?, and it ~:[gives ~S~;signals: ~A~]."
+                 (values nil (format nil "~?, and it ~A."
                                      (first saying) (rest saying)
-                                     (and (consp theirs) (eq :signals (first theirs)))
-                                     (if (consp theirs) (second theirs) theirs)))))))
+                                     (cond ((atom theirs) (format nil "gives ~S" theirs))
+                                           ((eq :signals (first theirs))
+                                            (format nil "signals: ~A" (second theirs)))
+                                           ((eq :never-ends (first theirs))
+                                            "has not ended in two seconds")
+                                           (t "runs out of room"))))))))
+      (when (and (consp theirs) (member (first theirs) '(:never-ends :exhausted)))
+        (lisp-must nil "The entry is to be run as Common Lisp"))
       (let ((signals-p (and (consp theirs) (eq :signals (first theirs)))))
         (cond ((or lisp-signals wrong)
                (lisp-must signals-p "The entry says Common Lisp signals an error"))
@@ -531,6 +552,9 @@ PROGRAM is as for DEFINE-RUN-TESTS. The keys say what becomes of it:
     :right VALUE     it need not be: nothing would go wrong, and Common
                      Lisp gives VALUE. :lifts says what would accept it.
 
+Where Common Lisp is said to signal, it has to signal an error: a program
+that never ends there, or runs out of room, fails its entry.
+
 Whatever an entry says of Common Lisp, the program is run as Common Lisp
 to see that it is so."
   `(progn
@@ -538,15 +562,22 @@ to see that it is so."
              do (loop for key in keys by #'cddr
                       do (unless (member key *catalog-keys*)
                            (error "~S is no key of an entry: ~S." key name)))
-                (unless (if (getf keys :refused)
-                            (and (not (member :gives keys))
-                                 (or (getf keys :unsafe) (getf keys :wrong)
-                                     (and (getf keys :differs) (member :lisp-gives keys))
-                                     (and (getf keys :decided) (member :lisp-gives keys))
-                                     (member :right keys)))
-                            (member :gives keys))
-                  (error "The entry ~S doesn't say what it gives, or why it ~
-                          is refused and what Common Lisp gives." name))
+                (let ((reasons (loop for key in '(:unsafe :wrong :differs :decided :right)
+                                     when (member key keys) collect key)))
+                  (unless (and (evenp (length keys))
+                               (loop for (key . more) on keys by #'cddr
+                                     never (member key (rest more)))
+                               (if (member :refused keys)
+                                   (and (not (member :gives keys))
+                                        (= 1 (length reasons))
+                                        (or (not (intersection reasons '(:differs :decided)))
+                                            (member :lisp-gives keys)))
+                                   (and (member :gives keys) (null reasons)))
+                               (= 1 (count name entries :key #'first :test #'string=)))
+                    (error "The entry ~S is not written as an entry is: it ~
+                            says what it gives, or that it is refused and ~
+                            the one reason why, each key once, and no ~
+                            other entry here has its name." name)))
              collect `(progn
                         (setf *catalog*
                               (cons (list ,section ,name ',program ',keys)
@@ -594,9 +625,13 @@ becomes of them."
             do (when entries
                  (format stream "~%**~A**~%~%" title)
                  (loop for (nil name nil keys) in entries
-                       do (format stream "- ~A~@[: ~A~]~@[ (what would lift it: ~A)~]~%"
+                       do (format stream "- ~A~@[: ~A~]~@[ (what would ~A: ~A)~]~%"
                                   name
                                   (or (getf keys :unsafe) (getf keys :wrong)
                                       (getf keys :differs) (getf keys :decided))
+                                  (and (getf keys :lifts)
+                                       (if (member :gives keys)
+                                           "put it right"
+                                           "lift it"))
                                   (getf keys :lifts))))))
     (values)))

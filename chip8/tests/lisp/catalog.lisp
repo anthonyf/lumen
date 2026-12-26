@@ -60,7 +60,7 @@
    :differs "The second time XS holds nothing, and that is what would be kept."
    :lisp-gives 4)
   ("a list moved down one arm of an IF, and used after"
-   ((defvar *n* 1) (defvar *kept* nil)
+   ((defvar *n* 2) (defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main ()
       (let ((xs (list 4 5))) (when (= *n* 2) (keep (move xs))) (car xs))))
@@ -143,7 +143,7 @@
   ("a variable that owns a list given the list's own tail"
    (let ((xs (list 1 2 3))) (setq xs (cdr xs)) (car xs))
    :refused xo-lisp:borrow-outlives
-   :right 2 :lifts "a variable given part of its own list freeing only the cells before that part, as POP does for one"))
+   :right 2 :lifts "a variable given part of its own list freeing only the cells before that part, as POP does for one: as the code is made now, the whole list is freed"))
 
 (define-catalog "Lending"
   ("a list lent to a function, and used after"
@@ -171,7 +171,8 @@
    ((defun both (a b) (declare (owned b)) (+ (car a) (car b)))
     (defun main () (let ((xs (list 1))) (both xs (move xs)))))
    :refused xo-lisp:borrow-conflict :about xs
-   :unsafe "The function could free through B what it still reads through A.")
+   :differs "XS holds nothing once it is moved, so A is lent nothing."
+   :lisp-gives 2)
   ("a parameter that is only lent, moved away"
    ((defvar *s* nil) (defun keep (xs) (setq *s* (move xs)) 0) (defun main () (keep (list 1))))
    :refused xo-lisp:borrow-conflict :about xs
@@ -204,12 +205,11 @@
    :refused xo-lisp:borrow-conflict :about xs
    :unsafe "The old list is freed, and TAIL points into it.")
   ("a list moved while a variable points into it"
-   ((defvar *kept* nil)
-    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+   ((defun drop (xs) (declare (owned xs)) 0)
     (defun main ()
-      (let ((xs (list 1 2 3))) (let ((tail (cdr xs))) (keep (move xs)) (car tail)))))
+      (let ((xs (list 1 2 3))) (let ((tail (cdr xs))) (drop (move xs)) (car tail)))))
    :refused xo-lisp:borrow-conflict :about xs
-   :unsafe "What keeps the list may free it, and TAIL points into it.")
+   :unsafe "What is given the list frees it, and TAIL points into it.")
   ("a variable goes along a list, which is changed when its LET has ended"
    (let ((xs (list 1 2 3)) (s 0))
      (let ((p xs))
