@@ -1050,19 +1050,18 @@
     (defun main () (again 1)))
    xo-lisp:recursion))
 
-;;; What is let go of there is freed, if the function made it: the heap is
-;;; as full after a thousand calls as after one.
+;;; What is let go of there is freed, if the function made it.
 
-(define-heap-tests
+(define-leak-tests
   ("what a function made and gave, kept where none is given back, is freed"
    ((defvar *n* 0)
     (defstruct op (run #'make-two :type (function ((unsigned-byte 8)))))
     (defun make-two (x) (setq *n* x) (list x x))
     (defun main ()
       (let ((o (make-op)))
-        (dotimes (i 1000) (funcall (op-run o) 3))
+        (dotimes (i rounds) (funcall (op-run o) 3))
         *n*)))
-   3 10)
+   3)
   ("a structure that holds a list, made and given where none is given back, is freed"
    ((defvar *n* 0)
     (defstruct inner (l nil :type (list (unsigned-byte 8))))
@@ -1070,9 +1069,9 @@
     (defun make-inner-of (x) (setq *n* x) (make-inner :l (list x x x)))
     (defun main ()
       (let ((o (make-op)))
-        (dotimes (i 1000) (funcall (op-run o) 3))
+        (dotimes (i rounds) (funcall (op-run o) 3))
         *n*)))
-   3 16)
+   3)
   ("what a function was lent and gave back, kept where none is given back, is not freed"
    ((defvar *n* 0)
     (defstruct op (run #'same :type (function ((list (unsigned-byte 8))))))
@@ -1080,9 +1079,9 @@
     (defun main ()
       (let ((o (make-op))
             (l (list 4 5)))
-        (dotimes (i 1000) (funcall (op-run o) l))
+        (dotimes (i rounds) (funcall (op-run o) l))
         (+ *n* (second l)))))
-   9 10)
+   9)
   ("one that gives what it made and one what it was lent, kept where none is given back"
    ((defvar *n* 0)
     (declaim (type (unsigned-byte 16) *n*))
@@ -1092,13 +1091,13 @@
     (defun main ()
       (let ((o (make-op))
             (l (list 4 5)))
-        (dotimes (i 1000)
+        (dotimes (i rounds)
           (setf (op-run o) #'copy)
           (funcall (op-run o) l)
           (setf (op-run o) #'same)
           (funcall (op-run o) l))
-        (if (= *n* 5000) (second l) 0))))
-   5 18))
+        *n*)))
+   (* 5 rounds)))
 
 ;;; A kept function that takes or gives a function.
 
