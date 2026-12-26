@@ -2014,7 +2014,12 @@ place:
 - An `incf` or `decf` of part of a list or a structure, where the amount
   or a later part of the place gives the variable that holds it another:
   what the variable held is kept for the place while the rest is worked
-  out, and the variable can't be given a new value then.
+  out, and the variable can't be given a new value then. For a global
+  variable that goes by what the functions called there could do, on any
+  path through them, whether or not they do it: one that gives the
+  variable a new value in a branch it doesn't take counts, and so does
+  assembly, and a call through a value if any function kept of that type
+  does it.
 - An `incf` or `decf` of a place that a function of the program reads or
   sets, where the function keeps an argument (`owned`) and the argument
   is a list made there: it is made once, as Common Lisp makes it, and one
