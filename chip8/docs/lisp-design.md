@@ -781,6 +781,119 @@ the closure's owner lets it go.
 
 Numbers are copied into a closure, so they never need a borrow or a move.
 
+#### One type, and how wide a place is
+
+**Decided.** The type of a function is written one way,
+`(function (arguments) result)`, whether what is held captures anything or
+not. A program never says which.
+
+A function that captures nothing is a value of one byte, the offset of its
+entry in the table of its type. A closure that is kept is a pointer of two
+bytes to a block: that byte, and then what was captured. So a place that
+holds a function, a variable, a parameter, a field of a structure, the cars
+of a list, is one byte or two, and the compiler says which.
+
+- Every such place starts as one byte.
+- If a `lambda` that captures something can reach a place, that place is
+  two bytes. So is every place the same value can go on to, and every
+  place that a value from it can come from: two places that one value can
+  be in are as wide as each other.
+- This is worked out for the whole program, as whether a number is of 8
+  bits or 16 is. A program with no closure that is kept compiles as it did
+  before there were any, byte for byte.
+
+No program is refused for putting a closure where a plain function was
+meant: the place is made wide. What it costs is a byte in each such place
+and a little at each call through it, and nothing in the source shows it,
+so the compiler says which places it made wide to whoever asks.
+
+How wide a place is says nothing of who owns what is in it. A closure is
+owned and lent as a list is. A field or a variable that keeps one owns it,
+and frees it; a parameter it is lent to does not.
+
+The fields of a structure are laid out after the types are worked out, and
+not when `defstruct` is read, since how wide a field that holds a function
+is isn't known until then.
+
+#### A plain function in a wide place
+
+**Decided.** A function that captures nothing, put where a closure can
+also be, is made a closure without being asked: a pointer to a block of
+one byte, its entry's offset, which is in the program's data and is never
+freed.
+
+A closure's function is given the pointer to its block as an argument the
+caller doesn't write, and a plain function takes no such argument. One
+call has to serve both. The pointer is passed in a place of its own, which
+no written parameter uses, so a plain function never reads it and needs no
+second way in.
+
+To be settled when it is built: that place, and how letting a closure go
+tells a block in the data, which is left, from one on the heap, which is
+freed.
+
+#### Changing what is captured
+
+**Decided, for now.** A number copied into a closure is the closure's own
+from then on. `setq` on it inside the closure changes the closure's copy,
+which it keeps from one call to the next, and changes nothing outside:
+
+```lisp
+(defun make-counter ()
+  (let ((n 0))
+    (lambda () (setq n (+ n 1)) n)))
+
+(let ((next (make-counter)))
+  (funcall next)                            ; => 1
+  (funcall next))                           ; => 2
+```
+
+In Common Lisp the variable is one that the closure and the code round it
+share. Here they would each have their own, and a program written for the
+one would give another answer without a word. So it is refused. Here
+`for-each` is a function of the program's own that calls what it is given
+with each of a list, and is not inline:
+
+```lisp
+(let ((total 0))
+  (for-each (lambda (x) (setq total (+ total x))) xs)
+  total)                                    ; ERROR: the closure changed its
+                                            ; own TOTAL, and this reads the
+                                            ; other
+```
+
+The rule: a closure, kept or only lent to a call, may not change a number
+it captured if the variable is read outside the closure afterwards. The
+message says that the two would no longer agree, and what to do: give the
+number back as the function's result, or keep it in a structure that the
+closure is lent.
+
+A `lambda` that an inline function only calls is no closure. It is put in
+place of the call, nothing is captured, and it changes the variable
+itself, as it always has. With `for-each` inline, the program above is
+taken and gives the sum.
+
+Not built, and to come back to: a variable that a closure and the code
+round it both change, or that two closures share. That needs a block of
+its own for the variable, with more than one owner, and so a count of who
+holds it, which the language doesn't have.
+
+#### What is built first
+
+Closures are built in three steps, each a change of its own:
+
+1. A `lambda` that is kept and captures only numbers. This brings the
+   block on the heap, the wide place and how it is worked out, the call
+   through a pointer, and the refusal above.
+2. A `lambda` that is kept and captures a pointer, which is moved in. The
+   closure then owns it, and letting the closure go frees it: a routine to
+   free the environment for each `lambda` that needs one.
+3. A plain function in a wide place.
+
+A closure that is only lent to a call, and borrows what it captures, comes
+with whichever of these it needs: its environment is in the fixed memory
+of the function that made it.
+
 ## The machine
 
 **Decided.** The language is called XO-Lisp, after the machine it is for.
