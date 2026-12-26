@@ -216,6 +216,9 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
         ;; One or another of two functions: both give nothing, or both
         ;; what is wanted of them, when that is known.
         ((gives-tvar-p type)
+         ;; Neither may be part of what the other comes to give.
+         (dolist (gives (tvar-gives variable)) (check-not-within type gives form))
+         (dolist (gives (tvar-gives type)) (check-not-within variable gives form))
          (setf (tvar-gives type) (append (tvar-gives type) (tvar-gives variable))
                (tvar-link variable) type))
         ((and (tvar-p type) (null (tvar-kind type)))

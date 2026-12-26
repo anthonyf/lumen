@@ -1169,3 +1169,30 @@
       (let ((a (call-it #'make-array)))
         (aref a 0))))
    xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a function kept only where none is given back isn't one a call for a value may reach"
+   ;; NOTE and SIMPLE are of one type. If the call through *F* could come
+   ;; to NOTE, NOTE would call itself.
+   ((defvar *n* 0)
+    (defstruct op (run #'note :type (function ((unsigned-byte 8)))))
+    (defun simple (x) (declare (type (unsigned-byte 8) x)) (+ x 1))
+    (defvar *f* #'simple)
+    (defun note (x) (declare (type (unsigned-byte 8) x)) (setq *n* (funcall *f* x)))
+    (defun main ()
+      (let ((o (make-op)))
+        (funcall (op-run o) 2)
+        *n*)))
+   3))
+
+(define-refusal-tests
+  ("a kept function that gives what comes to hold it"
+   ((defvar *g* nil)
+    (defun f () *g*)
+    (defun g () 1)
+    (defun main ()
+      (let ((h #'f))
+        (setq *g* #'g)
+        (setq *g* h)
+        0)))
+   xo-lisp:type-mismatch))
