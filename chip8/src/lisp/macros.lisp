@@ -234,6 +234,14 @@ NODE could give it a new value, or pop the list it holds, or it makes a
 closure that changes its own copy of VAR, which is only let do so where
 VAR is not read afterwards."
   (or (assigns-p var node)
+      (surely-changes-p var node)))
+
+(defun surely-changes-p (var node)
+  "Whether NODE itself changes what VAR holds for something else, in a
+way that is seen without looking in the functions it calls."
+  (or (contains-p (lambda (each)
+                    (and (assignment-p each) (eq var (assignment-var each))))
+                  node)
       (contains-p
        (lambda (each)
          (and (primitive-p each)
@@ -247,6 +255,33 @@ VAR is not read afterwards."
                                   (captured-changed captured)))
                            (closure-captures (primitive-data each)))))))
        node)))
+
+(defun may-renew-p (var nodes)
+  "Whether running NODES could give the global variable VAR a new value,
+pop it or move what it holds, going by the functions they call, which
+have all been converted by now. What can't be looked into, a call through
+a value or assembly, is taken to."
+  (let ((seen '()))
+    (labels ((in-p (node)
+               (contains-p
+                (lambda (each)
+                  (typecase each
+                    (assignment (eq var (assignment-var each)))
+                    (moved (eq var (moved-var each)))
+                    (assembly t)
+                    (primitive
+                     (and (equal "%POP" (primitive-name each))
+                          (let ((place (first (primitive-arguments each))))
+                            (and (reference-p place)
+                                 (eq var (reference-var place))))))
+                    (call
+                     (let ((fn (call-fn each)))
+                       (cond ((member fn seen) nil)
+                             ((not (node-p (fn-body fn))) t)
+                             (t (push fn seen)
+                                (in-p (fn-body fn))))))))
+                node)))
+      (some #'in-p nodes))))
 
 (defun held-part (part node)
   "A variable to hold what NODE gives, which PART was converted to: a part
@@ -292,6 +327,9 @@ PART."
                                                    *setters*)))))
                  ;; The variables held for that alone.
                  (cautious '())
+                 ;; (node . the nodes after it) for each variable held
+                 ;; for a call after it.
+                 (unsure '())
                  (function-p (some #'function-form-p parts))
                  (names
                    (loop for (part . later-parts) on parts
@@ -303,9 +341,21 @@ PART."
                                    ((reference-p node)
                                     (or (some (lambda (each)
                                                 (and each
-                                                     (changes-p (reference-var node)
-                                                                each)))
+                                                     (surely-changes-p
+                                                      (reference-var node)
+                                                      each)))
                                               later)
+                                        ;; A call may change a global
+                                        ;; variable: whether one of these
+                                        ;; does is known later.
+                                        (and (some (lambda (each)
+                                                     (and each
+                                                          (changes-p
+                                                           (reference-var node)
+                                                           each)))
+                                                   later)
+                                             (push (cons node (remove nil later))
+                                                   unsure))
                                         (and program-p
                                              (or function-p
                                                  (eq :global
@@ -357,21 +407,30 @@ PART."
                 (let ((binding (make-binding :vars vars :body node :form form
                                              :type (node-type node))))
                   (dolist (var vars)
-                    (when (member (var-init var) cautious)
-                      (push (list binding var (reference-var (var-init var)))
-                            (program-read-first *program*))))
+                    (cond ((member (var-init var) cautious)
+                           (push (list binding var
+                                       (reference-var (var-init var)) '())
+                                 (program-read-first *program*)))
+                          ((assoc (var-init var) unsure)
+                           (push (list binding var
+                                       (reference-var (var-init var))
+                                       (rest (assoc (var-init var) unsure)))
+                                 (program-read-first *program*)))))
                   binding)
                 node))))))
 
 (defun read-as-written ()
-  "Have each variable that was held only lest the reading of a place
-change it, and that holds a list, a structure or an array, be read where
-it is written after all. What such a variable holds can't be changed for
+  "Have each variable that was held lest the reading of a place change it,
+or lest a call after it did, and that holds a list, a structure or an
+array, be read where it is written after all, if no such call does. What such a variable holds can't be changed for
 another while it is lent to what reads the place, which the checker sees
 to, and a second variable that borrows it would only be in the way of
 what sets the place."
-  (loop for (binding var original) in (program-read-first *program*)
-        when (pointer-type-p (var-type var))
+  (loop for (binding var original later) in (program-read-first *program*)
+        when (and (pointer-type-p (var-type var))
+                  ;; One held for a call after it that does give the
+                  ;; variable something else stays held.
+                  (not (may-renew-p original later)))
           do (labels ((walk (node)
                         (cond ((and (reference-p node)
                                     (eq var (reference-var node)))

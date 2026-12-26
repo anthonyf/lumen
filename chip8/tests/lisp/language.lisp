@@ -439,6 +439,14 @@
         (incf (pk xs (lambda () (setq k (+ k 1)) k)) k)
         (car xs))))
    7)
+  ("incf of a place in a global list, by what a function gives"
+   ((defvar *xs* (list 1 2 3))
+    (declaim (inline (setf rd)))
+    (defun one () 1)
+    (defun rd (xs) (car xs))
+    (defun (setf rd) (v xs) (setf (car xs) v))
+    (defun main () (incf (rd *xs*) (one)) (incf (rd *xs*) (rd *xs*)) (car *xs*)))
+   4)
   ("incf through a parameter whose type is not written"
    ((defun one () 1)
     (defun bump (ys)
@@ -467,6 +475,11 @@
       (let ((a (make-array 4 :initial-element 1)))
         (incf (aref a (one) (one)) (one)))))
    xo-lisp:malformed-form nil "too many elements")
+  ("incf of a place in a global list by a function that gives it another"
+   ((defvar *xs* (list 1 2 3))
+    (defun swap () (setq *xs* (list 9 9)) 1)
+    (defun main () (incf (car *xs*) (swap)) (car *xs*)))
+   xo-lisp:borrow-conflict)
   ("incf of what is no place"
    ((defun one () 1)
     (defun main () (incf (one) (one))))
