@@ -10,10 +10,28 @@
   "A block has to hold an address while it is free."
   (max 2 bytes))
 
+(defun program-package-p (package)
+  "Whether PACKAGE is one a program's own names can be put in: not Lisp's
+own, nor the keywords, nor none at all."
+  (and package
+       (not (member package (list (find-package '#:common-lisp)
+                                  (find-package '#:keyword))))))
+
 (define-definer "DEFSTRUCT" (form library-p)
   (with-parts (name &rest fields) ((rest form) form)
     (unless (and name (symbolp name))
       (refuse 'malformed-form form "DEFSTRUCT takes a name, then fields."))
+    ;; What makes one and reads its fields is named after it, where its name
+    ;; is from: so that has to be somewhere a program can put names.
+    (unless (program-package-p (symbol-package name))
+      (refuse 'malformed-form form
+              "A structure can't be called ~S: ~[that is a name of Lisp's ~
+               own~;a keyword is not a name~;it is a name in no package~]. Call ~
+               it something else."
+              name
+              (cond ((null (symbol-package name)) 2)
+                    ((eq (symbol-package name) (find-package '#:keyword)) 1)
+                    (t 0))))
     (when (stringp (first fields)) (pop fields))
     (let ((info (make-struct-info :name name))
           (*definition* name)
