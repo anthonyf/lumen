@@ -619,3 +619,266 @@
       (let ((x (list 1)) (y (list 2)))
         (car (f x y x y x y x y x 1)))))
    2))
+
+;;; --- A jump out of an argument -------------------------------------------
+;;;
+;;; What was made for an argument, or for a variable of a LET, is freed if
+;;; one after it jumps away before the call or the LET is come to.
+
+(define-leak-tests
+  ("a list made for an argument is freed when the next one returns from the function"
+   ((defun k (l a) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument that is kept is freed when the next returns"
+   ((defun k (l a) (declare (owned l)) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a variable moved to an argument is freed when the next one returns"
+   ((defun k (l a) (declare (owned l)) (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1)))
+        (k (move xs) (return-from f 5))))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument of a function put in place is freed when the next returns"
+   ((declaim (inline k))
+    (defun k (l a) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument is freed when one by name after it returns"
+   ((defun k (l &key (a 0)) (+ (car l) a))
+    (defun f () (k (list 1) :a (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list a variable of a LET was given is freed when the next returns"
+   ((defun f ()
+      (let ((x (list 1))
+            (y (return-from f 5)))
+        (+ (car x) y)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for a field is freed when the next field returns"
+   ((defstruct bag
+      (items nil :type (list (unsigned-byte 8)))
+      (n 0 :type (unsigned-byte 8)))
+    (defun f ()
+      (let ((b (make-bag :items (list 1) :n (return-from f 5))))
+        (bag-n b)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument is freed when the next leaves a loop"
+   ((defun k (l a) (+ (car l) a))
+    (defun f ()
+      (let ((s 0))
+        (dotimes (j 3)
+          (setq s (+ s (k (list 1) (if (= j 1) (return 0) 2)))))
+        s))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   3)
+  ("a list made for an argument is freed whether the next returns or not"
+   ((defvar *c* 0)
+    (defun k (l a) (+ (car l) a))
+    (defun f ()
+      (setq *c* (if (= *c* 1) 0 1))
+      (k (list 1) (if (= *c* 1) (return-from f 5) 2)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (+ (f) (f))))
+        s)))
+   8))
+
+(define-run-tests
+  ("arguments are still worked out in order when a later one may return"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (l a b) (+ (* 100 (car l)) (* 10 a) b))
+    (defun f (stop)
+      (k (list (tick)) (tick) (if stop (return-from f 0) (tick))))
+    (defun main () (f nil)))
+   123))
+
+(define-leak-tests
+  ("a list made for an argument is freed when one by name after it leaves a block"
+   ((defun k (l &key (a 0)) (+ (car l) a))
+    (defun f (n) (block b (k (list 1 2) :a (if n (return-from b 7) 0))))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f t)))
+        s)))
+   7))
+
+;;; Holding the arguments before a jump changes nothing else of the call.
+(define-run-tests
+  ("a variable lent before an argument that points it elsewhere and may return"
+   ((defun k (l p a) (+ (car l) (car p) a))
+    (defun f (stop)
+      (let ((xs (list 1)) (ys (list 5)))
+        (let ((p xs))
+          (k (list 0) p (progn (setq p ys) (if stop (return-from f 0) 0))))))
+    (defun main () (f nil)))
+   1)
+  ("a number put in a list while part of it is lent, before an argument that may return"
+   ((defun k (l a) (+ (car l) a))
+    (defun f (stop)
+      (let ((xs (list 1 2)))
+        (k (cdr xs) (progn (setf (car xs) 9) (if stop (return-from f 0) 1)))))
+    (defun main () (f nil)))
+   3)
+  ("the same, of the variables of a LET"
+   ((defun f (stop)
+      (let ((xs (list 1 2)))
+        (let ((c (cdr xs))
+              (a (progn (setf (car xs) 9) (if stop (return-from f 0) 1))))
+          (+ (car c) a))))
+    (defun main () (f nil)))
+   3)
+  ("a variable given before an argument that changes it and may return"
+   ((defun k (l v a) (+ (car l) (* 10 v) a))
+    (defun f (stop)
+      (let ((v 1))
+        (k (list 1) v (if stop (return-from f 0) (setq v 5)))))
+    (defun main () (f nil)))
+   16)
+  ("an IF whose first arm may return, inside another"
+   ((defun f (a b) (+ 10 (if a (if b (return-from f 1) 2) 3)))
+    (defun main () (f t nil)))
+   12))
+
+(define-run-tests
+  ("an IF whose first arm may return and then goes on"
+   ((defun f (a b)
+      (let ((x 0))
+        (if (= a 1)
+            (progn (when (= b 1) (return-from f 9)) (setq x 1))
+            (setq x 2))
+        x))
+    (defun main () (f 1 0)))
+   1)
+  ("a list given to be changed, before an argument that may return"
+   ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2 3)))
+        (k (list 9) xs (if c (return-from f 0) 1))))
+    (defun main () (f nil)))
+   17))
+
+;;; What is lent before an argument that may return is still lent while
+;;; that argument is worked out.
+(define-refusal-tests
+  ("a list lent, and given a new value by an argument after it that may return"
+   ((defun k (z l a) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2 3)))
+        (k (list 9) xs (if c (return-from f 0) (progn (setq xs (list 5)) 1)))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs)
+  ("a list lent, and cut by a function called in an argument after it that may return"
+   ((defun k (z l a) (+ (car z) (car l) a))
+    (defun cut (l) (declare (mutable l)) (setf (cdr l) nil) 1)
+    (defun f (c)
+      (let ((xs (list 1 2 3)))
+        (k (list 9) xs (if c (return-from f 0) (cut xs)))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs)
+  ("a list given to keep without MOVE, before an argument that may return"
+   ((defun eat (z l a) (declare (owned l)) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1)))
+        (eat (list 1) xs (if c (return-from f 5) 1))))
+    (defun main () (f nil)))
+   xo-lisp:move-missing xs))
+
+(define-run-tests
+  ("a variable that borrows nothing, given to keep before an argument that points it elsewhere"
+   ((defun k (z l a) (declare (owned l)) (+ (car z) (if l (car l) 0) a))
+    (defun f (stop)
+      (let ((p '(1)))
+        (k (list 0) p (progn (setq p '(5)) (if stop (return-from f 0) 0)))))
+    (defun main () (f nil)))
+   1)
+  ("a number put in a list while part of it is lent, by an argument after one that may return"
+   ((defun k (z l a b) (+ (car z) (car l) a b))
+    (defun f (stop)
+      (let ((xs (list 1 2)))
+        (k (list 0) (cdr xs) (if stop (return-from f 0) 0) (progn (setf (car xs) 9) 1))))
+    (defun main () (f nil)))
+   3)
+  ("a list made for an argument after one that may return"
+   ((defun k (z a m) (+ (car z) a (car m)))
+    (defun f (stop) (k (list 1) (if stop (return-from f 0) 2) (list 4)))
+    (defun main () (f nil)))
+   7))
+
+(define-run-tests
+  ("a variable that borrows, given to be changed before an argument that may return"
+   ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2)))
+        (let ((p xs))
+          (k (list 9) p (if c (return-from f 0) 1)))))
+    (defun main () (f nil)))
+   17))
+
+(define-refusal-tests
+  ("the same, while another variable borrows from the list"
+   ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2)))
+        (let ((p xs) (q (cdr xs)))
+          (+ (k (list 9) p (if c (return-from f 0) 1)) (car q)))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs))
+
+;;; A variable that a later argument points further into the list is not
+;;; where the list is changed through any more.
+(define-refusal-tests
+  ("a list cut through a variable that an argument by name after it has pointed further in"
+   ((defun k (&key (l nil) (a 0))
+      (declare (type (list (unsigned-byte 8)) l) (mutable l))
+      (setf (cdr l) nil)
+      (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (let ((r (k :l p :a (progn (setq p (cdr (cdr p))) 1))))
+            (+ r (car p))))))
+    (defun main () (f)))
+   xo-lisp:borrow-conflict xs)
+  ("a list cut through a variable that an argument which may return has pointed further in"
+   ((defun k (z l a) (declare (mutable l)) (setf (cdr l) nil) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (let ((r (k (list 9) p (progn (setq p (cdr (cdr p)))
+                                        (if c (return-from f 0) 1)))))
+            (+ r (car p))))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs))
