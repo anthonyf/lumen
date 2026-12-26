@@ -991,14 +991,16 @@ given only by putting the other arguments in it."
           node)
     (and (some (lambda (label) (not (member label labels))) jumps) t)))
 
-(defun stays-p (node mode)
-  "Whether NODE can stay in the call while arguments after it are worked
-out before it: a value written out, or a variable given to be kept, which
-has to be moved or is refused. Any other variable is held with the rest,
-so that what it points to counts as lent while those after it are worked
-out, and so that it is read before any of them changes it."
+(defun stays-p (node mode later)
+  "Whether NODE can stay in the call while the arguments LATER are worked
+out before it: a value written out, or a variable given to be kept that
+none of LATER gives a new value, which has to be moved or is refused. Any
+other variable is held with the rest, so that what it points to counts as
+lent while those after it are worked out, and so that it is read before
+any of them changes it."
   (or (literal-p node) (address-p node)
-      (and (reference-p node) (owned-type-p (node-type node)) (eq mode :take))))
+      (and (reference-p node) (owned-type-p (node-type node)) (eq mode :take)
+           (steady-p node later))))
 
 (defun guard-arguments (arguments modes)
   "The arguments to use for ARGUMENTS, and the variables to bind round what
@@ -1013,10 +1015,12 @@ it made. MODES says what becomes of each."
                                 (not (reference-p argument)))))
         (let ((vars '()))
           (values
-           (loop for argument in arguments
+           (loop for (argument . later) on arguments
                  for mode in modes
-                 for at from 0
-                 collect (if (or (> at last) (stays-p argument mode))
+                 ;; Those after the jump are held too: they are worked
+                 ;; out while what the ones before them borrow is only
+                 ;; lent, as in a call that is left as it is.
+                 collect (if (stays-p argument mode later)
                              argument
                              (let ((var (make-temporary argument *fn*)))
                                ;; Read once, where it is passed on.

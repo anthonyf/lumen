@@ -815,3 +815,24 @@
         (eat (list 1) xs (if c (return-from f 5) 1))))
     (defun main () (f nil)))
    xo-lisp:move-missing xs))
+
+(define-run-tests
+  ("a variable that borrows nothing, given to keep before an argument that points it elsewhere"
+   ((defun k (z l a) (declare (owned l)) (+ (car z) (if l (car l) 0) a))
+    (defun f (stop)
+      (let ((p '(1)))
+        (k (list 0) p (progn (setq p '(5)) (if stop (return-from f 0) 0)))))
+    (defun main () (f nil)))
+   1)
+  ("a number put in a list while part of it is lent, by an argument after one that may return"
+   ((defun k (z l a b) (+ (car z) (car l) a b))
+    (defun f (stop)
+      (let ((xs (list 1 2)))
+        (k (list 0) (cdr xs) (if stop (return-from f 0) 0) (progn (setf (car xs) 9) 1))))
+    (defun main () (f nil)))
+   3)
+  ("a list made for an argument after one that may return"
+   ((defun k (z a m) (+ (car z) a (car m)))
+    (defun f (stop) (k (list 1) (if stop (return-from f 0) 2) (list 4)))
+    (defun main () (f nil)))
+   7))
