@@ -15,8 +15,15 @@
   (types (make-hash-table :test #'eq))        ; name -> function of the arguments
   (structs (make-hash-table :test #'eq))      ; name -> STRUCT-INFO
   (setters (make-hash-table :test #'eq))      ; name -> function of (place value)
+  (readers (make-hash-table :test #'eq))      ; names a DEFSTRUCT made, which
+                                              ; are functions, though macros here
+  (inherited (make-hash-table :test #'eq))    ; a function type declared to give
+                                              ; nothing -> what the function it
+                                              ; is of was declared to give before
   (data '())                                  ; (label . bytes), last first
   (routines (make-hash-table :test #'equal))  ; routines made for this program
+  (taken '())                                 ; (FN . number): functions kept as values
+  (dispatchers '())                           ; (type FN form): see FUNCALL
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
@@ -168,6 +175,10 @@ are not in scope by name, but which a function it was given may use.")
 (defvar *blocks* '()
   "The blocks in scope: (name result-VAR label used-p VARS-outside).")
 (defvar *inlining* '() "The inline functions being put in place.")
+(defvar *function-types* '()
+  "(name . type) for those of *FUNCTION-VALUES* whose type the inline
+function declares. A LAMBDA is held to it where it is put in place.")
+
 (defvar *function-values* '()
   "The parameters of the inline function being put in place that were given
 a function: (name target vars tags blocks function-values inlining). TARGET

@@ -113,14 +113,14 @@
                                       ,@body))
                                    (t `((= ,value ,keys) ,@body))))))))
 
-(define-macro 1+ (n) `(+ ,n 1))
-(define-macro 1- (n) `(- ,n 1))
-(define-macro zerop (n) `(= ,n 0))
-(define-macro plusp (n) `(> ,n 0))
-(define-macro minusp (n) `(< ,n 0))
-(define-macro evenp (n) `(= 0 (logand ,n 1)))
-(define-macro oddp (n) `(= 1 (logand ,n 1)))
-(define-macro null (thing) `(not ,thing))
+(define-function-macro 1+ (n) `(+ ,n 1))
+(define-function-macro 1- (n) `(- ,n 1))
+(define-function-macro zerop (n) `(= ,n 0))
+(define-function-macro plusp (n) `(> ,n 0))
+(define-function-macro minusp (n) `(< ,n 0))
+(define-function-macro evenp (n) `(= 0 (logand ,n 1)))
+(define-function-macro oddp (n) `(= 1 (logand ,n 1)))
+(define-function-macro null (thing) `(not ,thing))
 
 ;;; --- Places -------------------------------------------------------------
 

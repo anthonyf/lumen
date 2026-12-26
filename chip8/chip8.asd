@@ -52,6 +52,7 @@ a window, and checks what they leave."
                (:file "data")
                (:file "machine")
                (:file "malformed")
+               (:file "functions")
                (:file "programs")
                (:static-file "roms.sexp"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))

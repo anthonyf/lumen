@@ -36,6 +36,7 @@
       (flet ((name-of (control &rest arguments)
                (intern (apply #'format nil control arguments) (symbol-package name))))
         ;; The constructor takes each field by name.
+        (setf (gethash (name-of "MAKE-~A" name) (program-readers *program*)) t)
         (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))
               (lambda (whole)
                 (let ((given (rest whole)))
@@ -61,6 +62,7 @@
         (dolist (field (struct-info-fields info))
           (let ((reader (name-of "~A-~A" name (first field)))
                 (field-name (first field)))
+            (setf (gethash reader (program-readers *program*)) t)
             (setf (gethash reader (program-macros *program*))
                   (lambda (whole)
                     (unless (= 2 (length whole))
@@ -208,11 +210,12 @@ where %POINT last pointed."
 (defun array-bytes (type)
   (* (third type) (type-size (second type))))
 
-(define-special "MAKE-ARRAY" (form context)
+(define-special-function "MAKE-ARRAY" (form context)
   (with-parts (size &key (initial-element 0) element-type) ((rest form) form)
-    (let ((size (if (and (consp size) (named-p (first size) "QUOTE"))
-                    (second size)
-                    size)))
+    (let ((size (let ((size (as-given size)))
+                  (if (and (consp size) (named-p (first size) "QUOTE"))
+                      (second size)
+                      size))))
       (when (consp size) (setf size (first size)))
       (let ((count (constant-form-value size form))
             (element (if element-type
@@ -315,10 +318,25 @@ where %POINT last pointed."
 
 (define-setter aref (array index) (value) `(%set-aref ,array ,index ,value))
 
-(define-special "ARRAY-LENGTH" (form context)
-  (with-parts (array) ((rest form) form)
-    (let ((count (third (array-of (convert array)))))
-      (constant count (make-integer-tvar count) form))))
+;;; How long an array is, is in its type, and the array itself is not
+;;; looked at. It is a function all the same: its argument is worked out,
+;;; for whatever that does. Where the argument is only a name there is
+;;; nothing to work out, and the length is a number known when the program
+;;; is compiled.
+(define-primitive "ARRAY-LENGTH" (1)
+  :typer (lambda (node)
+           (let ((count (third (array-of (first (primitive-arguments node))))))
+             (setf (node-type node) (make-integer-tvar count))))
+  :teller (lambda (node)
+            (let ((array (first (primitive-arguments node))))
+              (if (typep array '(or literal address reference))
+                  (values (third (array-of array)) t)
+                  (values nil nil))))
+  :generator (lambda (node)
+               (let ((array (first (primitive-arguments node))))
+                 (gen-effect array)
+                 (load-constant (third (array-of array)) (node-size node))))
+  :pure-p t)
 
 (defmethod free-forms-of ((kind (eql :array)) type name)
   (let ((size (block-size (array-bytes type))))
@@ -383,18 +401,34 @@ planes."
 ;;; until the whole program has been looked at: a parameter's is found from
 ;;; what it is called with. So these are worked out when they are asked for.
 
+;;; They are functions all the same: an argument that is more than a name
+;;; is worked out, for whatever that does.
+
+(defun sprite-type-of (node)
+  "The type of the sprite that NODE, a call of one of these, is given, or
+NIL if it isn't known to be one."
+  (let ((type (prune (node-type (first (primitive-arguments node))))))
+    (and (consp type) (eq (first type) :sprite) type)))
+
 (defun sprite-teller (function)
   (lambda (node)
-    (let ((type (prune (node-type (first (primitive-arguments node))))))
-      (if (and (consp type) (eq (first type) :sprite))
+    (let ((type (sprite-type-of node)))
+      (if (and type
+               (typep (first (primitive-arguments node))
+                      '(or literal address reference)))
           (values (funcall function type) t)
           (values nil nil)))))
 
-(defun sprite-kind-unknown (node)
-  (refuse 'not-constant (node-form node)
-          "What kind of sprite this is isn't known: it is ~A. Say its type, ~
-           as in (declare (type (sprite 8) name))."
-          (type-words (node-type (first (primitive-arguments node))))))
+(defun sprite-generator (function)
+  (lambda (node)
+    (let ((type (sprite-type-of node)))
+      (unless type
+        (refuse 'not-constant (node-form node)
+                "What kind of sprite this is isn't known: it is ~A. Say its ~
+                 type, as in (declare (type (sprite 8) name))."
+                (type-words (node-type (first (primitive-arguments node))))))
+      (gen-effect (first (primitive-arguments node)))
+      (load-constant (funcall function type) (node-size node)))))
 
 (defmacro define-sprite-tellers (&body rows)
   "Each of ROWS is (name type function): a primitive that tells something
@@ -404,7 +438,7 @@ of a sprite, of TYPE, which FUNCTION reads from the sprite's own type."
              collect `(define-primitive ,name (1)
                         :typer (lambda (node) (setf (node-type node) ,type))
                         :teller (sprite-teller ,function)
-                        :generator #'sprite-kind-unknown
+                        :generator (sprite-generator ,function)
                         :pure-p t))))
 
 (define-sprite-tellers

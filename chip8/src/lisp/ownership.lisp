@@ -237,6 +237,15 @@ to a function that may change that variable. FNS are all the functions."
         ;; to borrow may yet turn out to own, and what is given this has to
         ;; own in any case. It is looked at again after.
         (*working* :fresh)
+        ((and (consp form) (eq (first form) *choose*))
+         (let ((*definition* nil))
+           (refuse 'move-missing form
+                   "These functions are kept as values of one type, and so ~
+                    may be called through one: ~{~A~^, ~}. Some give back ~
+                    something new, which whoever calls would have to free, ~
+                    and others give back part of what they were lent, which ~
+                    it must not. Make them all do the same."
+                   (chosen-among form))))
         (t (refuse 'move-missing form
                    "One branch here owns its value and the other only borrows ~
                     one, so there is no saying whether it is to be freed. Make ~
