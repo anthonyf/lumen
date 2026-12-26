@@ -1981,6 +1981,37 @@ test is adding a line:
 - **A type that can own itself**, such as a tree: it is refused.
 - **Division of numbers with a sign.**
 
+### Right programs that are refused
+
+**Decided.** A program that would give another answer here than in Common
+Lisp is refused, and never run to give the wrong one. But a refusal of a
+program that is right is the compiler's shortcoming and not the
+program's, and it is listed here until it is lifted, with what it is
+refused for and what would lift it. A refusal that is added goes on this
+list, or it is of a program that is wrong.
+
+A closure copies the numbers it captures, and a copy and the variable can
+come apart. Every program refused with `changed-capture` is right in
+Common Lisp. Where the closure can't outlast the function that made it,
+there is no need of a copy: the closure can use the variable itself, which
+has one place for the whole run, and nothing that is owned or freed
+changes.
+
+| What is refused | Is the copy needed | What lifts it |
+|---|---|---|
+| A closure given straight to a call, that changes a number used outside afterwards, or uses one given a new value afterwards | No | A closure that is lent uses the variable itself: the next thing to be built |
+| The same of a closure kept in a variable that never leaves the function, a loop's included | No | A closure that stays in its function uses the variable itself: built after that |
+| The same of a closure that leaves the function: given back, or put in a global variable or a structure that outlasts it | Yes | A place on the heap that the function and the closure both hold. One value has one owner, so this is put off; a global variable does in its place |
+| A number that two closures capture and one changes, whatever the order they are made and used in | Only where one of them leaves the function | The two rows above lift most of it |
+
+And these, which are steps not yet built and not a copy in the wrong
+place:
+
+- A closure that captures a list, a structure or an array, or a function.
+- A plain function put where a closure can be.
+- A `lambda` that uses a variable from two `lambda`s out.
+- A `funcall` of what a call gives back, with no type written for it.
+
 ### Where it differs from the design, or adds to it
 
 These were settled in the building, and none has been agreed:
