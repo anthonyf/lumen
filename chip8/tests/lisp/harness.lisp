@@ -485,7 +485,10 @@ declared of owning is passed over."
                     (eval form)))
                (error (condition) (list :signals (princ-to-string condition)))
                #+sbcl (sb-ext:timeout () (list :never-ends))
-               (storage-condition () (list :exhausted)))))
+               (storage-condition () (list :exhausted))
+               ;; What is serious and no error is told as an error is.
+               (serious-condition (condition)
+                 (list :signals (princ-to-string condition))))))
       (delete-package package))))
 
 (defparameter *catalog-keys*
@@ -566,7 +569,18 @@ to see that it is so."
                                      when (member key keys) collect key)))
                   (unless (and (evenp (length keys))
                                (loop for (key . more) on keys by #'cddr
-                                     never (member key (rest more)))
+                                     never (loop for other in (rest more) by #'cddr
+                                                 thereis (eq key other)))
+                               ;; A reason is said, and is not NIL.
+                               (every (lambda (key)
+                                        (or (eq key :right) (getf keys key)))
+                                      reasons)
+                               ;; Only what is wrong is put right, and
+                               ;; only what is refused need not be.
+                               (or (not (member :lifts keys))
+                                   (member :right keys)
+                                   (member :lisp-gives keys)
+                                   (getf keys :lisp-signals))
                                (if (member :refused keys)
                                    (and (not (member :gives keys))
                                         (= 1 (length reasons))
