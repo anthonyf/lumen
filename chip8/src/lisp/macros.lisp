@@ -229,16 +229,24 @@ setter of the language or of the program takes. NIL if it is neither."
                   place)))))
 
 (defun changes-p (var node)
-  "Whether running NODE could leave VAR holding something else: by giving
-it a new value, or by popping the list it holds."
+  "Whether VAR has to be read before NODE is run, to be read as it was:
+NODE could give it a new value, or pop the list it holds, or it makes a
+closure that changes its own copy of VAR, which is only let do so where
+VAR is not read afterwards."
   (or (assigns-p var node)
-      (contains-p (lambda (each)
-                    (and (primitive-p each)
-                         (equal "%POP" (primitive-name each))
-                         (let ((place (first (primitive-arguments each))))
-                           (and (reference-p place)
-                                (eq var (reference-var place))))))
-                  node)))
+      (contains-p
+       (lambda (each)
+         (and (primitive-p each)
+              (cond ((equal "%POP" (primitive-name each))
+                     (let ((place (first (primitive-arguments each))))
+                       (and (reference-p place)
+                            (eq var (reference-var place)))))
+                    ((equal "%CLOSURE" (primitive-name each))
+                     (some (lambda (captured)
+                             (and (eq var (captured-var captured))
+                                  (captured-changed captured)))
+                           (closure-captures (primitive-data each)))))))
+       node)))
 
 (defun held-part (part node)
   "A variable to hold what NODE gives, which PART was converted to: a part
@@ -262,6 +270,12 @@ PART."
                                 (list by)))
                  (nodes (loop for part in parts
                               collect (and (not (written-out-p part))
+                                           ;; Nothing is done to get a
+                                           ;; function written out, so it
+                                           ;; stays where it is written: a
+                                           ;; function put in place can
+                                           ;; then put it in place too.
+                                           (not (function-form-p part))
                                            (convert part))))
                  (vars '())
                  (names
