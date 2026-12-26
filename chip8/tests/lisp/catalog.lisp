@@ -2,15 +2,18 @@
 ;;;; refuse: one small program for each situation, with what becomes of it
 ;;;; and why.
 ;;;;
-;;;; An entry is one of four things. It is accepted, and gives what Common
-;;;; Lisp gives. Or it is refused and has to be: run, it would read or free
-;;;; what is gone, or it is wrong in Common Lisp too. Or it is refused and
-;;;; need not be: nothing would go wrong, and the entry says what Common
-;;;; Lisp gives and what would let the compiler take it. Or it is accepted
-;;;; and gives another answer than Common Lisp, which is a mistake that is
-;;;; kept here until it is put right.
+;;;; An entry is accepted, and gives what Common Lisp gives. Or it is
+;;;; refused and has to be: run, it would read or free what is gone, or
+;;;; give another answer than Common Lisp, or it is wrong in Common Lisp
+;;;; too. Or it is refused by a rule of the language. Or it is refused and
+;;;; need not be: nothing would go wrong, and the entry says what would let
+;;;; the compiler take it. Or it is accepted and does not do what Common
+;;;; Lisp does, which is a mistake kept here until it is put right.
 ;;;;
-;;;; What an entry says Common Lisp gives is checked: the program is run as
+;;;; A variable that is moved from holds nothing after: it is NIL. So what
+;;;; goes wrong after a move is the answer, and not the heap.
+;;;;
+;;;; What an entry says of Common Lisp is checked: the program is run as
 ;;;; Common Lisp, by the Lisp that runs the tests. (xo-lisp/tests:catalog)
 ;;;; prints the catalogue.
 ;;;;
@@ -19,6 +22,7 @@
 (in-package #:xo-lisp/tests)
 
 (tests-of "catalog")
+(setf *catalog* '())
 
 (define-catalog "One owner"
   ("a list is bound, read, and freed where its LET ends"
@@ -34,7 +38,8 @@
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main () (let ((xs (list 4 5))) (keep (move xs)) (car xs))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "What keeps the list may free it, and XS would point at what is gone.")
+   :differs "XS holds nothing after the move, and the first of nothing is 0."
+   :lisp-gives 4)
   ("a variable moved, given a new list, and used"
    ((defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
@@ -45,20 +50,23 @@
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main () (let ((xs (list 4 5))) (keep xs) 1)))
    :refused xo-lisp:move-missing :about xs
-   :right 1 :lifts "nothing: a list that is given up is to be seen to be, where it is")
+   :decided "A list that is given up is to be seen to be, where it is: MOVE is written."
+   :lisp-gives 1)
   ("a list moved twice"
    ((defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
-    (defun main () (let ((xs (list 4 5))) (keep (move xs)) (keep (move xs)) 1)))
+    (defun main () (let ((xs (list 4 5))) (keep (move xs)) (keep (move xs)) (car *kept*))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "Two would own the one list, and each would free it.")
+   :differs "The second time XS holds nothing, and that is what would be kept."
+   :lisp-gives 4)
   ("a list moved down one arm of an IF, and used after"
    ((defvar *n* 1) (defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main ()
       (let ((xs (list 4 5))) (when (= *n* 2) (keep (move xs))) (car xs))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "Down the arm that moves it, XS would point at what may be gone.")
+   :differs "Down the arm that moves it, XS holds nothing after."
+   :lisp-gives 4)
   ("a list moved down one arm, and freed down the other"
    ((defvar *n* 1) (defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
@@ -76,9 +84,10 @@
   ("a list moved in a loop"
    ((defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
-    (defun main () (let ((xs (list 4 5))) (dotimes (i 2) (keep (move xs))) 1)))
+    (defun main () (let ((xs (list 4 5))) (dotimes (i 2) (keep (move xs))) (car *kept*))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "The second time round, what was given up would be given again.")
+   :differs "The second time round XS holds nothing, and that is what would be kept."
+   :lisp-gives 4)
   ("a list moved in a loop, and given anew each time round"
    ((defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
@@ -91,7 +100,8 @@
   ("a list moved to another variable, and the first one read"
    (let ((xs (list 1 2))) (let ((ys (move xs))) (+ (car xs) (car ys))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "XS holds nothing after the move. Without MOVE, YS borrows, and both can be read.")
+   :differs "XS holds nothing after the move. Without MOVE, YS borrows, and both can be read."
+   :lisp-gives 2)
   ("a list given back by the function that made it"
    ((defun make () (list 6 7)) (defun main () (let ((xs (make))) (car xs))))
    :gives 6)
@@ -114,7 +124,26 @@
       (setq *g* (list 3 4))
       (let ((xs (move *g*))) (+ (car xs) (rd)))))
    :gives 3 :lisp-gives 6
-   :lifts "a call counting as a use of each global variable the function called reads"))
+   :lifts "a call counting as a use of each global variable the function called reads or changes")
+  ("a list given anew at the top of a loop, and moved after, each time round"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs nil)) (dotimes (i 2) (setq xs (list i)) (keep (move xs))) (car *kept*))))
+   :refused xo-lisp:used-after-move :about xs
+   :right 1 :lifts "following the loop round: the variable is given a new list before every move")
+  ("a new cell put before a list that a variable still owns"
+   (let ((xs (list 1 2))) (let ((ys (cons 0 xs))) (+ (car ys) (car xs))))
+   :refused xo-lisp:move-missing :about xs
+   :unsafe "Two would own the cells of XS, and each would free them.")
+  ("a list made its own tail"
+   (let ((xs (list 1 2))) (setf (cdr xs) xs) (car (cdr xs)))
+   :refused xo-lisp:move-missing :about xs
+   :unsafe "The list would go round, and freeing it would never end.")
+  ("a variable that owns a list given the list's own tail"
+   (let ((xs (list 1 2 3))) (setq xs (cdr xs)) (car xs))
+   :refused xo-lisp:borrow-outlives
+   :right 2 :lifts "a variable given part of its own list freeing only the cells before that part, as POP does for one"))
 
 (define-catalog "Lending"
   ("a list lent to a function, and used after"
@@ -131,7 +160,8 @@
   ("a list changed by a function that does not say so"
    ((defun zero (xs) (setf (car xs) 0)) (defun main () (let ((xs (list 4 5))) (zero xs) (car xs))))
    :refused xo-lisp:borrow-conflict :about xs
-   :right 0 :lifts "nothing: a function that changes what it is lent is to say so")
+   :decided "A function that changes what it is lent is to say so."
+   :lisp-gives 0)
   ("a list lent twice to one call, once to be changed"
    ((defun copy1 (a b) (declare (mutable a)) (setf (car a) (car b)))
     (defun main () (let ((xs (list 4 5))) (copy1 xs xs) (car xs))))
@@ -222,7 +252,29 @@
       (setq *g* (list 1 2))
       (when (= 0 (find1 5)) (push 5 *g*))
       (car *g*)))
-   :gives 5))
+   :gives 5)
+  ("a list popped while a variable points past its first cell"
+   (let ((xs (list 1 2 3))) (let ((tail (cdr xs))) (pop xs) (car tail)))
+   :refused xo-lisp:borrow-conflict :about xs
+   :right 2 :lifts "a POP counting as the freeing of the first cell alone: a borrower that points past it is left whole")
+  ("the second cell of a list cut out, by giving the first the tail of the second"
+   (let ((xs (list 1 2 3))) (setf (cdr xs) (cdr (cdr xs))) (car (cdr xs)))
+   :refused xo-lisp:borrow-outlives
+   :unsafe "The old tail is freed whole, the third cell with it, and the list would keep that cell: it is read when gone, and freed twice.")
+  ("a number put in a list inside a DOLIST over it"
+   (let ((xs (list 1 2 3)) (s 0))
+     (dolist (x xs) (setf (car xs) (+ x 1)) (setq s (+ s x)))
+     (+ s (car xs)))
+   :refused xo-lisp:borrow-conflict :about xs
+   :right 10 :lifts "telling a number put in a list from a change to which cells it has")
+  ("a list of lists popped while a variable points at the list it held first"
+   (let ((xss (list (list 1) (list 2)))) (let ((in (car xss))) (pop xss) (car in)))
+   :refused xo-lisp:borrow-conflict :about xss
+   :unsafe "The cell popped owns the inner list, which is freed with it, and IN points at it.")
+  ("a number put in a list that has been popped empty"
+   (let ((xs (list 1)) (ys (list 2))) (pop xs) (setf (car xs) 5) (pop ys) (car ys))
+   :gives 5 :lisp-signals t
+   :lifts "a check as the program runs that a list changed is not empty: see Nothing undefined when a program runs, on the roadmap"))
 
 (define-catalog "A borrow that would outlast what it borrows"
   ("part of a list given back from the LET that owns the list"
@@ -232,7 +284,7 @@
   ("part of a list that nothing owns"
    (car (cdr (list 1 2 3)))
    :refused xo-lisp:borrow-outlives
-   :right 2 :lifts "freeing a list made for one form after the whole form, where only a number comes out of it")
+   :right 2 :lifts "freeing a list made for one form after the whole form, where only a number comes out of it: as the code is made now, it is freed before it is read")
   ("a number out of a list that nothing owns"
    (car (list 7 8))
    :gives 7)
@@ -288,7 +340,13 @@
    :gives 3)
   ("numbers pushed on a global list in a loop"
    ((defvar *g* nil) (defun main () (dotimes (i 3) (push i *g*)) (car *g*)))
-   :gives 2))
+   :gives 2)
+  ("a global variable moved out of by a function, and read after the call"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main () (setq *g* (list 3 4)) (stash) (car *g*)))
+   :gives 0 :lisp-gives 3
+   :lifts "a call counting as a move of each global variable the function called moves out of and leaves empty"))
 
 (define-catalog "Leaving early"
   ("a block left early, inside the LET that owns a list"
@@ -338,7 +396,8 @@
       (let ((xs (list 1 2)))
         (let ((b (make-bag :items (move xs)))) (+ (car (bag-items b)) (car xs))))))
    :refused xo-lisp:used-after-move :about xs
-   :unsafe "XS holds nothing after the move: the structure owns the list.")
+   :differs "XS holds nothing after the move: the structure owns the list."
+   :lisp-gives 2)
   ("a field's list held while the field is given a new one"
    ((defstruct bag (items nil :type list))
     (defun main ()
@@ -348,7 +407,14 @@
    :unsafe "The old list is freed, and P points at it.")
   ("an array of numbers, changed and read"
    (let ((a (make-array 3 :initial-element 2))) (setf (aref a 1) 5) (+ (aref a 0) (aref a 1)))
-   :gives 7))
+   :gives 7)
+  ("one field's list held while another field is given a new one"
+   ((defstruct two (a nil :type list) (b nil :type list))
+    (defun main ()
+      (let ((s (make-two :a (list 1) :b (list 2))))
+        (let ((p (two-a s))) (setf (two-b s) (list 9)) (+ (car p) (car (two-b s)))))))
+   :refused xo-lisp:borrow-conflict :about s
+   :right 10 :lifts "a borrow of one field that leaves the other fields free to be changed"))
 
 (define-catalog "Types"
   ("a number where a list is wanted"
@@ -382,21 +448,22 @@
    :refused xo-lisp:type-mismatch
    :wrong "An SZ is no PT.")
   ("a list of numbers given a list to hold"
-   (let ((xs (list 1 2))) (push (list 1) xs) 0)
+   (let ((xs (list 1 2))) (push (list 7) xs) (car (car xs)))
    :refused xo-lisp:type-mismatch
-   :right 0 :lifts "types that have others within them: a place that holds a number or a list")
+   :right 7 :lifts "a place that holds a number or a list, with something kept as the program runs to say which: what is freed goes by the type so far")
   ("a variable given a number, and then a list"
-   (let ((x 1)) (setq x (list 1)) 0)
+   (let ((x 1)) (setq x (list 4)) (car x))
    :refused xo-lisp:type-mismatch
-   :right 0 :lifts "types that have others within them: a place that holds a number or a list")
+   :right 4 :lifts "giving the variable a type for each stretch between one SETQ and the next")
   ("an IF that is a number down one arm and a list down the other"
-   ((defvar *n* 1) (defun main () (let ((x (if (= *n* 1) 5 (list 1)))) 0)))
+   ((defvar *n* 1) (defun main () (let ((x (if (= *n* 1) 5 (list 1)))) (if (listp x) 0 x))))
    :refused xo-lisp:type-mismatch
-   :right 0 :lifts "types that have others within them: a place that holds a number or a list")
+   :right 5 :lifts "a place that holds a number or a list, with something kept as the program runs to say which: what is freed goes by the type so far")
   ("a function that waits on itself"
    ((defun down (n) (if (= n 0) 0 (+ 1 (down (- n 1))))) (defun main () (down 3)))
    :refused xo-lisp:recursion :about down
-   :right 3 :lifts "nothing: every variable has one place, so a function can't be entered while it waits")
+   :decided "Every variable has one place, so a function can't be entered while it waits."
+   :lisp-gives 3)
   ("a function that calls itself as its last thing"
    ((defun down (n acc) (if (= n 0) acc (down (- n 1) (+ acc 2)))) (defun main () (down 3 0)))
    :gives 6))
