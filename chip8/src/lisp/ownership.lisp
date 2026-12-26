@@ -489,10 +489,11 @@ or from a place where the state was MOVED and SURELY."
 
 (defun through-of (var)
   "The variables that what VAR points to is changed through: VAR, and if
-the compiler made VAR to hold an argument that is a variable, that one,
-which is still the borrower the program wrote."
+the compiler made VAR to hold an argument that is a variable which nothing
+after it in the call points elsewhere, that one too. It is still the
+borrower the program wrote, and points where VAR does."
   (let ((init (var-init var)))
-    (if (and (get (var-name var) 'passed-on) init (reference-p init))
+    (if (and (get (var-name var) 'same-as-written) init (reference-p init))
         (list var (reference-var init))
         (list var))))
 
@@ -1035,6 +1036,12 @@ it made. MODES says what becomes of each."
                              (let ((var (make-temporary argument *fn*)))
                                ;; Read once, where it is passed on.
                                (setf (get (var-name var) 'passed-on) t)
+                               ;; A variable that no later argument gives
+                               ;; a new value still points where this
+                               ;; does when the call is made.
+                               (when (and (reference-p argument)
+                                          (steady-p argument later))
+                                 (setf (get (var-name var) 'same-as-written) t))
                                (push var vars)
                                (if (and (eq mode :take)
                                         (owned-type-p (node-type argument)))

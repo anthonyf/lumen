@@ -856,3 +856,29 @@
           (+ (k (list 9) p (if c (return-from f 0) 1)) (car q)))))
     (defun main () (f nil)))
    xo-lisp:borrow-conflict xs))
+
+;;; A variable that a later argument points further into the list is not
+;;; where the list is changed through any more.
+(define-refusal-tests
+  ("a list cut through a variable that an argument by name after it has pointed further in"
+   ((defun k (&key (l nil) (a 0))
+      (declare (type (list (unsigned-byte 8)) l) (mutable l))
+      (setf (cdr l) nil)
+      (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (let ((r (k :l p :a (progn (setq p (cdr (cdr p))) 1))))
+            (+ r (car p))))))
+    (defun main () (f)))
+   xo-lisp:borrow-conflict xs)
+  ("a list cut through a variable that an argument which may return has pointed further in"
+   ((defun k (z l a) (declare (mutable l)) (setf (cdr l) nil) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (let ((r (k (list 9) p (progn (setq p (cdr (cdr p)))
+                                        (if c (return-from f 0) 1)))))
+            (+ r (car p))))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs))
