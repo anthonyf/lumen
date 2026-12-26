@@ -459,6 +459,7 @@ or from a place where the state was MOVED and SURELY."
         ;; A lent parameter stands for what it was lent, and is no
         ;; borrower of itself.
         (when (and (not (eq borrower except))
+                   (not (and (consp except) (member borrower except)))
                    (not (member borrower *given-on*))
                    ;; unless it has been pointed somewhere since, which may
                    ;; be further into the same thing
@@ -486,12 +487,22 @@ or from a place where the state was MOVED and SURELY."
                        this still borrows from it. Do it after that block."
                       (var-name var) what :about (var-name var)))))))))
 
+(defun through-of (var)
+  "The variables that what VAR points to is changed through: VAR, and if
+the compiler made VAR to hold an argument that is a variable which nothing
+after it in the call points elsewhere, that one too. It is still the
+borrower the program wrote, and points where VAR does."
+  (let ((init (var-init var)))
+    (if (and (get (var-name var) 'same-as-written) init (reference-p init))
+        (list var (reference-var init))
+        (list var))))
+
 (defun check-mutable (node &optional harmless)
   "Refuse if what NODE points to can't be changed here. If HARMLESS is true,
 the change frees nothing: a number is put in the place of a number. If it
 is :GIVEN, NODE is given to a function to change, and what that does to a
 global variable or a parameter is noted where the call is."
-  (let ((through (and (reference-p node) (reference-var node))))
+  (let ((through (and (reference-p node) (through-of (reference-var node)))))
     (dolist (root (roots-of node))
       (unless (eq root :dead)
         (when (and (eq (var-kind root) :parameter)
@@ -819,14 +830,17 @@ given only by putting the other arguments in it."
                                      (owned-type-p (var-type var))))
                             :take
                             :borrow))))
-         (unless (eq :owner (var-class var))
-           (setf held (union (remove :dead (roots-of (var-init var))) held))))
+         ;; What a variable owns is its own from here: if what a later
+         ;; one is given jumps away, the jump frees it. What one borrows
+         ;; is only held, until they are all in scope.
+         (if (eq :owner (var-class var))
+             (progn (push var owners)
+                    (push (list :owner var) *scope*))
+             (setf held (union (remove :dead (roots-of (var-init var))) held))))
        (dolist (var (binding-vars node))
          (let ((class (var-class var)))
-           (cond ((eq class :owner)
-                  (push var owners)
-                  (push (list :owner var) *scope*))
-                 (class (push (list :borrow var) *scope*)))))
+           (when (and class (not (eq class :owner)))
+             (push (list :borrow var) *scope*))))
        (setf (binding-body node) (visit (binding-body node) mode))
        (setf *scope* scope)
        (finish-binding node (nreverse owners))))
@@ -967,6 +981,109 @@ given only by putting the other arguments in it."
           body)
     table))
 
+;;; --- A jump out of an argument -------------------------------------------
+;;;
+;;; The arguments of a call are worked out one after another. If one of
+;;; them jumps away, by RETURN-FROM or GO, what those before it made has to
+;;; be freed, and it can be only if a variable owns it. So before anything
+;;; is checked, each such call is put in a LET that holds what comes before
+;;; the jump, and the jumping argument too, in the order written. A LET's
+;;; variables own what they are given from where each is given it, so the
+;;; jump frees them. A call that nothing jumps out of is left as it is.
+
+(defun jumps-out-p (node)
+  "Whether a jump in NODE goes to somewhere outside NODE."
+  (let ((labels '()) (jumps '()))
+    (walk (lambda (each)
+            (typecase each
+              (tags (dolist (item (tags-items each))
+                      (unless (node-p item) (push item labels))))
+              (jump (push (jump-label each) jumps))))
+          node)
+    (and (some (lambda (label) (not (member label labels))) jumps) t)))
+
+(defun stays-p (node mode later)
+  "Whether NODE can stay in the call while the arguments LATER are worked
+out before it: a value written out, or a variable given to be kept that
+none of LATER gives a new value, which has to be moved or is refused. Any
+other variable is held with the rest, so that what it points to counts as
+lent while those after it are worked out, and so that it is read before
+any of them changes it."
+  (or (literal-p node) (address-p node)
+      (and (reference-p node) (owned-type-p (node-type node)) (eq mode :take)
+           (steady-p node later))))
+
+(defun guard-arguments (arguments modes)
+  "The arguments to use for ARGUMENTS, and the variables to bind round what
+they are given to, if a jump out of one of them could leave what one before
+it made. MODES says what becomes of each."
+  (let ((last (position-if #'jumps-out-p arguments :from-end t)))
+    (if (and last
+             (loop for argument in arguments
+                   repeat last
+                   thereis (and (owned-type-p (node-type argument))
+                                (not (literal-p argument))
+                                (not (reference-p argument)))))
+        (let ((vars '()))
+          (values
+           (loop for (argument . later) on arguments
+                 for mode in modes
+                 ;; Those after the jump are held too: they are worked
+                 ;; out while what the ones before them borrow is only
+                 ;; lent, as in a call that is left as it is.
+                 collect (if (stays-p argument mode later)
+                             argument
+                             (let ((var (make-temporary argument *fn*)))
+                               ;; Read once, where it is passed on.
+                               (setf (get (var-name var) 'passed-on) t)
+                               ;; A variable that no later argument gives
+                               ;; a new value still points where this
+                               ;; does when the call is made.
+                               (when (and (reference-p argument)
+                                          (steady-p argument later))
+                                 (setf (get (var-name var) 'same-as-written) t))
+                               (push var vars)
+                               (if (and (eq mode :take)
+                                        (owned-type-p (node-type argument)))
+                                   (make-moved :var var :implicit-p t
+                                               :type (node-type argument)
+                                               :form (node-form argument))
+                                   (reference-to var (node-form argument))))))
+           (nreverse vars)))
+        (values arguments '()))))
+
+(defun bind-round (vars node)
+  "NODE inside a LET of VARS, if there are any."
+  (if vars
+      (make-binding :vars vars :body node
+                    :type (node-type node) :form (node-form node))
+      node))
+
+(defun guard-jumps (node)
+  "NODE, with what comes before a jump out of an argument held by a
+variable, which the jump frees."
+  (map-children #'guard-jumps node)
+  (typecase node
+    (call
+     (multiple-value-bind (arguments vars)
+         (guard-arguments (call-arguments node)
+                          (mapcar #'parameter-mode (fn-parameters (call-fn node))))
+       (setf (call-arguments node) arguments)
+       (bind-round vars node)))
+    (primitive
+     (let ((takes (primitive-info-takes (primitive-info (primitive-name node)))))
+       (if (equal takes '(:pop))
+           node
+           (multiple-value-bind (arguments vars)
+               (guard-arguments
+                (primitive-arguments node)
+                (loop for nil in (primitive-arguments node)
+                      for at from 0
+                      collect (or (nth at takes) (first (last takes)) :borrow)))
+             (setf (primitive-arguments node) arguments)
+             (bind-round vars node)))))
+    (t node)))
+
 (defun check-ownership (fn)
   "Check FN's body, put the freeing in it, and note what kind of value FN
 gives back."
@@ -977,7 +1094,9 @@ gives back."
            (*working* nil)
            (*definition* (fn-name fn))
            (*place* (fn-place fn))
-           (*sources* (progn (give-values fn) (collect-sources (fn-body fn))))
+           (*sources* (progn (setf (fn-body fn) (guard-jumps (fn-body fn)))
+                             (give-values fn)
+                             (collect-sources (fn-body fn))))
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
