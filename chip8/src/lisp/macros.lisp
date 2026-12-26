@@ -183,5 +183,85 @@ arguments and the value, which gives the form that sets it.")
         `(progn ,@(loop for (place value) on pairs by #'cddr
                         collect `(setf ,place ,value))))))
 
-(define-macro incf (place &optional (by 1)) `(setf ,place (+ ,place ,by)))
-(define-macro decf (place &optional (by 1)) `(setf ,place (- ,place ,by)))
+;;; INCF and DECF read a place and write it. As Common Lisp has it, the
+;;; parts of the place are worked out first and once, each in its turn,
+;;; then the amount, and only then is the place read. So where anything
+;;; has to be worked out, what came before it is held in a variable: its
+;;; value, which is what is wanted of a number, and is the same thing still
+;;; of a list or a structure. A variable of this function that holds one of
+;;; those, and that nothing after it names, can't be given another by
+;;; what comes after, and is left as it is written.
+
+(defun mentions-p (name form)
+  "Whether the symbol NAME is anywhere in FORM."
+  (if (consp form)
+      (or (mentions-p name (car form)) (mentions-p name (cdr form)))
+      (eq name form)))
+
+(defun same-later-p (part later)
+  "Whether PART, a part of a place, is sure to be the same after the forms
+LATER have been worked out as before, so that it need not be held."
+  (cond ((written-out-p part) t)
+        ;; What is worked out is worked out once.
+        ((consp part) nil)
+        ((notany #'consp later) t)
+        (t (let ((local (cdr (assoc part *vars*))))
+             (and local
+                  (pointer-type-p (var-type local))
+                  (notany (lambda (form) (mentions-p part form)) later))))))
+
+(defun place-as-written (place form)
+  "PLACE with the macros it is written with expanded, so that its parts are
+forms that are worked out."
+  (loop while (and (consp place) (symbolp (first place))
+                   (not (gethash (first place) (program-functions *program*)))
+                   (not (gethash (list 'setf (first place))
+                                 (program-functions *program*)))
+                   (not (known (program-setters *program*) (first place)))
+                   (not (gethash (symbol-name (first place)) *setters*))
+                   (or (gethash (first place) (program-macros *program*))
+                       (gethash (symbol-name (first place)) *macros*)))
+        do (setf place
+                 (expand (or (gethash (first place) (program-macros *program*))
+                             (gethash (symbol-name (first place)) *macros*))
+                         place)))
+  (unless (or (symbolp place) (and (consp place) (proper-list-p place)))
+    (refuse 'malformed-form form "~S is not a place that can be set." place))
+  place)
+
+(defun expand-modify (operator place by form)
+  "The form that puts in PLACE what OPERATOR makes of what is there and BY."
+  (let* ((place (place-as-written place form))
+         (parts (if (consp place) (rest place) '()))
+         (bindings '())
+         (held (loop for (part . later) on (append parts (list by))
+                     for last-p = (null later)
+                     collect (cond ;; The amount is worked out last, and is
+                                   ;; held only so that the place is read
+                                   ;; after it.
+                                   (last-p (if (consp part) nil part))
+                                   ((same-later-p part later) part)
+                                   (t nil))
+                       into kept
+                     collect part into written
+                     finally
+                        (return
+                          (loop for part in written
+                                for same in kept
+                                collect (or same
+                                            (and (written-out-p part) part)
+                                            (let ((name (gensym "PART")))
+                                              (push (list name part) bindings)
+                                              name))))))
+         (place (if (consp place)
+                    (cons (first place) (butlast held))
+                    place))
+         (set `(setf ,place (,operator ,place ,(first (last held))))))
+    (if bindings
+        `(let* ,(reverse bindings) ,set)
+        set)))
+
+(define-macro incf (place &optional (by 1))
+  (expand-modify '+ place by (list 'incf place by)))
+(define-macro decf (place &optional (by 1))
+  (expand-modify '- place by (list 'decf place by)))
