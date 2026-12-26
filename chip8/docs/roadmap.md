@@ -123,7 +123,9 @@ left when the program runs.
 The design is decided, in [lisp-design.md](lisp-design.md) under
 "Closures": a closure passed down borrows what it captures and needs no
 heap, and one that is returned or stored owns what it captures, in an
-environment on the heap. What is to be thought through to build it:
+environment on the heap. What is marked decided below is written there in
+full, with the order it is to be built in. What is to be thought through to
+build it:
 
 - **What a closure is in memory.** As the design has it, a block on the
   heap that holds the byte saying which function to call, and then what
