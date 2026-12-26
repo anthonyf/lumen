@@ -109,7 +109,9 @@ it, or cuts it further in."
 ;;; --- A program ----------------------------------------------------------
 
 (defvar *outside-p* nil "Whether the program has a global and a structure.")
-(defvar *wild* 0 "From 0 to 3: how much the number arguments do.")
+(defvar *wild* 0
+  "From 0 to 3: how much the arguments do. At the least the numbers change
+nothing and M is only read.")
 
 (defun a-change ()
   (if (and *outside-p* (chance 40)) (change-outside) (change-inside)))
@@ -134,6 +136,7 @@ it, or cuts it further in."
           (t `(if (= c 1) ,(jump) ,plain)))))
 
 (defun a-list (jumping)
+  "A list for K, which a third as often as a number may leave instead."
   (let ((plain (if (and *outside-p* (chance 35)) (list-outside) (list-inside))))
     (if (chance (floor jumping 3))
         `(if (= c 1) ,(jump) ,plain)
@@ -251,7 +254,8 @@ MAIN goes round."
       (defun main ()
         (let ((s 0))
           (dotimes (i rounds)
-            ;; Once with no way out of the call taken, once with them all.
+            ;; Once with no way out of the call taken, once with the first
+            ;; that is come to.
             ,(ecase given
                ((nil) '(setq s (+ s (f 0) (f 1))))
                (owned '(setq s (+ s (f 0 (list 1 2 3 4 5 6)) (f 1 (list 1 2 3 4 5 6)))))
@@ -286,6 +290,9 @@ run as that."
                              when (eq (first form) 'defun) collect (rest form)))
             (*error-output* (make-broadcast-stream)))
         (mod (funcall (compile nil `(lambda ()
+                                      ;; Writing through NIL has to be an
+                                      ;; error here, and not done.
+                                      (declare (optimize (safety 3)))
                                       (let ((*g* (list 21 22 23 24 25)))
                                         (labels ,functions (main))))))
              256))
@@ -295,13 +302,17 @@ run as that."
 
 (defun run (forms rounds)
   "What FORMS give going round ROUNDS times, and how much heap they used;
-or :REFUSED; or :BROKE and what was said, if the compiler or the program
-stopped in a way that neither is meant to."
+or :REFUSED, if the ownership check refused them; or :BROKE and what was
+said, if the compiler or the program stopped in a way that neither is
+meant to. The programs are well formed and of the right types, so any
+other refusal is the compiler's mistake."
   (handler-case
       (multiple-value-bind (value machine compiled)
           (xo-lisp/tests::run-program (subst rounds 'rounds forms))
         (values (mod value 256) (xo-lisp/tests::heap-used compiled machine)))
-    (xo-lisp:xo-lisp-error () :refused)
+    ((or xo-lisp:borrow-conflict xo-lisp:borrow-outlives
+         xo-lisp:used-after-move xo-lisp:move-missing)
+      () :refused)
     (error (condition) (values :broke (princ-to-string condition)))))
 
 (defun check (number)
@@ -313,26 +324,32 @@ and each has to give what it gives as Common Lisp."
         (xo-lisp/tests::*test* nil))
     (multiple-value-bind (once used) (run forms 1)
       (multiple-value-bind (thrice more) (if (numberp once) (run forms 3) once)
-        (flet ((wrong (value rounds)
-                 (let ((expected (expected (subst rounds 'rounds forms))))
+        (let ((expected-once (and (numberp thrice) (expected (subst 1 'rounds forms))))
+              (expected-thrice (and (numberp thrice) (expected (subst 3 'rounds forms)))))
+          (flet ((wrong (value expected rounds)
                    (and (numberp expected)
                         (/= value expected)
                         (format nil "Going round ~D time~:P it gave ~D, and ~
                                      as Common Lisp it gives ~D."
-                                rounds value expected)))))
-          (cond ((or (eq once :refused) (eq thrice :refused)) :refused)
-                ((eq once :broke) (values :broke used))
-                ((eq thrice :broke) (values :broke more))
-                ((wrong once 1) (values :wrong (wrong once 1)))
-                ((wrong thrice 3) (values :wrong (wrong thrice 3)))
-                ;; A leak shows whether or not the value could be judged.
-                ((/= used more)
-                 (values :leaked (format nil "It used ~D bytes of heap going ~
-                                              round once, and ~D going round ~
-                                              three times."
-                                         used more)))
-                ((eq (expected (subst 1 'rounds forms)) :unknown) :unknown)
-                (t :ran)))))))
+                                rounds value expected))))
+            (cond ((eq once :refused) :refused)
+                  ((eq once :broke) (values :broke used))
+                  ;; The two differ only in a number.
+                  ((eq thrice :refused)
+                   (values :broke "It was taken going round once, and refused going round three times."))
+                  ((eq thrice :broke) (values :broke more))
+                  ((wrong once expected-once 1)
+                   (values :wrong (wrong once expected-once 1)))
+                  ((wrong thrice expected-thrice 3)
+                   (values :wrong (wrong thrice expected-thrice 3)))
+                  ;; A leak shows whether or not the value could be judged.
+                  ((/= used more)
+                   (values :leaked (format nil "It used ~D bytes of heap going ~
+                                                round once, and ~D going round ~
+                                                three times."
+                                           used more)))
+                  ((eq expected-once :unknown) :unknown)
+                  (t :ran))))))))
 
 (defun fuzz (&key (from 0) (count 2000))
   "Make COUNT programs, from number FROM, and say what became of them. True
