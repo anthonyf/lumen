@@ -1013,17 +1013,50 @@ any of them changes it."
       (and (reference-p node) (owned-type-p (node-type node)) (eq mode :take)
            (steady-p node later))))
 
+(defun quiet-p (node)
+  "Whether working NODE out changes nothing and goes nowhere, so that it
+can't be told whether it was worked out before or after something else."
+  (not (contains-p (lambda (each)
+                     (typecase each
+                       ((or assignment call assembly jump moved release) t)
+                       (primitive (not (primitive-info-pure-p
+                                        (primitive-info (primitive-name each)))))))
+                   node)))
+
+(defun made-early-p (arguments modes)
+  "Whether one of ARGUMENTS makes something that is only lent, and so gets
+a variable of its own bound round the call, where it is worked out before
+the arguments written ahead of it, and it can be told: it is not quiet, or
+one of those ahead of it jumps out, which would leave what it made."
+  (loop for (argument . nil) on arguments
+        for mode in modes
+        for before = '() then (cons previous before)
+        for previous = argument
+        thereis (and before
+                     (not (eq mode :take))
+                     (owned-type-p (node-type argument))
+                     (not (literal-p argument))
+                     (not (address-p argument))
+                     (not (reference-p argument))
+                     (if (or (moved-p argument) (quiet-p argument))
+                         (some #'jumps-out-p before)
+                         (notevery (lambda (each)
+                                     (or (literal-p each) (address-p each)))
+                                   before)))))
+
 (defun guard-arguments (arguments modes)
   "The arguments to use for ARGUMENTS, and the variables to bind round what
 they are given to, if a jump out of one of them could leave what one before
-it made. MODES says what becomes of each."
+it made, or if one would be worked out ahead of its turn. MODES says what
+becomes of each."
   (let ((last (position-if #'jumps-out-p arguments :from-end t)))
-    (if (and last
-             (loop for argument in arguments
-                   repeat last
-                   thereis (and (owned-type-p (node-type argument))
-                                (not (literal-p argument))
-                                (not (reference-p argument)))))
+    (if (or (and last
+                 (loop for argument in arguments
+                       repeat last
+                       thereis (and (owned-type-p (node-type argument))
+                                    (not (literal-p argument))
+                                    (not (reference-p argument)))))
+            (made-early-p arguments modes))
         (let ((vars '()))
           (values
            (loop for (argument . later) on arguments
