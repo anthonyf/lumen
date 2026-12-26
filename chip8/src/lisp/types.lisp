@@ -36,16 +36,22 @@
 (defun gives-tvar-p (type) (and (tvar-p type) (eq (tvar-kind type) :gives)))
 
 (defun settle-gives (type form)
-  "If TYPE is of a function that could yet be kept as one that gives
-nothing, it is one that gives what it gives, from here on. If it may be
-one of several functions, they have to give the same."
+  "Whatever function in TYPE could yet be kept as one that gives nothing is
+one that gives what it gives, from here on: a function that is called, and
+any that it takes or gives back. If one may be one of several functions,
+they have to give the same."
   (let ((type (prune type)))
-    (when (and (consp type) (eq (first type) :function))
-      (let ((gives (prune (third type))))
-        (when (gives-tvar-p gives)
-          (dolist (other (rest (tvar-gives gives)))
-            (unify (first (tvar-gives gives)) other form))
-          (setf (tvar-link gives) (first (tvar-gives gives))))))))
+    (cond ((gives-tvar-p type)
+           (dolist (other (rest (tvar-gives type)))
+             (unify (first (tvar-gives type)) other form))
+           (setf (tvar-link type) (first (tvar-gives type)))
+           (settle-gives type form))
+          ((consp type)
+           (case (first type)
+             ((:list :array) (settle-gives (second type) form))
+             (:function
+              (dolist (each (second type)) (settle-gives each form))
+              (settle-gives (third type) form)))))))
 
 (defun prune (type)
   "TYPE, or what it has turned out to be."
@@ -96,21 +102,25 @@ least that will do: a byte for a number, a boolean for NIL."
           ((and (consp type) (eq (first type) :function)) 1)
           (t 2))))
 
-(defun settled-type (type)
+(defun settled-type (type &optional as-given-p)
   "TYPE with nothing unknown in it, or NIL if some of it is not known yet.
-Nothing is settled by asking."
+Nothing is settled by asking. If AS-GIVEN-P, a kept function that could
+yet be kept as one that gives nothing counts as giving what it gives."
   (let ((type (prune type)))
-    (cond ((tvar-p type) nil)
+    (cond ((and as-given-p (gives-tvar-p type))
+           (settled-type (first (tvar-gives type)) t))
+          ((tvar-p type) nil)
           ((atom type) type)
           (t (ecase (first type)
                ((:struct :sprite) type)
-               (:list (let ((of (settled-type (second type))))
+               (:list (let ((of (settled-type (second type) as-given-p)))
                         (and of (list :list of))))
-               (:array (let ((of (settled-type (second type))))
+               (:array (let ((of (settled-type (second type) as-given-p)))
                          (and of (list :array of (third type)))))
                (:function
-                (let ((takes (mapcar #'settled-type (second type)))
-                      (gives (settled-type (third type))))
+                (let ((takes (mapcar (lambda (each) (settled-type each as-given-p))
+                                     (second type)))
+                      (gives (settled-type (third type) as-given-p)))
                   (and (every #'identity takes) gives
                        (list :function takes gives)))))))))
 

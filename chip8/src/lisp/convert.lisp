@@ -1051,11 +1051,17 @@ function it is put in place in do not."
   "The IF of a function the compiler writes to call through a value, by
 which a form of one is known.")
 
+(defvar *for-nothing* (make-symbol "PROGN")
+  "The PROGN of a call, in such a function, of what gives something and is
+called for nothing.")
+
 (defun chosen-among (form)
   "The names of the functions that FORM, of such a function, chooses among."
-  (if (and (consp form) (eq (first form) *choose*))
-      (cons (first (third form)) (chosen-among (fourth form)))
-      (list (first form))))
+  (cond ((and (consp form) (eq (first form) *choose*))
+         (append (chosen-among (third form)) (chosen-among (fourth form))))
+        ((and (consp form) (eq (first form) *for-nothing*))
+         (chosen-among (second form)))
+        (t (list (first form)))))
 
 (defun kept-for-nothing-p (fn)
   "Whether FN is kept somewhere as a function that gives nothing, though it
@@ -1069,10 +1075,12 @@ Of a type that gives nothing, those too that give something and are kept
 as if they gave none."
   (loop for (each . number) in (reverse (program-taken *program*))
         for takes = (mapcar #'var-type (fn-parameters each))
-        when (or (equal type (settled-type (list :function takes (fn-result each))))
+        ;; What is still not settled of a function it takes, when the
+        ;; program is done, never will be.
+        when (or (equal type (settled-type (list :function takes (fn-result each)) t))
                  (and (eq (third type) :void)
                       (kept-for-nothing-p each)
-                      (equal type (settled-type (list :function takes :void)))))
+                      (equal type (settled-type (list :function takes :void) t))))
           collect (cons each number)))
 
 (defun write-dispatcher (type fn usable)
@@ -1097,7 +1105,14 @@ when the ROM is made, and one that can't is none the worse."
     ;; IF and = are written with names of their own, which the program
     ;; can't have given another meaning.
     (labels ((call (entry)
-               `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments)))
+               (let ((call `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments))))
+                 ;; What gives something, called for nothing, is not the
+                 ;; last thing: what it gives is let go of, and freed if
+                 ;; the function made it.
+                 (if (and (eq (third type) :void)
+                          (not (eq (prune (fn-result (car entry))) :void)))
+                     `(,*for-nothing* ,call 0)
+                     call)))
              (choose (kept)
                (if (rest kept)
                    `(,*choose* (,(make-symbol "=") ,(var-name which)
