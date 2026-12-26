@@ -25,8 +25,8 @@ itself only where that is a jump. What is left:
   the mistake, and costs a comparison and a jump at each use. Wrapping
   the index into the array, or holding it at the last element, would be
   cheaper or no clearer, and would let the mistake go unseen.
-- **A check left out where it isn't needed.** The compiler drops it where it can see the index is inside: a constant
-  index, a `dotimes` up to the array's own length, an index of a type too
+- **A check left out where it isn't needed.** The compiler drops it where
+  it can see the index is inside: a constant index, a `dotimes` up to the array's own length, an index of a type too
   small to pass the end. A program written with care should pay little.
 - **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
   write the machine's address 0 today. Reading has to give something
