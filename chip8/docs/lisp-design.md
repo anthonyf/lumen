@@ -2011,6 +2011,10 @@ place:
 - A plain function put where a closure can be.
 - A `lambda` that uses a variable from two `lambda`s out.
 - A `funcall` of what a call gives back, with no type written for it.
+- An `incf` or `decf` of part of a list or a structure, where the amount
+  gives the variable that holds it another: the variable is held for the
+  place while the amount is worked out, and can't be given a new value
+  then.
 
 ### Where it differs from the design, or adds to it
 
