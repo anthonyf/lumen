@@ -883,6 +883,108 @@
     (defun main () (f nil)))
    xo-lisp:borrow-conflict xs))
 
+;;; Something made for a parameter that only borrows it is owned by a
+;;; variable of the compiler's. It is still worked out in its turn.
+(define-run-tests
+  ("a list made for a borrowing parameter, after an argument that counts"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (+ (* 10 a) (car m)))
+    (defun main () (k (tick) (list (tick)))))
+   12)
+  ("a list made for a borrowing parameter, between two arguments that count"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m b) (+ (* 100 a) (* 10 (car m)) b))
+    (defun main () (k (tick) (list (tick)) (tick))))
+   123)
+  ("a variable read before the list made after it gives it a new value"
+   ((defun k (a m) (+ (* 10 a) (car m)))
+    (defun main ()
+      (let ((x 1))
+        (k x (progn (setq x 5) (list x))))))
+   15)
+  ("a list made for a parameter that changes it, after an argument that counts"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (declare (mutable m)) (setf (car m) (+ (car m) 0)) (+ (* 10 a) (car m)))
+    (defun main () (k (tick) (list (tick)))))
+   12)
+  ("a structure made for a borrowing parameter, after an argument that counts"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (+ (* 10 a) (pt-x m)))
+    (defun main () (k (tick) (make-pt :x (tick)))))
+   12))
+
+(define-leak-tests
+  ("a list made for a borrowing parameter, after an argument that returns"
+   ((defun k (a m) (+ a (car m)))
+    (defun f (c) (k (if c (return-from f 5) 2) (list 1)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f t)))
+        s)))
+   5)
+  ("a list moved to a borrowing parameter, after an argument that returns"
+   ((defun k (a m) (+ a (car m)))
+    (defun f (c)
+      (let ((ys (list 1)))
+        (k (if c (return-from f 5) 2) (move ys))))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f t)))
+        s)))
+   5))
+
+(define-run-tests
+  ("a list made from a variable that the argument before it gave a new value"
+   ((defun k (a m) (+ (* 10 a) (car m)))
+    (defun main ()
+      (let ((x 1))
+        (k (setq x 5) (list x)))))
+   55)
+  ("a list moved to a borrowing parameter, after an argument that gave it a new value"
+   ((defun k (a m) (+ a (car m)))
+    (defun main ()
+      (let ((ys (list 1)))
+        (k (progn (setq ys (list 5)) 0) (move ys)))))
+   5))
+
+(define-run-tests
+  ("a list read by one argument and given up by the next, to a borrowing parameter"
+   ((defun k (a m) (+ (* 10 a) (car m)))
+    (defun main ()
+      (let ((ys (list 7)))
+        (k (car ys) (move ys)))))
+   77)
+  ("a list popped by one argument and read by the list made for the next"
+   ((defun k (a m) (+ (* 10 a) (car m)))
+    (defun main ()
+      (let ((xs (list 1 2 3)))
+        (k (pop xs) (list (car xs))))))
+   12))
+
+(define-refusal-tests
+  ("a list changed by one argument and borrowed by another, in a call held in order"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (m n o) (declare (mutable m)) (setf (car m) 1) (+ (car m) (car n) (car o)))
+    (defun main ()
+      (let ((ys (list 7 8)))
+        (k ys (cdr ys) (list (tick))))))
+   xo-lisp:borrow-conflict ys "another argument of the same call")
+  ("part of a list made for an argument, kept after the call"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun pass (a m) m)
+    (defun main ()
+      (let ((z (list 0)))
+        (setq z (pass (tick) (list (tick))))
+        (car z))))
+   xo-lisp:borrow-outlives nil "something made here"))
+
 ;;; A variable given to be changed, and pointed elsewhere by what is worked
 ;;; out after it, is not what the change is made through: it would be left
 ;;; pointing at what the change freed.
