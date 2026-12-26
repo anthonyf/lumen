@@ -17,18 +17,15 @@ what the ownership check is for. Arithmetic wraps within its type. The
 stack of return addresses can't overflow, since a function may call
 itself only where that is a jump. What is left:
 
-- **An index outside its array.** Nothing checks one today, so `aref` and
-  its `setf` reach whatever lies past the array: a wrong index can change
-  any byte of the program. This is the largest gap. To be decided is what
-  such an index does:
-  - *Stop the program*, as running out of memory does. It says the most
-    to someone looking for the mistake, and costs a comparison and a jump
-    at each use.
-  - *Wrap the index* into the array. For a size that is a power of two it
-    is one instruction, and nothing stops; but the mistake goes unseen.
-  - *Hold it at the last element.* Dearer than wrapping, and no clearer.
-- **A check left out where it isn't needed.** Whichever is chosen, the
-  compiler drops it where it can see the index is inside: a constant
+- **An index outside its array. Decided: it stops the program.** Nothing
+  checks one today, so `aref` and its `setf` reach whatever lies past the
+  array: a wrong index can change any byte of the program. This is the
+  largest gap. An index outside its array is to stop the program, as
+  running out of memory does. It says the most to someone looking for
+  the mistake, and costs a comparison and a jump at each use. Wrapping
+  the index into the array, or holding it at the last element, would be
+  cheaper or no clearer, and would let the mistake go unseen.
+- **A check left out where it isn't needed.** The compiler drops it where it can see the index is inside: a constant
   index, a `dotimes` up to the array's own length, an index of a type too
   small to pass the end. A program written with care should pay little.
 - **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
