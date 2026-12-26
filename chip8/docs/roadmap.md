@@ -33,8 +33,10 @@ itself only where that is a jump. What is left:
   that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
   Lisp), and writing has to be refused where the compiler can see it and
   to stop or do nothing where it can't.
-- **Dividing by nought.** It gives 0 today, by chance and not by rule.
-  Either that is said to be what it gives, or it stops the program.
+- **Dividing by nought.** It gives 0 for numbers of 8 bits, which the
+  routine sees to, and 65535 for numbers of 16, which it doesn't. Either
+  one of these is said to be what it gives, for both, or it stops the
+  program.
 - **What the checker still misses.** A function that moves or frees a
   global variable while its caller borrows from it. Until that is closed a
   program can still read what was freed.
@@ -45,9 +47,11 @@ itself only where that is a jump. What is left:
   emulator and a test can say which it was.
 - **Tests** of each: an index one past the end, and far past it, read and
   written; the same where the check is left out; `car` and `setf` of `car`
-  of `nil`; a division by nought. The programs made at random
-  (`chip8/lisp/fuzz`) are the check on the whole: one that runs has to
-  give what it gives as Common Lisp.
+  of `nil`; a division by nought, of each width. Programs made at
+  random, once there is a system that makes them, are the check on the
+  whole: one that runs has to give what its forms give as Common Lisp,
+  taken as a number of the type the program gives, since arithmetic here
+  wraps and there it doesn't.
 
 ## Maps
 
