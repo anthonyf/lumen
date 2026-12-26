@@ -218,6 +218,39 @@ IN-PLACE-P says that what they are given to puts a function in place."
                                                       (stands-for `(move ,name) value)
                                                       value))))))))
 
+;;; The value a parameter has when it is left out is written in the
+;;; function, and is worked out where the call is. It is of the function
+;;; all the same: a name in it is no variable of the caller's, whatever the
+;;; caller has called its own.
+
+(defun left-out (fn default)
+  "The form for DEFAULT, the value that a parameter of FN has when it is
+left out, to put in a call."
+  (flet ((hidden (lambda-form)
+           ;; A LAMBDA stays one, so that an inline function can put it in
+           ;; place. Its body sees its own parameters.
+           (destructuring-bind (word parameters &rest body) lambda-form
+             (multiple-value-bind (declarations forms) (parse-body body)
+               `(,word ,parameters
+                       ,@(and declarations `((declare ,@declarations)))
+                       (,*left-out* ,fn ,(remove-if-not #'symbolp parameters)
+                                    (progn ,@forms)))))))
+    (cond ((written-out-p default) default)
+          ((not (and (consp default) (proper-list-p default)
+                     (symbolp (first default))))
+           (list *left-out* fn '() default))
+          ((and (named-p (first default) "LAMBDA") (rest default)
+                (proper-list-p (second default)))
+           (hidden default))
+          ((and (named-p (first default) "FUNCTION") (= 2 (length default)))
+           (let ((name (second default)))
+             (if (and (proper-list-p name) (rest name) (symbolp (first name))
+                      (named-p (first name) "LAMBDA")
+                      (proper-list-p (second name)))
+                 (list (first default) (hidden name))
+                 default)))
+          (t (list *left-out* fn '() default)))))
+
 (defvar *expansions* 0 "How many macros deep the form being converted is.")
 
 (defun match-arguments (fn arguments form)
@@ -230,7 +263,8 @@ with what was left out filled in."
               (fn-name fn) required (length arguments)))
     (dotimes (i required) (push (pop arguments) result))
     (dolist (optional (fn-optional fn))
-      (push (if arguments (pop arguments) (second optional)) result))
+      (push (if arguments (pop arguments) (left-out fn (second optional)))
+            result))
     (cond ((fn-key fn)
            (unless (evenp (length arguments))
              (refuse 'malformed-form form "A name here has no value after it."))
@@ -246,7 +280,8 @@ with what was left out filled in."
                                 when (string= (symbol-name name)
                                               (symbol-name (var-name (first key))))
                                   return (list value))))
-               (push (if given (first given) (second key)) result))))
+               (push (if given (first given) (left-out fn (second key)))
+                     result))))
           (arguments
            (refuse 'malformed-form form "~A takes ~D argument~:P, and is given ~D."
                    (fn-name fn) (+ required (length (fn-optional fn)))
@@ -1507,6 +1542,43 @@ refused unless that is a function."
 ;;; is written, or given to an inline function, is put in place before.
 (define-special "LAMBDA" (form context)
   (keep-lambda form))
+
+(define-special "%LEFT-OUT" (form context)
+  (unless (eq (first form) *left-out*)
+    (refuse 'malformed-form form
+            "~A is the compiler's own, and can't be written in a program."
+            (first form)))
+  (destructuring-bind (fn names default) (rest form)
+    (handler-bind
+        ((unknown-name
+           (lambda (condition)
+             (let ((name (refusal-form condition)))
+               (when (and (symbolp name)
+                          (find name (fn-parameters fn) :key #'var-name))
+                 (refuse 'not-built default
+                         "~A is another parameter of ~A, and the value that ~
+                          a parameter has when it is left out can't use ~
+                          one yet. Give the argument in the call, or have ~
+                          ~A take a value that says it was left out and ~
+                          work the other out itself."
+                         name (fn-name fn) (fn-name fn) :about name))
+               (when (and name (symbolp name)
+                          (not (typep condition 'unknown-function)))
+                 (refuse 'unknown-name name
+                         "There is no variable ~A where ~A is written, ~
+                          which is where the value that its parameter has ~
+                          when it is left out is from: a variable of the ~
+                          function that calls ~A is none of its."
+                         name (fn-name fn) (fn-name fn) :about name))))))
+      (let ((*vars* (loop for name in names
+                          for entry = (assoc name *vars*)
+                          when entry collect entry))
+            (*tags* '())
+            (*blocks* '())
+            (*function-values* '())
+            (*function-types* '())
+            (*closure* nil))
+        (convert default context)))))
 
 (define-special "MOVE" (form context)
   (with-parts (name) ((rest form) form)

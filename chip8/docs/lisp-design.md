@@ -2011,6 +2011,10 @@ place:
 - A plain function put where a closure can be.
 - A `lambda` that uses a variable from two `lambda`s out.
 - A `funcall` of what a call gives back, with no type written for it.
+- A value for a parameter that is left out, that uses a parameter before
+  it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
+  where the call is, and sees nothing of the caller. It used to see the
+  caller's variables, and gave a wrong answer where one had the name.
 
 ### Where it differs from the design, or adds to it
 
