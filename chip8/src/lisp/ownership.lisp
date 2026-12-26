@@ -459,6 +459,7 @@ or from a place where the state was MOVED and SURELY."
         ;; A lent parameter stands for what it was lent, and is no
         ;; borrower of itself.
         (when (and (not (eq borrower except))
+                   (not (and (consp except) (member borrower except)))
                    (not (member borrower *given-on*))
                    ;; unless it has been pointed somewhere since, which may
                    ;; be further into the same thing
@@ -486,12 +487,21 @@ or from a place where the state was MOVED and SURELY."
                        this still borrows from it. Do it after that block."
                       (var-name var) what :about (var-name var)))))))))
 
+(defun through-of (var)
+  "The variables that what VAR points to is changed through: VAR, and if
+the compiler made VAR to hold an argument that is a variable, that one,
+which is still the borrower the program wrote."
+  (let ((init (var-init var)))
+    (if (and (get (var-name var) 'passed-on) init (reference-p init))
+        (list var (reference-var init))
+        (list var))))
+
 (defun check-mutable (node &optional harmless)
   "Refuse if what NODE points to can't be changed here. If HARMLESS is true,
 the change frees nothing: a number is put in the place of a number. If it
 is :GIVEN, NODE is given to a function to change, and what that does to a
 global variable or a parameter is noted where the call is."
-  (let ((through (and (reference-p node) (reference-var node))))
+  (let ((through (and (reference-p node) (through-of (reference-var node)))))
     (dolist (root (roots-of node))
       (unless (eq root :dead)
         (when (and (eq (var-kind root) :parameter)

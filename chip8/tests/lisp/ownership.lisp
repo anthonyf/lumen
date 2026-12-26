@@ -836,3 +836,23 @@
     (defun f (stop) (k (list 1) (if stop (return-from f 0) 2) (list 4)))
     (defun main () (f nil)))
    7))
+
+(define-run-tests
+  ("a variable that borrows, given to be changed before an argument that may return"
+   ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2)))
+        (let ((p xs))
+          (k (list 9) p (if c (return-from f 0) 1)))))
+    (defun main () (f nil)))
+   17))
+
+(define-refusal-tests
+  ("the same, while another variable borrows from the list"
+   ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2)))
+        (let ((p xs) (q (cdr xs)))
+          (+ (k (list 9) p (if c (return-from f 0) 1)) (car q)))))
+    (defun main () (f nil)))
+   xo-lisp:borrow-conflict xs))
