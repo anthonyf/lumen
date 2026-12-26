@@ -4,7 +4,10 @@
 ;;; --- Structures ---------------------------------------------------------
 ;;;
 ;;; The fields one after another in the order written, with no gaps: a
-;;; byte for a number of 8 bits, two for one of 16 bits or a pointer.
+;;; byte for a number of 8 bits, two for one of 16 bits or a pointer. A
+;;; field that holds a function is a byte, or two if a closure can come to
+;;; it, which isn't known until the whole program has been looked at: so
+;;; where the fields are is said then, by LAY-OUT, and not here.
 
 (defun block-size (bytes)
   "A block has to hold an address while it is free."
@@ -36,8 +39,7 @@ own, nor the keywords, nor none at all."
                     (t 0))))
     (when (stringp (first fields)) (pop fields))
     (let ((info (make-struct-info :name name))
-          (*definition* name)
-          (offset 0))
+          (*definition* name))
       (setf (gethash name (program-structs *program*)) info)
       (setf (struct-info-fields info)
             (loop for field in fields
@@ -48,11 +50,12 @@ own, nor the keywords, nor none at all."
                               (refuse 'malformed-form form
                                       "A field is written (name value :type type), ~
                                        and the type has to be given: ~S" field))
-                            (let* ((type (parse-type (getf (cddr field) :type) form))
-                                   (entry (list (first field) type offset (second field))))
-                              (incf offset (type-size type))
-                              entry))))
-      (setf (struct-info-size info) (block-size offset))
+                            (let ((type (parse-type (getf (cddr field) :type)
+                                                    form)))
+                              ;; What the type leaves unsaid is settled
+                              ;; here, as the least that will do.
+                              (resolve type)
+                              (list (first field) type nil (second field))))))
       (flet ((name-of (control &rest arguments)
                (intern (apply #'format nil control arguments) (symbol-package name))))
         ;; The constructor takes each field by name.
@@ -91,6 +94,14 @@ own, nor the keywords, nor none at all."
             (setf (gethash reader (program-setters *program*))
                   (lambda (place value)
                     `(%set-field ,name ,field-name ,(second place) ,value)))))))))
+
+(defun lay-out (info)
+  "Say where each field of the structure INFO is, and how big INFO is."
+  (let ((offset 0))
+    (dolist (field (struct-info-fields info))
+      (setf (third field) offset)
+      (incf offset (type-size (second field))))
+    (setf (struct-info-size info) (block-size offset))))
 
 (defun find-field (struct-name field-name form)
   "The field of the structure STRUCT-NAME that is called FIELD-NAME."
