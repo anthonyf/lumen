@@ -967,6 +967,112 @@ given only by putting the other arguments in it."
           body)
     table))
 
+;;; --- A jump out of an argument -------------------------------------------
+;;;
+;;; The arguments of a call are worked out one after another, and so is what
+;;; the variables of a LET are given. If one of them jumps away, by
+;;; RETURN-FROM or GO, what those before it made has to be freed, and it can
+;;; be only if a variable in scope owns it. So before anything is checked,
+;;; each such call is put in LETs, one inside another, that hold what comes
+;;; before the jump, and each such LET is made LETs one inside another. A
+;;; call or a LET that nothing jumps out of is left as it is.
+
+(defun leaves-p (node)
+  "Whether a jump in NODE goes to somewhere outside NODE."
+  (let ((labels '()) (jumps '()))
+    (walk (lambda (each)
+            (typecase each
+              (tags (dolist (item (tags-items each))
+                      (unless (node-p item) (push item labels))))
+              (jump (push (jump-label each) jumps))))
+          node)
+    (and (some (lambda (label) (not (member label labels))) jumps) t)))
+
+(defun settled-p (node)
+  "Whether NODE is the same whenever it is worked out, with nothing of its
+own to free: a value written out, or a variable that holds a pointer, which
+nothing may change while it is lent."
+  (or (literal-p node) (address-p node)
+      (and (reference-p node) (owned-type-p (node-type node)))))
+
+(defun guard-arguments (arguments modes)
+  "The arguments to use for ARGUMENTS, and the variables to bind round what
+they are given to, the first outermost, if a jump out of one of them could
+leave what one before it made. MODES says what becomes of each."
+  (let ((last (position-if #'leaves-p arguments :from-end t)))
+    (if (and last
+             (loop for argument in arguments
+                   repeat last
+                   thereis (and (owned-type-p (node-type argument))
+                                (not (settled-p argument)))))
+        (let ((vars '()))
+          (values
+           (loop for argument in arguments
+                 for mode in modes
+                 for at from 0
+                 collect (if (or (> at last) (settled-p argument))
+                             argument
+                             (let ((var (make-temporary argument *fn*)))
+                               ;; Read once, where it is passed on.
+                               (setf (get (var-name var) 'passed-on) t)
+                               (push var vars)
+                               (if (and (eq mode :take)
+                                        (owned-type-p (node-type argument)))
+                                   (make-moved :var var :implicit-p t
+                                               :type (node-type argument)
+                                               :form (node-form argument))
+                                   (reference-to var (node-form argument))))))
+           (nreverse vars)))
+        (values arguments '()))))
+
+(defun bind-in-turn (vars node)
+  "NODE inside a LET of each of VARS, the first outermost."
+  (if vars
+      (make-binding :vars (list (first vars))
+                    :body (bind-in-turn (rest vars) node)
+                    :type (node-type node) :form (node-form node))
+      node))
+
+(defun guard-jumps (node)
+  "NODE, with what comes before a jump out of an argument, or out of what a
+variable of a LET is given, held by a variable that is in scope at the jump."
+  (map-children #'guard-jumps node)
+  (typecase node
+    (call
+     (multiple-value-bind (arguments vars)
+         (guard-arguments (call-arguments node)
+                          (mapcar #'parameter-mode (fn-parameters (call-fn node))))
+       (setf (call-arguments node) arguments)
+       (bind-in-turn vars node)))
+    (primitive
+     (let ((takes (primitive-info-takes (primitive-info (primitive-name node)))))
+       (if (equal takes '(:pop))
+           node
+           (multiple-value-bind (arguments vars)
+               (guard-arguments
+                (primitive-arguments node)
+                (loop for nil in (primitive-arguments node)
+                      for at from 0
+                      collect (or (nth at takes) (first (last takes)) :borrow)))
+             (setf (primitive-arguments node) arguments)
+             (bind-in-turn vars node)))))
+    (binding
+     (let* ((vars (binding-vars node))
+            (last (position-if (lambda (var)
+                                 (and (not (var-alias var)) (var-init var)
+                                      (leaves-p (var-init var))))
+                               vars :from-end t)))
+       (if (and last (plusp last) (not (binding-block-p node))
+                (loop for var in vars
+                      repeat last
+                      thereis (owned-type-p (var-type var))))
+           (let ((inner (make-binding :vars (nthcdr last vars)
+                                      :body (binding-body node)
+                                      :type (node-type node) :form (node-form node))))
+             (bind-in-turn (subseq vars 0 last) inner))
+           node)))
+    (t node)))
+
 (defun check-ownership (fn)
   "Check FN's body, put the freeing in it, and note what kind of value FN
 gives back."
@@ -977,7 +1083,9 @@ gives back."
            (*working* nil)
            (*definition* (fn-name fn))
            (*place* (fn-place fn))
-           (*sources* (progn (give-values fn) (collect-sources (fn-body fn))))
+           (*sources* (progn (setf (fn-body fn) (guard-jumps (fn-body fn)))
+                             (give-values fn)
+                             (collect-sources (fn-body fn))))
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))

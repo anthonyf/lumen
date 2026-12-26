@@ -619,3 +619,108 @@
       (let ((x (list 1)) (y (list 2)))
         (car (f x y x y x y x y x 1)))))
    2))
+
+;;; --- A jump out of an argument -------------------------------------------
+;;;
+;;; What was made for an argument, or for a variable of a LET, is freed if
+;;; one after it jumps away before the call or the LET is come to.
+
+(define-leak-tests
+  ("a list made for an argument is freed when the next one returns from the function"
+   ((defun k (l a) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument that is kept is freed when the next returns"
+   ((defun k (l a) (declare (owned l)) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a variable moved to an argument is freed when the next one returns"
+   ((defun k (l a) (declare (owned l)) (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1)))
+        (k (move xs) (return-from f 5))))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument of a function put in place is freed when the next returns"
+   ((declaim (inline k))
+    (defun k (l a) (+ (car l) a))
+    (defun f () (k (list 1) (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument is freed when one by name after it returns"
+   ((defun k (l &key (a 0)) (+ (car l) a))
+    (defun f () (k (list 1) :a (return-from f 5)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list a variable of a LET was given is freed when the next returns"
+   ((defun f ()
+      (let ((x (list 1))
+            (y (return-from f 5)))
+        (+ (car x) y)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for a field is freed when the next field returns"
+   ((defstruct bag
+      (items nil :type (list (unsigned-byte 8)))
+      (n 0 :type (unsigned-byte 8)))
+    (defun f ()
+      (let ((b (make-bag :items (list 1) :n (return-from f 5))))
+        (bag-n b)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   5)
+  ("a list made for an argument is freed when the next leaves a loop"
+   ((defun k (l a) (+ (car l) a))
+    (defun f ()
+      (let ((s 0))
+        (dotimes (j 3)
+          (setq s (+ s (k (list 1) (if (= j 1) (return 0) 2)))))
+        s))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f)))
+        s)))
+   3)
+  ("a list made for an argument is freed whether the next returns or not"
+   ((defvar *c* 0)
+    (defun k (l a) (+ (car l) a))
+    (defun f ()
+      (setq *c* (if (= *c* 1) 0 1))
+      (k (list 1) (if (= *c* 1) (return-from f 5) 2)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (+ (f) (f))))
+        s)))
+   8))
+
+(define-run-tests
+  ("arguments are still worked out in order when a later one may return"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (l a b) (+ (* 100 (car l)) (* 10 a) b))
+    (defun f (stop)
+      (k (list (tick)) (tick) (if stop (return-from f 0) (tick))))
+    (defun main () (f nil)))
+   123))
