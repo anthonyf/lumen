@@ -95,8 +95,10 @@ environment on the heap. What is to be thought through to build it:
   - No program is refused for putting a closure where a plain function was
     meant: the place is made wide.
   - Two places that the same value can reach are as wide as each other.
-  - A place that is wide owns what is in it, and frees it; one that is not
-    owns nothing. That too is never written.
+  - How wide a place is says nothing of who owns what is in it. A closure
+    is owned and lent as a list is: a field or a variable that keeps one
+    owns it and frees it, and a parameter it is lent to does not. A place
+    that is not wide holds no pointer, and has nothing to own.
   - The fields of a structure can't be laid out when `defstruct` is read,
     as they are now, since how wide a field that holds a function is isn't
     known until the types are worked out. Laying them out has to come
@@ -128,9 +130,12 @@ environment on the heap. What is to be thought through to build it:
   changes nothing outside. So that no program gives a wrong answer without
   a word, one is refused where a closure that is kept changes a number it
   captured and the variable is read outside afterwards: the two would no
-  longer agree, and the message says so. A `lambda` given to an inline
-  function is no closure, and changes the variable itself, as it does
-  today.
+  longer agree, and the message says so. A `lambda` that an inline
+  function only calls, and neither keeps nor passes on, is no closure: it
+  is put in place of the call, and changes the variable itself, as it
+  does today. One that the inline function gives back, or passes to a
+  function that is not put in place, is kept, and is a closure like any
+  other.
 
   Not built, and to come back to: a variable that a closure and what is
   outside it both see change, or that two closures share. That needs a
