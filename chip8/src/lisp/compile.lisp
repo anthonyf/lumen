@@ -65,6 +65,8 @@ kept, and NIL is the value."
 
 (define-definer ("DEFMACRO" :least 2 :named-p t) (form library-p)
   (with-parts (name lambda-list &rest body) ((rest form) form)
+    ;; It is no longer what a DEFSTRUCT made, if it was.
+    (remhash name (program-readers *program*))
     (setf (gethash name (program-macros *program*))
           (let ((whole (gensym "FORM")))
             (compile nil `(lambda (,whole)
@@ -195,6 +197,46 @@ kept, and NIL is the value."
       (dolist (callee (raw-calls (fn-body fn)))
         (convert-reachable callee seen)))))
 
+(defun finish-function-values (seen)
+  "Convert the functions that are kept as values, which nothing may call by
+name, and write the functions that call them. Gives back those."
+  ;; Converting one may keep another.
+  (loop for waiting = (remove-if #'fn-converted-p
+                                 (mapcar #'car (program-taken *program*)))
+        while waiting
+        do (dolist (fn waiting)
+             (guarded (convert-reachable fn seen))))
+  (flet ((write-it (type fn usable)
+           (guarded
+             (write-dispatcher type fn usable)
+             (setf (fn-converted-p fn) nil)
+             (convert-function fn)
+             (dolist (callee (raw-calls (fn-body fn)))
+               (convert-reachable callee seen)))))
+    (loop with before = *refusals*
+          for (type fn) in (reverse (program-dispatchers *program*))
+          do (write-it type fn t)
+             ;; If something was refused before, what is refused of this
+             ;; would only be that again: it is left to go round.
+             (when (and before (not (eq before *refusals*)))
+               (setf *refusals* before)
+               (write-it type fn nil))
+          when (fn-body fn) collect fn)))
+
+(defun coming-to-nothing (fns)
+  "Those of FNS that can come to a call through a value with nothing it
+could call. What such a call gives back is not known."
+  (let ((found (loop for (nil fn) in (program-dispatchers *program*)
+                     when (and (fn-body fn) (nothing-kept-p fn)) collect fn)))
+    (loop for more = (loop for fn in fns
+                           when (and (not (member fn found))
+                                     (fn-body fn)
+                                     (intersection found (raw-calls (fn-body fn))))
+                             collect fn)
+          while more
+          do (setf found (append more found)))
+    found))
+
 (defun reachable (start)
   "START and every function it can come to call, callers before callees
 where that can be."
@@ -258,6 +300,13 @@ is the table of them, or NIL to put nought for all."
   "The COMPILED of the program that begins in START, whose functions have
 been converted and checked."
   (let ((fns (reachable start)))
+    (loop for (type fn form) in (program-dispatchers *program*)
+          do (when (and (member fn fns) (nothing-kept-p fn))
+               (let ((*definition* nil))
+                 (refuse 'unknown-function form
+                         "Nothing of the type ~A is ever kept by the program, ~
+                          so there is nothing this could call."
+                         (type-words type)))))
     (dolist (fn fns)
       (setf (fn-body fn) (normalize (fn-body fn) fn))
       (assign-slots fn))
@@ -336,11 +385,15 @@ goes, and NIL comes back if there is no MAIN yet."
       ;; is found whether or not it is called.
       (dolist (fn written)
         (guarded (convert-function fn)))
-      (let ((seen (list nil)))
-        (dolist (fn (if start (cons start written) written))
-          (guarded (convert-reachable fn seen))))
-      (let ((converted (append (and start (list start))
-                               (remove-if-not #'fn-body functions))))
+      (let* ((seen (list nil))
+             (dispatchers
+               (progn
+                 (dolist (fn (if start (cons start written) written))
+                   (guarded (convert-reachable fn seen)))
+                 (finish-function-values seen)))
+             (converted (append (and start (list start))
+                                (remove-if-not #'fn-body functions)
+                                dispatchers)))
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*changes* (make-hash-table :test #'eq))
@@ -352,8 +405,28 @@ goes, and NIL comes back if there is no MAIN yet."
               (*pending-given* '())
               (*mutable-lendings* '())
               (*fresh-globals* (copy-list (program-global-order *program*))))
-          (dolist (fn converted)
-            (guarded (check-ownership fn)))
+          ;; The start first: what it gives a global is that global's
+          ;; first value.
+          ;; A function that comes to a call through a value with nothing
+          ;; yet to call is not checked, where no ROM can come of this, in
+          ;; a file half written or with a mistake found, or where the
+          ;; program never comes to it: it would be refused for what is
+          ;; only not there yet. One the program comes to is checked, and
+          ;; refused when the ROM is made.
+          (let ((left (let ((nothing (coming-to-nothing converted)))
+                        (if (or *refusals* (null start))
+                            nothing
+                            (let ((seen (list nil)))
+                              (labels ((visit (fn)
+                                         (unless (member fn (rest seen))
+                                           (push fn (rest seen))
+                                           (when (fn-body fn)
+                                             (mapc #'visit (raw-calls (fn-body fn)))))))
+                                (visit start))
+                              (set-difference nothing (rest seen)))))))
+            (dolist (fn converted)
+              (unless (member fn left)
+                (guarded (check-ownership fn)))))
           (check-lendings converted))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.

@@ -70,11 +70,31 @@ least that will do: a byte for a number, a boolean for NIL."
   (let ((type (resolve type)))
     (cond ((eq type :void) 0)
           ((member type '(:u8 :s8 :boolean)) 1)
+          ;; A function kept as a value is a number that says which.
+          ((and (consp type) (eq (first type) :function)) 1)
           (t 2))))
+
+(defun settled-type (type)
+  "TYPE with nothing unknown in it, or NIL if some of it is not known yet.
+Nothing is settled by asking."
+  (let ((type (prune type)))
+    (cond ((tvar-p type) nil)
+          ((atom type) type)
+          (t (ecase (first type)
+               ((:struct :sprite) type)
+               (:list (let ((of (settled-type (second type))))
+                        (and of (list :list of))))
+               (:array (let ((of (settled-type (second type))))
+                         (and of (list :array of (third type)))))
+               (:function
+                (let ((takes (mapcar #'settled-type (second type)))
+                      (gives (settled-type (third type))))
+                  (and (every #'identity takes) gives
+                       (list :function takes gives)))))))))
 
 (defun pointer-type-p (type)
   (let ((type (prune type)))
-    (and (consp type) (member (first type) '(:list :struct :array :function)) t)))
+    (and (consp type) (member (first type) '(:list :struct :array)) t)))
 
 (defun type-words (type)
   "TYPE as the language writes it, for a message."
@@ -109,12 +129,32 @@ least that will do: a byte for a number, a boolean for NIL."
           (type-words found) (type-words wanted)
           :wanted wanted :found found))
 
+(defun within-type-p (variable type)
+  "Whether VARIABLE, a type not yet known, is part of TYPE."
+  (let ((type (prune type)))
+    (cond ((eq type variable) t)
+          ((atom type) nil)
+          (t (case (first type)
+               ((:list :array) (within-type-p variable (second type)))
+               (:function (or (some (lambda (each) (within-type-p variable each))
+                                    (second type))
+                              (within-type-p variable (third type)))))))))
+
+(defun check-not-within (variable type form)
+  "Refuse a type that would have itself as a part: a list of itself, or a
+function that takes or gives a function of its own type. It has no end."
+  (when (within-type-p variable type)
+    (refuse 'type-mismatch form
+            "The type of this would have itself as a part, with no end to ~
+             it: something is a list of what it is itself, or a function ~
+             takes or gives back a function of its own type.")))
+
 (defun unify (wanted found form)
   "Make WANTED and FOUND one type, or refuse the program at FORM."
   (let ((a (prune wanted)) (b (prune found)))
     (cond ((eq a b))
-          ((tvar-p a) (bind-tvar a b form wanted found))
-          ((tvar-p b) (bind-tvar b a form wanted found))
+          ((tvar-p a) (check-not-within a b form) (bind-tvar a b form wanted found))
+          ((tvar-p b) (check-not-within b a form) (bind-tvar b a form wanted found))
           ((and (consp a) (consp b) (eq (first a) (first b)))
            (ecase (first a)
              (:list (unify (second a) (second b) form))

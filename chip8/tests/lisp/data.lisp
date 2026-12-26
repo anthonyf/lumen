@@ -112,3 +112,16 @@
         (zero a)
         (+ 1 (aref a 2)))))
    1 4))
+
+(define-run-tests
+  ("ARRAY-LENGTH works its argument out, as a function does"
+   ((defvar *cells* (make-array 12 :element-type '(unsigned-byte 8)))
+    (defvar *calls* 0)
+    (defun cells ()
+      (setq *calls* (+ *calls* 1))
+      *cells*)
+    (defun main ()
+      (let ((n (array-length (cells))))
+        (array-length (cells))
+        (+ n (* 100 *calls*)))))
+   212))

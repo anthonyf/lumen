@@ -82,6 +82,27 @@ be, further on.")
   (bad-assembly "The assembler refused what an ASM form came to."
    (cause bad-assembly-cause)))
 
+(defvar *held* (make-symbol "HELD")
+  "The head of a form the compiler writes, (held type form): FORM, whose
+value has to be of TYPE. No name that can be written is this symbol.")
+
+(defun as-written (form)
+  "FORM without what the compiler wrote into it to hold a value to a type."
+  ;; A form that comes back to itself is left as it is where it does.
+  (let ((above (make-hash-table :test #'eq)))
+    (labels ((written (form)
+               (cond ((atom form) form)
+                     ((gethash form above) form)
+                     ((eq (first form) *held*) (written (third form)))
+                     (t (setf (gethash form above) t)
+                        (let ((first (written (car form)))
+                              (rest (written (cdr form))))
+                          (remhash form above)
+                          (if (and (eq first (car form)) (eq rest (cdr form)))
+                              form
+                              (cons first rest)))))))
+      (written form))))
+
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
 and after them can come keywords for the slots of CLASS."
@@ -90,9 +111,9 @@ and after them can come keywords for the slots of CLASS."
          (for-message (if cut (subseq arguments 0 cut) arguments))
          (initargs (and cut (subseq arguments cut))))
     (apply #'error class
-           :form form :definition *definition* :place *place*
-           :within *within*
-           :message (apply #'format nil control for-message)
+           :form (as-written form) :definition *definition* :place *place*
+           :within (as-written *within*)
+           :message (apply #'format nil control (mapcar #'as-written for-message))
            initargs)))
 
 (defun not-built (form what)
