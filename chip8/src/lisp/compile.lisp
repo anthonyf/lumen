@@ -360,6 +360,7 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR.
 With PARTIAL the program need not be whole: it is checked as far as it
 goes, and NIL comes back if there is no MAIN yet."
   (let ((*program* (make-program))
+        (*stood-for* (make-hash-table :test #'eq))
         (*pending-inline* '())
         (*global-inits* '())
         (*code* '())

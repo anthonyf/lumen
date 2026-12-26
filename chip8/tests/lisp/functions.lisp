@@ -1340,3 +1340,94 @@
         (dotimes (i rounds) (setq s (k (make-p :x 5) :a (one))))
         s)))
    6))
+
+;;; A value written out stays where it is in the call, so NIL can still be
+;;; given where a list is taken to keep.
+(define-run-tests
+  ("an empty list given to keep, before an argument by name that is worked out"
+   ((defun one () 1)
+    (defun k (l &key (a 0)) (declare (owned l)) (if l (+ (car l) a) a))
+    (defun main () (+ (k (list 1) :a 1) (k nil :a (one)))))
+   3)
+  ("an empty list given by name to keep, beside one that is worked out"
+   ((defun one () 1)
+    (defun k (&key l (a 0)) (declare (owned l)) (if l (+ (car l) a) a))
+    (defun main () (+ (k :l (list 1) :a 1) (k :l nil :a (one)))))
+   3)
+  ("a structure made with an empty list and a value that is worked out"
+   ((defun one () 1)
+    (defstruct bag
+      (items nil :type (list (unsigned-byte 8)))
+      (n 0 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((b (make-bag :items nil :n (one))))
+        (bag-n b))))
+   1))
+
+;;; What is refused of an argument is shown as it was written, not as the
+;;; compiler wrote it to work the arguments out in order.
+(defun refusal-shows (forms shown)
+  "Whether compiling FORMS is refused, showing the form SHOWN."
+  (handler-case (progn (xo-lisp:compile-program forms) nil)
+    (xo-lisp:xo-lisp-error (condition)
+      (values (equal shown (xo-lisp:refusal-form condition))
+              (format nil "It showed ~S." (xo-lisp:refusal-form condition))))))
+
+(define-test "a refused argument by where it is, is shown as written"
+  (refusal-shows '((defvar *n* 0)
+                   (defun tick () (setq *n* (+ *n* 1)) *n*)
+                   (defun k (x &key (a 0)) (declare (type (unsigned-byte 8) x)) (+ x a))
+                   (defun main () (k 1000 :a (tick))))
+                 1000))
+
+(define-test "a call refused for a name it hasn't, is shown as written"
+  (refusal-shows '((defvar *n* 0)
+                   (defun tick () (setq *n* (+ *n* 1)) *n*)
+                   (defun k (x &key (a 0)) (+ x a))
+                   (defun main () (k (tick) :zz (tick))))
+                 '(k (tick) :zz (tick))))
+
+(define-test "a variable given to keep without MOVE, is shown as written"
+  (refusal-shows '((defvar *n* 0)
+                   (defun tick () (setq *n* (+ *n* 1)) *n*)
+                   (defun k (l &key (a 0)) (declare (owned l)) (+ (car l) a))
+                   (defun main () (let ((xs (list 1))) (k xs :a (tick)))))
+                 'xs))
+
+;;; What the compiler holds an argument in, to work the arguments out in
+;;; order, borrows nothing once it has passed the argument on.
+(define-run-tests
+  ("a function put in place changes what it was lent, beside an argument that is worked out"
+   ((defun one () 1)
+    (declaim (inline k))
+    (defun k (l &key (a 0)) (declare (mutable l)) (setf (car l) a) (car l))
+    (defun main ()
+      (let ((xs (list 0)))
+        (+ (k xs :a (one)) (car xs)))))
+   2)
+  ("the same, lent by name"
+   ((defun one () 1)
+    (declaim (inline k))
+    (defun k (&key l (a 0)) (declare (mutable l)) (setf (car l) a) (car l))
+    (defun main ()
+      (let ((xs (list 0)))
+        (+ (k :l xs :a (one)) (car xs)))))
+   2))
+
+(define-refusal-tests
+  ("an argument by name that takes from the list lent before it"
+   ((declaim (inline k))
+    (defun k (l &key (a 0)) (declare (mutable l)) (setf (car l) a) (car l))
+    (defun main ()
+      (let ((xs (list 0 1)))
+        (k xs :a (pop xs)))))
+   xo-lisp:borrow-conflict xs)
+  ("a list changed in a function put in place, while a variable borrows from it"
+   ((defun one () 1)
+    (declaim (inline k))
+    (defun k (l &key (a 0)) (declare (mutable l)) (setf (car l) a) (car l))
+    (defun main ()
+      (let ((xs (list 0 1)))
+        (let ((r (rest xs)))
+          (+ (k xs :a (one)) (car r))))))
+   xo-lisp:borrow-conflict xs))
