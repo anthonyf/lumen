@@ -278,6 +278,20 @@ PART."
                                            (not (function-form-p part))
                                            (convert part))))
                  (vars '())
+                 ;; A function of the program that reads the place may
+                 ;; change a global variable, and so may a function
+                 ;; written out that it is given, which may change a
+                 ;; variable of this function too. Nothing that the
+                 ;; language reads a place with changes any.
+                 (program-p (and (consp place)
+                                 (not (and (gethash (symbol-name (first place))
+                                                    *setters*)
+                                           (not (gethash
+                                                 (list 'setf (first place))
+                                                 (program-functions *program*)))
+                                           (not (known (program-setters *program*)
+                                                       (first place)))))))
+                 (function-p (some #'function-form-p parts))
                  (names
                    (loop for (part . later-parts) on parts
                          for (node . later) on nodes
@@ -285,15 +299,21 @@ PART."
                          collect
                          (if (cond ((null node) nil)
                                    ((consp part) t)
-                                   ;; The amount is the last thing worked
-                                   ;; out: a variable there is read then.
-                                   (last-p nil)
                                    ((reference-p node)
-                                    (some (lambda (each)
-                                            (and each
-                                                 (changes-p (reference-var node)
-                                                            each)))
-                                          later))
+                                    (or (some (lambda (each)
+                                                (and each
+                                                     (changes-p (reference-var node)
+                                                                each)))
+                                              later)
+                                        (and program-p
+                                             (or function-p
+                                                 (eq :global
+                                                     (var-kind
+                                                      (reference-var node)))))))
+                                   ;; The amount is the last thing worked
+                                   ;; out: what is not a variable is read
+                                   ;; then.
+                                   (last-p nil)
                                    ((or (literal-p node) (address-p node)) nil)
                                    ;; Something that is read by name and is
                                    ;; no variable of this function: a
