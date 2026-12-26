@@ -486,16 +486,8 @@ once. It takes none that can be left out or are given by name."
 
 (defun convert-variable (name)
   (let ((local (cdr (assoc name *vars*))))
-    (cond ((and local (eq (var-kind local) :left-out))
-           (refuse 'not-built name
-                   "~A is another parameter of ~A, and the value that a ~
-                    parameter has when it is left out can't use one yet. ~
-                    Give the argument in the call, or have ~A take a value ~
-                    that says it was left out and work the other out ~
-                    itself."
-                   name (fn-name (var-fn local)) (fn-name (var-fn local))
-                   :about name))
-          (local (make-reference :var local :type (var-type local) :form name))
+    (unless local (check-not-left-out name))
+    (cond (local (make-reference :var local :type (var-type local) :form name))
           ;; In a LAMBDA that is kept, a variable of the function round it
           ;; is read from the closure's block.
           ((captured-variable name))
@@ -538,6 +530,7 @@ once. It takes none that can be left out or are given by name."
           ((known (program-globals *program*) name)
            (let ((var (known (program-globals *program*) name)))
              (make-reference :var var :type (var-type var) :form name)))
+          (*left-out-of* (refuse-unknown-left-out name))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
 (defun convert-compound (form context)
@@ -788,6 +781,9 @@ the function in place."
                       (*function-values* functions)
                       (*function-types* types)
                       (*inlining* (cons fn *inlining*))
+                      ;; A value for a parameter left out, which this may
+                      ;; be put in place for, is not what is written here.
+                      (*left-out-of* nil)
                       ;; Nor are the variables a closure could capture
                       ;; where the call is written.
                       (*closure* nil))
@@ -1561,51 +1557,52 @@ refused unless that is a function."
             "~A is the compiler's own, and can't be written in a program."
             (first form)))
   (destructuring-bind (fn names default) (rest form)
-    (handler-bind
-        ((unknown-name
-           (lambda (condition)
-             (let ((name (refusal-form condition)))
-               ;; Only a name written in the value itself is said to be
-               ;; of where the function is written: one in a function
-               ;; that the value calls is that function's own mistake.
-               (when (and name (symbolp name)
-                          (not (typep condition 'unknown-function))
-                          (written-in-p name default))
-                 (refuse 'unknown-name name
-                         "There is no variable ~A where ~A is written, ~
-                          which is where the value that its parameter has ~
-                          when it is left out is from: a variable of the ~
-                          function that calls ~A is none of its."
-                         name (left-out-of fn) (left-out-of fn)
-                         :about name))))))
-      ;; The parameters of the function are in scope where the value is
-      ;; written, and here they are only so as to be refused: a global
-      ;; variable of the name is not what was meant.
-      (let ((*vars* (append
-                     (loop for name in names
-                           for entry = (assoc name *vars*)
-                           when entry collect entry)
-                     (loop for parameter in (and (fn-p fn) (fn-parameters fn))
-                           collect (cons (var-name parameter)
-                                         (make-var :name (var-name parameter)
-                                                   :kind :left-out :fn fn)))))
-            (*tags* '())
-            (*blocks* '())
-            (*function-values* '())
-            (*function-types* '())
-            (*closure* nil))
-        (convert default context)))))
+    (let ((*vars* (loop for name in names
+                        for entry = (assoc name *vars*)
+                        when entry collect entry))
+          (*tags* '())
+          (*blocks* '())
+          (*function-values* '())
+          (*function-types* '())
+          (*closure* nil)
+          (*left-out-of* fn))
+      (convert default context))))
 
-(defun left-out-of (fn)
-  "The name of FN, which is a function or the name of what makes a
-structure."
-  (if (fn-p fn) (fn-name fn) fn))
+(defun check-not-left-out (name)
+  "Refuse NAME, which is no variable of the form it is in, if it is a
+parameter of the function whose parameter's value this is: Common Lisp has
+it in scope there, and a global variable of the name is not what was
+meant."
+  (let ((fn *left-out-of*))
+    (when (and (fn-p fn)
+               (find name (fn-parameters fn) :key #'var-name)
+               ;; A variable round a LAMBDA written in the value hides it.
+               (not (loop for closure = *closure* then (closure-parent closure)
+                          while closure
+                            thereis (assoc name (closure-vars closure)))))
+      (refuse 'not-built name
+              "~A is another parameter of ~A, and the value that a ~
+               parameter has when it is left out can't use one yet. Give ~
+               the argument in the call, or have ~A take a value that ~
+               says it was left out and work the other out itself."
+              name (fn-name fn) (fn-name fn) :about name))))
 
-(defun written-in-p (name form)
-  "Whether the symbol NAME is written anywhere in FORM."
-  (if (consp form)
-      (or (written-in-p name (car form)) (written-in-p name (cdr form)))
-      (eq name form)))
+(defun refuse-unknown-left-out (name)
+  "Refuse NAME, which is no variable where the value it is in is written."
+  (let ((of *left-out-of*))
+    (if (fn-p of)
+        (refuse 'unknown-name name
+                "There is no variable ~A where ~A is written, which is ~
+                 where the value that its parameter has when it is left ~
+                 out is from: a variable of the function that calls ~A is ~
+                 none of its."
+                name (fn-name of) (fn-name of) :about name)
+        (refuse 'unknown-name name
+                "There is no variable ~A where the structure ~A is ~
+                 written, which is where the value that its field has ~
+                 when it is left out is from: a variable of the function ~
+                 that makes one is none of its."
+                name of :about name))))
 
 (define-special "MOVE" (form context)
   (with-parts (name) ((rest form) form)

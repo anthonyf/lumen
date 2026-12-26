@@ -35,6 +35,9 @@
                                     Bind it to a variable in the LAMBDA, and ~
                                     use that here."
                                    thing :about thing))
+                          ((and (not (assoc thing *vars*))
+                                (check-not-left-out thing))
+                           nil)
                           ((or (assoc thing *vars*)
                                (gethash thing (program-globals *program*)))
                            (let ((var (or (cdr (assoc thing *vars*))
