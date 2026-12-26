@@ -1767,3 +1767,13 @@
                      (defun main () (let ((*g* nil)) (if *g* 1 2)))))))
     (values (= 1 (length refusals))
             (format nil "~{~A~^; ~}" refusals))))
+
+(define-test "a LET that gives NIL to a global known later to hold a list is refused once for that"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *l*)
+                     (defun main () (let ((*l* nil)) (length *l*)))
+                     (defun s () (setq *l* (list 1 2)))))))
+    (values (= 1 (count-if (lambda (refusal)
+                             (typep refusal 'xo-lisp:not-built))
+                           refusals))
+            (format nil "~{~A~^; ~}" refusals))))
