@@ -2015,6 +2015,11 @@ place:
   or a later part of the place gives the variable that holds it another:
   what the variable held is kept for the place while the rest is worked
   out, and the variable can't be given a new value then.
+- An `incf` or `decf` of a place that a function of the program reads or
+  sets, where the function keeps an argument (`owned`) and the argument
+  is a list made there: it is made once, as Common Lisp makes it, and one
+  list can't be kept by the setter and still read. Bind the list to a
+  variable first.
 
 ### Where it differs from the design, or adds to it
 

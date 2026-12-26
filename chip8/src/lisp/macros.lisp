@@ -204,7 +204,8 @@ setter of the language or of the program takes. NIL if it is neither."
                    (not (gethash (list 'setf (first place))
                                  (program-functions *program*)))
                    (not (known (program-setters *program*) (first place)))
-                   (not (gethash (symbol-name (first place)) *setters*))
+                   (or (gethash (first place) (program-macros *program*))
+                       (not (gethash (symbol-name (first place)) *setters*)))
                    (or (gethash (first place) (program-macros *program*))
                        (gethash (symbol-name (first place)) *macros*)))
         do (setf place
@@ -219,12 +220,25 @@ setter of the language or of the program takes. NIL if it is neither."
         ((or (gethash (list 'setf (first place)) (program-functions *program*))
              (known (program-setters *program*) (first place))
              (and (not (gethash (first place) (program-functions *program*)))
+                  (not (gethash (first place) (program-macros *program*)))
                   (gethash (symbol-name (first place)) *setters*)))
          place)
         (t (let ((word (find-symbol (symbol-name (first place)) '#:xo-lisp)))
              (and word
                   (gethash (list 'setf word) (program-functions *program*))
                   place)))))
+
+(defun changes-p (var node)
+  "Whether running NODE could leave VAR holding something else: by giving
+it a new value, or by popping the list it holds."
+  (or (assigns-p var node)
+      (contains-p (lambda (each)
+                    (and (primitive-p each)
+                         (equal "%POP" (primitive-name each))
+                         (let ((place (first (primitive-arguments each))))
+                           (and (reference-p place)
+                                (eq var (reference-var place))))))
+                  node)))
 
 (defun held-part (part node)
   "A variable to hold what NODE gives, which PART was converted to: a part
@@ -263,7 +277,7 @@ PART."
                                    ((reference-p node)
                                     (some (lambda (each)
                                             (and each
-                                                 (assigns-p (reference-var node)
+                                                 (changes-p (reference-var node)
                                                             each)))
                                           later))
                                    ((or (literal-p node) (address-p node)) nil)
@@ -279,7 +293,20 @@ PART."
                  (place (if (consp place)
                             (cons (first place) (butlast names))
                             place))
-                 (node (let ((*vars* (append
+                 (node (handler-bind
+                           ;; A place that is written wrongly is refused
+                           ;; as it was written, with none of the
+                           ;; variables made here.
+                           ((malformed-form
+                              (lambda (refusal)
+                                (declare (ignore refusal))
+                                (when vars
+                                  (convert (stands-for
+                                            `(setf ,written
+                                                   (,operator ,written ,by))
+                                            form)
+                                           context)))))
+                         (let ((*vars* (append
                                       (mapcar (lambda (var)
                                                 (cons (var-name var) var))
                                               (reverse vars))
@@ -289,7 +316,7 @@ PART."
                                           (,operator ,place
                                                      ,(first (last names))))
                                    form)
-                                  context))))
+                                  context)))))
             (if vars
                 (make-binding :vars vars :body node :form form
                               :type (node-type node))
