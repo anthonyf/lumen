@@ -2015,6 +2015,25 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
+- A parameter, of a function or of a `lambda`, with the name of a global
+  variable. Common Lisp gives the global variable itself the argument for
+  as long as the function runs. It used to be a variable of the function
+  alone, which the functions it called did not see.
+- A `let` of a global variable that is left early, by `return-from`,
+  `return` or `go`: the variable has its old value again at the end of
+  the `let`, and only there.
+- A `let` of a global variable that holds a list, a structure or an
+  array.
+
+### A LET of a global variable
+
+**Decided.** A program that is accepted gives what it gives in Common
+Lisp, and one that does not is a bug. A global variable is one that
+`defvar` defined, wherever in the program that is, and a `let` of its
+name gives the variable itself the value for as long as the `let`'s forms
+run: every function called from them reads it, and the variable has its
+old value again afterwards. `let*`, `dotimes`, `dolist` and `do` bind as
+`let` does. The values of a `let` are all worked out before any is given.
 
 ### Where it differs from the design, or adds to it
 

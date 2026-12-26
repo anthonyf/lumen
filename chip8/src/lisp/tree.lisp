@@ -212,6 +212,10 @@ else."
   "The variables of the functions this one is being put in place in, which
 are not in scope by name, but which a function it was given may use.")
 (defvar *tags* '() "The tags in scope: (name . label).")
+(defvar *rebinding* '()
+  "For each LET of a global variable that the form being converted is in:
+(names tags blocks), the variables, and the tags and blocks that were in
+scope round the LET, which are not to be gone to from in it.")
 (defvar *blocks* '()
   "The blocks in scope: (name result-VAR label used-p VARS-outside).")
 (defvar *inlining* '() "The inline functions being put in place.")
