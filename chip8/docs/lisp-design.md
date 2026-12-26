@@ -1948,6 +1948,4 @@ These were settled in the building, and none has been agreed:
   it can in Common Lisp: `(defun f (a &optional (b (+ a 1))) ...)` is
   refused.
 
-What the checker doesn't catch: a function that moves or frees a global
-variable while its caller holds a borrow from that variable. And nothing
-checks that an index is inside its array.
+Nothing checks that an index is inside its array.
