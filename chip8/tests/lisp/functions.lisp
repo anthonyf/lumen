@@ -1583,6 +1583,13 @@
       (funcall f n))
     (defun main () (more 3)))
    xo-lisp:type-mismatch)
+  ("the same, of a LAMBDA that takes nothing, put in place"
+   ((defvar *g* 0)
+    (declaim (inline more))
+    (defun more (n &optional (f (lambda () (setq *g* 1) (list 1))))
+      (+ n (funcall f)))
+    (defun main () (more 3)))
+   xo-lisp:type-mismatch nil "This is (list")
   ("what the compiler writes for a parameter left out can't be written"
    (%left-out 1 2 3)
    xo-lisp:malformed-form nil "the compiler's own"))
