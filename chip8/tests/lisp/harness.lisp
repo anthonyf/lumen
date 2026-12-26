@@ -350,6 +350,32 @@ was freed was used again."
                                                  ~S and ~D were expected."
                                             value used ,expected ,bytes))))))))
 
+(defmacro define-leak-tests (&body tests)
+  "Each of TESTS is (name program expected), and PROGRAM does something
+ROUNDS times, by that name. It is run doing it twice and doing it a
+thousand times: it has to give EXPECTED, in which ROUNDS is the thousand,
+and the heap has to have grown no further for the thousand than for the
+two. A leak of a byte a round shows, which a count of rounds that the
+heap happens to hold would not. Only the longer program is recorded."
+  `(progn
+     ,@(loop for (name program expected) in tests
+             collect `(define-test ,name
+                        (flet ((run (rounds)
+                                 (multiple-value-bind (value machine compiled)
+                                     (run-program (subst rounds 'rounds
+                                                         (as-program ',program)))
+                                   (values (heap-used compiled machine) value))))
+                          (let ((few (let ((*test* nil)) (run 2))))
+                            (multiple-value-bind (many value) (run 1000)
+                              (let ((expected (let ((rounds 1000))
+                                                (declare (ignorable rounds))
+                                                ,expected)))
+                                (values (and (eql value expected) (eql few many))
+                                        (format nil "It gave ~S, and ~S was expected. It took ~
+                                                     ~D bytes of heap for 2 rounds and ~D ~
+                                                     for 1000."
+                                                value expected few many))))))))))
+
 (defun lit (rows)
   "How many pixels of ROWS are lit."
   (loop for row in rows sum (count #\. row :test #'char/=)))

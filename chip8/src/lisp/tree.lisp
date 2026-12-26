@@ -23,6 +23,7 @@
   (data '())                                  ; (label . bytes), last first
   (routines (make-hash-table :test #'equal))  ; routines made for this program
   (taken '())                                 ; (FN . number): functions kept as values
+  (given '())                                 ; (FN . what it gives, each time it is kept)
   (dispatchers '())                           ; (type FN form): see FUNCALL
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made

@@ -1886,11 +1886,26 @@ These were settled in the building, and none has been agreed:
   - A call through a value may reach any function of its type that the
     program keeps anywhere. So a function kept as a value can't itself call
     through a value of its own type: that would be recursion. As its
-    last thing it can, if what the type gives back is not a pointer.
+    last thing it can, if what the type gives back is a number: not a
+    pointer, and not nothing, for the value of a call through a type
+    that gives nothing back can't be what a function gives.
   - The functions of one type have to agree on what they give back: all
     something new, or all part of what they were lent.
-  - A type that gives nothing back can't hold a function that gives a
-    value.
+  - A type that gives nothing back holds a function that gives a value
+    too, as a parameter declared so does: the value is never looked at,
+    and if it is something the function made, it is freed. Such functions
+    need not agree on what they give. The value of a call through that
+    type can't be used. What is not built of it:
+    - Which a function is kept as is settled where it is first put or
+      called, so a variable that is called for its value can't then be
+      put where nothing is given back; a variable that isn't can.
+    - What a call through a value gives is settled by the call: a
+      function that such a call gave back can't be put where nothing is
+      given back, where one that a call by name gave back can.
+    - A call of a function that gives something, through a type that
+      gives nothing back, is not the last thing of the function that
+      makes it, and takes a return address more than other calls through
+      a value.
   - A program can keep 255 functions as values.
   - A function that calls through a value of a type the program keeps
     nothing of is refused only if the program can come to call it.

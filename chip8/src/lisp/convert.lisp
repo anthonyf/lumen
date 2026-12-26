@@ -421,15 +421,7 @@ once. It takes none that can be left out or are given by name."
                     (let ((node (convert (list 'function given)))
                           (declared (cdr (assoc name *function-types*))))
                       (when declared
-                        ;; One declared to give nothing may be one that
-                        ;; gives something.
-                        (let ((declared (resolve declared))
-                              (found (resolve (node-type node))))
-                          (if (and (consp declared) (eq (first declared) :function)
-                                   (eq (third declared) :void)
-                                   (consp found) (eq (first found) :function))
-                              (unify declared (list :function (second found) :void) name)
-                              (unify declared found name))))
+                        (hold-value-to-type node declared name))
                       node))
                    ((function-name-p given)
                     (refuse 'not-built name
@@ -693,8 +685,9 @@ the function in place."
   (let ((name (fn-name fn)))
     (if (consp name) (second name) name)))
 
-(defun convert-function (fn)
-  "Convert the body of FN, which is compiled as a function of its own."
+(defun convert-function (fn &optional (context :value))
+  "Convert the body of FN, which is compiled as a function of its own. In
+the context :EFFECT nothing comes of what its body gives."
   (unless (fn-converted-p fn)
     (setf (fn-converted-p fn) t)
     (let ((*fn* fn)
@@ -704,9 +697,10 @@ the function in place."
                           (fn-parameters fn)))
           (*outside* '())
           (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
-      (let ((body (convert-block (block-name fn) (fn-source fn) :value
+      (let ((body (convert-block (block-name fn) (fn-source fn) context
                                  (fn-name fn) :whole-p t)))
-        (unify (fn-result fn) (node-type body) (node-form body))
+        (unless (eq context :effect)
+          (unify (fn-result fn) (node-type body) (node-form body)))
         (setf (fn-body fn) body)))))
 
 (defun convert-primitive (info form)
@@ -974,7 +968,9 @@ function it is put in place in do not."
 ;;; A function that is kept, in a variable or a field, is a number: which
 ;;; of the functions the program keeps it is. A call through one goes to a
 ;;; function the compiler writes for each type of function, which looks at
-;;; the number and calls the function it stands for, as its last thing.
+;;; the number and calls the function it stands for, as its last thing
+;;; unless the function gives something and the type nothing: see
+;;; WRITE-DISPATCHER.
 ;;; Everything else is then as for any call: where arguments go, what is
 ;;; lent, how deep calls nest, and that nothing is entered twice.
 
@@ -991,9 +987,13 @@ function it is put in place in do not."
     (when (> (cdr entry) 255)
       (refuse 'too-many form "A program can keep 255 functions as values."
               :limit 255 :count (cdr entry)))
-    (constant (cdr entry)
-              (list :function (mapcar #'var-type (fn-parameters fn)) (fn-result fn))
-              form)))
+    ;; Kept where a function that gives nothing is wanted, it gives
+    ;; nothing: so what it gives is settled by where this is put.
+    (let ((gives (make-gives-tvar (fn-result fn))))
+      (push (cons fn gives) (program-given *program*))
+      (constant (cdr entry)
+                (list :function (mapcar #'var-type (fn-parameters fn)) gives)
+                form))))
 
 (defun dispatcher (type form)
   "The function that calls whichever function of TYPE it is given."
@@ -1024,7 +1024,8 @@ function it is put in place in do not."
 (defun call-value (function arguments form context)
   "The call of what FUNCTION comes to, a function kept as a value."
   (let* ((called (convert function))
-         (type (settled-type (node-type called))))
+         (type (progn (settle-gives (node-type called) form)
+                      (settled-type (node-type called)))))
     (unless (and (consp type) (eq (first type) :function))
       (refuse 'type-mismatch form
               "What is called here is ~A, and has to be known to be a function ~
@@ -1053,20 +1054,43 @@ function it is put in place in do not."
   "The IF of a function the compiler writes to call through a value, by
 which a form of one is known.")
 
+(defvar *for-nothing* (make-symbol "PROGN")
+  "The PROGN of a call, in such a function, of what gives something and is
+called for nothing.")
+
 (defun chosen-among (form)
   "The names of the functions that FORM, of such a function, chooses among."
-  (if (and (consp form) (eq (first form) *choose*))
-      (cons (first (third form)) (chosen-among (fourth form)))
-      (list (first form))))
+  (cond ((and (consp form) (eq (first form) *choose*))
+         (append (chosen-among (third form)) (chosen-among (fourth form))))
+        ((and (consp form) (eq (first form) *for-nothing*))
+         (chosen-among (second form)))
+        (t (list (first form)))))
+
+(defun kept-for-nothing-p (fn)
+  "Whether FN is kept somewhere as a function that gives nothing, though it
+gives something."
+  (loop for (each . gives) in (program-given *program*)
+          thereis (and (eq each fn) (eq (prune gives) :void))))
+
+(defun kept-for-something-p (fn)
+  "Whether FN is kept somewhere as a function that gives what it gives, or
+could be: not only where nothing is given back."
+  (loop for (each . gives) in (program-given *program*)
+          thereis (and (eq each fn) (not (eq (prune gives) :void)))))
 
 (defun kept-of-type (type)
-  "The functions of TYPE the program keeps as values, each with its number."
+  "The functions of TYPE the program keeps as values, each with its number.
+Of a type that gives nothing, those too that give something and are kept
+as if they gave none."
   (loop for (each . number) in (reverse (program-taken *program*))
-        when (equal type
-                    (settled-type
-                     (list :function
-                           (mapcar #'var-type (fn-parameters each))
-                           (fn-result each))))
+        for takes = (mapcar #'var-type (fn-parameters each))
+        ;; What is still not settled of a function it takes, when the
+        ;; program is done, never will be.
+        when (or (and (kept-for-something-p each)
+                      (equal type (settled-type (list :function takes (fn-result each)) t)))
+                 (and (eq (third type) :void)
+                      (kept-for-nothing-p each)
+                      (equal type (settled-type (list :function takes :void) t))))
           collect (cons each number)))
 
 (defun write-dispatcher (type fn usable)
@@ -1091,7 +1115,14 @@ when the ROM is made, and one that can't is none the worse."
     ;; IF and = are written with names of their own, which the program
     ;; can't have given another meaning.
     (labels ((call (entry)
-               `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments)))
+               (let ((call `(,(fn-name (car entry)) ,@(mapcar #'var-name arguments))))
+                 ;; What gives something, called for nothing, is not the
+                 ;; last thing: what it gives is let go of, and freed if
+                 ;; the function made it.
+                 (if (and (eq (third type) :void)
+                          (not (eq (prune (fn-result (car entry))) :void)))
+                     `(,*for-nothing* ,call 0)
+                     call)))
              (choose (kept)
                (if (rest kept)
                    `(,*choose* (,(make-symbol "=") ,(var-name which)
@@ -1136,6 +1167,30 @@ NIL if nothing."
              ;; one thing that is passed along.
              (values (gethash declared (program-inherited *program*)))
              (third type)))))
+
+(defun hold-value-to-type (node declared name)
+  "Hold NODE, a function kept as a value that the parameter NAME was given,
+to the type the parameter is DECLARED to have: it takes what that says, and
+gives what that says, or what was said where it came from. Whether it is
+kept as one that gives nothing is still for where it is put to say."
+  (let ((wanted (prune declared))
+        (found (node-type node)))
+    (if (and (consp wanted) (eq (first wanted) :function))
+        (let ((held (result-held declared))
+              (gives (third found)))
+          (unify (list :function (second wanted) :void)
+                 (list :function (second found) :void)
+                 name)
+          (when held
+            (if (and (gives-tvar-p gives) (null (tvar-link gives)))
+                (dolist (each (tvar-gives gives)) (unify held each name))
+                (unify held gives name)))
+          ;; One declared to give nothing is kept as one that gives
+          ;; nothing. One declared to give something may yet be put where
+          ;; nothing is given back.
+          (when (eq (prune (third wanted)) :void)
+            (unify (third wanted) gives name)))
+        (unify declared found name))))
 
 (defun check-value-wanted (name declared context form)
   "Refuse FORM if the value is wanted of NAME, which is DECLARED to give
