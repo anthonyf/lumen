@@ -94,10 +94,11 @@ that can be written is this symbol.")
 the compiler writes. No name that can be written is this symbol.")
 
 (defvar *left-out* (make-symbol "%LEFT-OUT")
-  "The head of a form the compiler writes, (left-out fn names form): FORM,
-the value that a parameter of FN has when it is left out of a call, which
-sees no variable of where the call is written but those called NAMES. No
-name that can be written is this symbol.")
+  "The head of a form the compiler writes, (left-out fn before names form):
+FORM, the value that a parameter of FN has when it is left out of a call.
+It sees no variable of where the call is written but those called NAMES.
+BEFORE names the parameters of FN before that one, which Common Lisp has
+in scope there. No name that can be written is this symbol.")
 
 (defvar *held* (make-symbol "HELD")
   "The head of a form the compiler writes, (held type form): FORM, whose
@@ -123,7 +124,7 @@ or wrote in place of a part of it."
                (cond ((atom form) form)
                      ((gethash form above) form)
                      ((eq (first form) *held*) (written (third form)))
-                     ((eq (first form) *left-out*) (written (fourth form)))
+                     ((eq (first form) *left-out*) (written (fifth form)))
                      ((and *stood-for* (nth-value 1 (gethash form *stood-for*)))
                       (setf (gethash form above) t)
                       (prog1 (written (gethash form *stood-for*))
