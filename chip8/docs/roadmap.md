@@ -128,9 +128,9 @@ environment on the heap. What is to be thought through to build it:
   the closure's own from then on: `setq` on it inside the closure changes
   the closure's copy, which it keeps between calls, as a counter does, and
   changes nothing outside. So that no program gives a wrong answer without
-  a word, one is refused where a closure that is kept changes a number it
-  captured and the variable is read outside afterwards: the two would no
-  longer agree, and the message says so. A `lambda` that an inline
+  a word, one is refused where a closure, kept or only lent to a call,
+  changes a number it captured and the variable is read outside
+  afterwards: the two would no longer agree, and the message says so. A `lambda` that an inline
   function only calls, and neither keeps nor passes on, is no closure: it
   is put in place of the call, and changes the variable itself, as it
   does today. One that the inline function passes on to a function that
