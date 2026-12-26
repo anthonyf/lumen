@@ -284,13 +284,14 @@ PART."
                  ;; variable of this function too. Nothing that the
                  ;; language reads a place with changes any.
                  (program-p (and (consp place)
-                                 (not (and (gethash (symbol-name (first place))
-                                                    *setters*)
-                                           (not (gethash
-                                                 (list 'setf (first place))
-                                                 (program-functions *program*)))
-                                           (not (known (program-setters *program*)
-                                                       (first place)))))))
+                                 (not (known (program-setters *program*)
+                                             (first place)))
+                                 (or (gethash (list 'setf (first place))
+                                              (program-functions *program*))
+                                     (not (gethash (symbol-name (first place))
+                                                   *setters*)))))
+                 ;; The variables held for that alone.
+                 (cautious '())
                  (function-p (some #'function-form-p parts))
                  (names
                    (loop for (part . later-parts) on parts
@@ -309,7 +310,8 @@ PART."
                                              (or function-p
                                                  (eq :global
                                                      (var-kind
-                                                      (reference-var node)))))))
+                                                      (reference-var node))))
+                                             (push node cautious))))
                                    ;; The amount is the last thing worked
                                    ;; out: what is not a variable is read
                                    ;; then.
@@ -352,9 +354,34 @@ PART."
                                    form)
                                   context)))))
             (if vars
-                (make-binding :vars vars :body node :form form
-                              :type (node-type node))
+                (let ((binding (make-binding :vars vars :body node :form form
+                                             :type (node-type node))))
+                  (dolist (var vars)
+                    (when (member (var-init var) cautious)
+                      (push (list binding var (reference-var (var-init var)))
+                            (program-read-first *program*))))
+                  binding)
                 node))))))
+
+(defun read-as-written ()
+  "Have each variable that was held only lest the reading of a place
+change it, and that holds a list, a structure or an array, be read where
+it is written after all. What such a variable holds can't be changed for
+another while it is lent to what reads the place, which the checker sees
+to, and a second variable that borrows it would only be in the way of
+what sets the place."
+  (loop for (binding var original) in (program-read-first *program*)
+        when (pointer-type-p (var-type var))
+          do (labels ((walk (node)
+                        (cond ((and (reference-p node)
+                                    (eq var (reference-var node)))
+                               (make-reference :var original
+                                               :type (node-type node)
+                                               :form (node-form node)))
+                              (t (map-children #'walk node) node))))
+               (setf (binding-vars binding) (remove var (binding-vars binding))
+                     (binding-body binding) (walk (binding-body binding)))))
+  (setf (program-read-first *program*) '()))
 
 (define-special "INCF" (form context) (convert-modify '+ form context))
 (define-special "DECF" (form context) (convert-modify '- form context))

@@ -34,6 +34,8 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
+  (read-first '())                            ; (binding VAR VAR): see
+                                              ; READ-AS-WRITTEN
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
