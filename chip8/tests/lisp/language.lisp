@@ -388,6 +388,21 @@
    ((defmacro reset () '(progn (setq xs (list 9 9)) 1))
     (defun main () (let ((xs (list 1 2 3))) (incf (car xs) (reset)) (car xs))))
    xo-lisp:borrow-conflict)
+  ("incf of the first of a list by what is popped off it"
+   (let ((xs (list 1 2 3))) (incf (car xs) (pop xs)) (car xs))
+   xo-lisp:borrow-conflict)
+  ("the same, of a global, popped in a function put in place"
+   ((defvar *xs* (list 1 2 3))
+    (declaim (inline off))
+    (defun off () (pop *xs*))
+    (defun main () (incf (car *xs*) (off)) (car *xs*)))
+   xo-lisp:borrow-conflict)
+  ("incf of a place written with too much shows it as written"
+   ((defun one () 1)
+    (defun main ()
+      (let ((a (make-array 4 :initial-element 1)))
+        (incf (aref a (one) (one)) (one)))))
+   xo-lisp:malformed-form nil "too many elements")
   ("incf of what is no place"
    ((defun one () 1)
     (defun main () (incf (one) (one))))
