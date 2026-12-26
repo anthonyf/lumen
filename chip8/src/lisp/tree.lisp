@@ -34,8 +34,12 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
-  (narrowed '())                              ; (VAR type form definition
-                                              ; place): see SETTLE-NARROWED
+  (narrowed '())                              ; (VAR through form definition
+                                              ; place): see REFUSE-NARROWED
+  (obliged '())                               ; (node form definition place):
+                                              ; see OBLIGE
+  (kept '())                                  ; (FN form definition place):
+                                              ; each function kept as a value
   (read-first '())                            ; (binding VAR VAR nodes): see
                                               ; READ-AS-WRITTEN
   (planes-p nil)                              ; whether the second plane is drawn in
@@ -61,6 +65,11 @@
 
 ;;; --- Variables and functions --------------------------------------------
 
+;;; Whether a place may hold NIL: see "A number or NIL" in convert.lisp.
+(defstruct nvar
+  state           ; T once it is known that it may
+  (to '()))       ; the NVARs of the places that what is here is given to
+
 (defstruct var
   name
   (type (make-tvar))
@@ -68,6 +77,8 @@
   fn              ; the function whose memory it lives in
   ownership       ; NIL, :OWNED or :MUTABLE, as declared
   assigned-p      ; whether a SETQ changes it
+  (null (make-nvar)) ; whether it may hold NIL
+  (given '())     ; of each SETQ of it, whether what it gives may be NIL
   init            ; the node it starts as, for a local
   slot            ; where in its function's memory
   place)          ; where in the machine: (:REGISTER n) or (:MEMORY address)
@@ -83,6 +94,7 @@
   source          ; the forms of the body
   body            ; the body as a node, once converted
   (result (make-tvar))
+  (result-null (make-nvar)) ; whether what it gives back may be NIL
   inline-p
   library-p
   converted-p
@@ -133,7 +145,9 @@ pointer to its block, if it is the body of a closure."
 
 (defstruct node
   form            ; what was written, for a refusal to show
-  (type (make-tvar)))
+  (type (make-tvar))
+  null)           ; T if it is NIL, or the NVAR that says whether it may
+                  ; be: of a literal and of an IF. See NULL-OF.
 
 (defgeneric map-children (function node)
   (:documentation "Put, in place of each node that is a part of NODE, what
@@ -211,12 +225,8 @@ else."
 each (var (type . form) ...): the types are those of the readings of it
 there, which are settled when the whole of that part has been seen.")
 
-(defvar *through* '()
-  "What is known of a variable only while another is not given a new
-value, in the function being converted: (through var type form), for the
-LET of THROUGH to see to when it has all of its body.")
-
-(defun nil-node (form) (constant 0 (make-nil-tvar) form))
+(defun nil-node (form)
+  (make-literal :value 0 :type (make-nil-tvar) :form form :null t))
 
 ;;; --- What is in scope ---------------------------------------------------
 

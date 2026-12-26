@@ -74,10 +74,12 @@ Still to do, of the number or NIL:
 
 - a number of 16 bits or NIL, which is three bytes and more than a
   value takes anywhere so far;
-- what is known after a test that leaves: `(unless x (return))`;
-- a global variable, and a variable read in a `lambda` that is kept,
-  known not to be NIL by a test;
-- a number or NIL compared with a number, by `eql`;
+- a variable that is given NIL by a `setq`, known not to be NIL from a
+  test to the next `setq` of it, and not only through a copy;
+- a global variable known not to be NIL by a test;
+- a number or NIL captured by a closure, held in a list or an array, and
+  taken or given by a function that is kept as a value;
+- a number or NIL compared with a number;
 - a function that is only ever called for what it does, not made to give
   a number or NIL that nobody looks at.
 

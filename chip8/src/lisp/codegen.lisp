@@ -873,36 +873,33 @@ makes the code that jumps on it."
   :generator #'gen-shift
   :pure-p t)
 
-;;; A number made a number or NIL, and one of those read as the number
-;;; it has been found to be. The byte that says which comes first.
-(define-primitive "%SOME" (1)
+;;; What is given to a place that holds a number or NIL, and one of those
+;;; read as the number it has been found to be. The byte that says which
+;;; comes first. SETTLE-NODE leaves only those that do something.
+(define-primitive "%FLOW" (1)
   :generator (lambda (node)
                (let ((argument (first (primitive-arguments node))))
-                 (gen argument)
-                 (when (and (= 2 (node-size node)) (= 1 (node-size argument)))
-                   (emit 'ld (v 1) (v 0))
-                   (emit 'ld (v 0) 1))))
-  ;; A number, until its place is found to hold NIL too.
+                 (ecase (primitive-data node)
+                   (:some (gen argument)
+                    (emit 'ld (v 1) (v 0))
+                    (emit 'ld (v 0) 1))
+                   (:none (gen-effect argument)
+                    (load-constant 0 2)))))
+  ;; While the program is converted, a number is what it is.
   :teller (lambda (node)
-            (if (maybe-type-p (node-type node))
-                (values nil nil)
-                (constant-value (first (primitive-arguments node)))))
-  :pure-p t)
+            (let ((argument (first (primitive-arguments node))))
+              (if (or (member (primitive-data node) '(:some :none))
+                      (eq t (null-of argument)))
+                  (values nil nil)
+                  (constant-value argument)))))
 
 (define-primitive "%VALUE" (1)
   :generator (lambda (node)
-               (let ((argument (first (primitive-arguments node))))
-                 (gen argument)
-                 (cond ((maybe-type-p (resolve (node-type argument)))
-                        (emit 'ld (v 0) (v 1)))
-                       ;; Of a variable that is only ever NIL: this is
-                       ;; never come to.
-                       ((/= (node-size node) (node-size argument))
-                        (load-constant 0 (node-size node))))))
+               (gen (first (primitive-arguments node)))
+               (emit 'ld (v 0) (v 1)))
   :teller (lambda (node)
             (let ((argument (first (primitive-arguments node))))
-              (if (or (maybe-type-p (node-type argument))
-                      (nil-type-p (node-type argument)))
+              (if (maybe-type-p (node-type argument))
                   (values nil nil)
                   (constant-value argument))))
   :pure-p t)

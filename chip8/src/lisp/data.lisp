@@ -120,8 +120,9 @@ own, nor the keywords, nor none at all."
     (let* ((info (gethash name (program-structs *program*)))
            (nodes (loop for value in values
                         for (nil type) in (struct-info-fields info)
-                        collect (let ((node (convert value)))
-                                  (flow node type (node-form node))))))
+                        collect (let ((node (convert value :any)))
+                                  (flow node type (maybe-type-p type)
+                                        (node-form node))))))
       (make-primitive :name "%MAKE-STRUCT" :arguments nodes :data info :form form
                       :type (list :struct name)))))
 
@@ -137,9 +138,10 @@ own, nor the keywords, nor none at all."
   (with-parts (name field-name structure value) ((rest form) form)
     (let ((field (find-field name field-name form)))
       (let ((structure (convert structure))
-            (value (convert value)))
+            (value (convert value :any)))
         (unify (list :struct name) (node-type structure) (node-form structure))
-        (setf value (flow value (second field) (node-form value)))
+        (setf value (flow value (second field) (maybe-type-p (second field))
+                          (node-form value)))
         (make-primitive :name "%SET-FIELD" :arguments (list structure value)
                         :data field :form form :type :void)))))
 

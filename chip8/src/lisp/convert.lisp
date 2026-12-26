@@ -4,8 +4,18 @@
 
 ;;; --- Types as they are written ------------------------------------------
 
+(defvar *within-type* nil
+  "Whether the type being read is part of another: of a list, an array or
+a function.")
+
 (defun parse-type (spec form)
   "The type that SPEC writes, as Common Lisp would: (unsigned-byte 8), LIST."
+  (if (and (consp spec) (symbolp (first spec))
+           (named-p (first spec) "LIST" "ARRAY" "SIMPLE-ARRAY" "VECTOR" "FUNCTION"))
+      (let ((*within-type* t)) (parse-type-1 spec form))
+      (parse-type-1 spec form)))
+
+(defun parse-type-1 (spec form)
   (flet ((bad () (refuse 'malformed-form form "~S is not a type." spec)))
     (cond ((null spec) (bad))
           ((symbolp spec)
@@ -42,6 +52,13 @@
                                                      (named-p each "NULL")))
                                               (rest spec))
                                  form)))
+             (when *within-type*
+               (refuse 'not-built form
+                       "~S: a number or NIL can be held by a variable, a ~
+                        parameter, a field of a structure and what a function ~
+                        gives, and not yet by a list, an array, or a function ~
+                        that is kept as a value."
+                       spec))
              (unless (member of '(:u8 :s8))
                (refuse 'not-built form
                        "~S: only a number of 8 bits or NIL can be held yet."
@@ -453,8 +470,15 @@ slots of DEFINER."
 ;;; --- Conversion ---------------------------------------------------------
 
 (defun convert (form &optional (context :value))
-  "The node for FORM. CONTEXT is :VALUE, or :EFFECT where the value is not
+  "The node for FORM. CONTEXT is :VALUE, where its value is used as it is;
+:ANY, where it is given to a place, and may be a number or NIL; :TEST,
+where it is only tested, and may be one too; or :EFFECT, where it is not
 wanted."
+  (let ((node (convert-form form context)))
+    (when (eq context :value) (oblige node form))
+    node))
+
+(defun convert-form (form context)
   (cond ((and (consp form) (eq (first form) *held*))
          (let ((node (convert (third form))))
            (unify (second form) (node-type node) (third form))
@@ -465,7 +489,10 @@ wanted."
         ((characterp form) (not-built form "Characters are"))
         ((keywordp form)
          (refuse 'malformed-form form "A keyword has no value here."))
-        ((symbolp form) (narrowed (convert-variable form) form))
+        ;; What is only tested is read as it is.
+        ((symbolp form) (if (eq context :test)
+                            (convert-variable form)
+                            (narrowed (convert-variable form) form)))
         ((stringp form) (not-built form "Strings are"))
         ((atom form) (refuse 'malformed-form form "This can't be compiled."))
         ((not (proper-list-p form))
@@ -510,8 +537,11 @@ once. It takes none that can be left out or are given by name."
   "FORMS in turn, as one node. The value is the last one's."
   (cond ((null forms) (nil-node form))
         ((null (rest forms)) (convert (first forms) context))
-        (t (let ((nodes (loop for (each . more) on forms
-                              collect (convert each (if more :effect context)))))
+        (t (let ((nodes (let ((*narrowed* *narrowed*))
+                          (loop for (each . more) on forms
+                                collect (let ((node (convert each (if more :effect context))))
+                                          (narrow-after node)
+                                          node)))))
              (make-series :forms nodes :form form
                             :type (node-type (first (last nodes))))))))
 
@@ -638,13 +668,13 @@ once. It takes none that can be left out or are given by name."
   (let ((arguments (match-arguments fn (rest form) form)))
     (if (and (fn-inline-p fn) (not (member fn *inlining*)))
         (inline-call fn arguments form context)
-        (let ((nodes (mapcar #'convert arguments)))
+        (let ((nodes (mapcar (lambda (argument) (convert argument :any))
+                             arguments)))
           (make-call :fn fn :form form :type (fn-result fn)
                      :arguments
                      (loop for node in nodes
                            for parameter in (fn-parameters fn)
-                           collect (flow node (var-type parameter)
-                                         (node-form node))))))))
+                           collect (flow-to node parameter (node-form node))))))))
 
 (defun function-form-p (form)
   "Whether FORM is a function written out: #'name, a LAMBDA, or a parameter
@@ -758,7 +788,7 @@ the function in place."
                      for argument in arguments
                      unless (function-form-p argument)
                        collect (make-var :name (var-name parameter) :kind :local
-                                         :fn *fn* :init (convert argument)
+                                         :fn *fn* :init (convert argument :any)
                                          :ownership (var-ownership parameter)))))
     (loop for (nil given) in functions
           do (when (and given (symbolp given))
@@ -806,8 +836,8 @@ the function in place."
                              when kept collect kept)
                        vars form)
     (loop for var in vars
-          do (unify (var-type var) (node-type (var-init var))
-                    (node-form (var-init var))))
+          do (setf (var-init var)
+                   (flow-to (var-init var) var (node-form (var-init var)))))
     (let ((body (let ((*outside* (append *vars* *outside*))
                       (*vars* (mapcar (lambda (var) (cons (var-name var) var)) vars))
                       (*tags* '())
@@ -843,11 +873,13 @@ the context :EFFECT nothing comes of what its body gives."
                           (fn-parameters fn)))
           (*outside* '())
           (*tags* '()) (*blocks* '()) (*inlining* (list fn))
-          (*narrowed* '()) (*through* '()))
-      (let ((body (convert-block (block-name fn) (fn-source fn) context
+          (*narrowed* '()))
+      (let ((body (convert-block (block-name fn) (fn-source fn)
+                                 (if (eq context :effect) :effect :any)
                                  (fn-name fn) :whole-p t)))
         (unless (eq context :effect)
-          (setf body (flow body (fn-result fn) (node-form body))))
+          (setf body (flow body (fn-result fn) (fn-result-null fn)
+                           (node-form body))))
         (setf (fn-body fn) body)))))
 
 (defun convert-primitive (info form)
@@ -870,8 +902,20 @@ the context :EFFECT nothing comes of what its body gives."
                    (/= (primitive-info-most info) (primitive-info-least info))
                    (primitive-info-most info))
               count))
-    (let ((node (make-primitive :name name :form form
-                                :arguments (mapcar #'convert arguments))))
+    ;; NIL is compared with by asking whether the other is NIL.
+    (when (and (string= name "EQ") (= count 2) (member nil arguments))
+      (return-from convert-primitive
+        (convert (stands-for `(not ,(if (null (first arguments))
+                                        (second arguments)
+                                        (first arguments)))
+                             form))))
+    (let ((node (make-primitive
+                 :name name :form form
+                 :arguments (if (string= name "NOT")
+                                ;; A test, of what may be a number or NIL.
+                                (mapcar (lambda (argument) (convert argument :test))
+                                        arguments)
+                                (mapcar #'convert arguments)))))
       (funcall (primitive-info-typer info) node)
       ;; What is made of numbers written out is worked out here, as a
       ;; number of whatever size it comes to: (+ 250 10) is 260.
@@ -908,90 +952,125 @@ the context :EFFECT nothing comes of what its body gives."
 
 ;;; --- A number or NIL ------------------------------------------------------
 ;;;
-;;; What a place is given says what it holds. A place given only numbers
-;;; holds a number, and one given NIL as well holds a number or NIL, which
-;;; is not a number: it is tested, and where it has been found not to be
-;;; NIL it is read as the number it is.
+;;; Whether a value may be NIL is kept apart from its type. A place, which
+;;; is a variable, a parameter, what a function gives back, or what an IF
+;;; or a BLOCK gives, may hold NIL if anything given to it may be NIL: that
+;;; is an NVAR, which is told by each thing given to the place. The types
+;;; are worked out as if NIL were not there. When the whole program has
+;;; been converted, a place whose type is a number and that may hold NIL
+;;; is a number or NIL, (:MAYBE number): SETTLE-NUMBERS-OR-NIL, in
+;;; compile.lisp. Until then only what is declared one is of that type.
+;;;
+;;; A value that may be NIL is refused where it is used as a number: it is
+;;; converted for its value, and not given to a place or tested.
 
-(defun flow (value place form)
-  "The node VALUE as it is given to a place of the type PLACE, at FORM. A
-number given to a place that holds a number or NIL, or that may yet, is
-made one of those: %SOME, which is nothing if the place turns out to hold
-only numbers."
-  (let* ((a (prune place))
-         (b (prune (node-type value)))
-         ;; What may yet be a number or NIL is given as the number it
-         ;; is so far: SETTLE-GIVEN sees to it if it turns out not to be.
-         (number (cond ((number-type-p b) b)
-                       ((and (some-tvar-p b) (number-type-p (tvar-of b)))
-                        (tvar-of b)))))
-    (flet ((a-number ()
-             (make-primitive :name "%SOME" :arguments (list value)
-                             :type place :form (node-form value))))
-      (cond ((eq a b) value)
-            ;; Something not yet known, given to a place nothing is known
-            ;; of but, perhaps, that it is given NIL: the place is one
-            ;; that holds that, and perhaps NIL, whatever it turns out to
-            ;; be.
-            ((and (tvar-p b) (null (tvar-kind b))
-                  (or (nil-type-p a) (and (tvar-p a) (null (tvar-kind a))))
-                  (not (within-type-p a b)))
-             (let ((some (make-some-tvar b)))
-               (when (nil-type-p a) (setf (tvar-nil-p some) t))
-               (setf (tvar-link a) some)
-               (a-number)))
-            ((not number)
-             (unify place (node-type value) form)
-             value)
-            ((maybe-type-p a) (unify (second a) number form) (a-number))
-            ((nil-type-p a) (setf (tvar-link a) (list :maybe number)) (a-number))
-            ((some-tvar-p a) (unify (tvar-of a) number form) (a-number))
-            ((and (tvar-p a) (null (tvar-kind a)))
-             (setf (tvar-link a) (make-some-tvar number))
-             (a-number))
-            (t (unify place (node-type value) form)
-               value)))))
+(defun may-be-nil (nvar)
+  "NVAR's place may hold NIL, and so may every place it is given to."
+  (unless (nvar-state nvar)
+    (setf (nvar-state nvar) t)
+    (mapc #'may-be-nil (nvar-to nvar))))
 
-(defun gives-nil-p (var node)
-  "Whether running NODE could give VAR anything but a number."
-  (contains-p (lambda (each)
-                (and (assignment-p each) (eq var (assignment-var each))
-                     (let ((value (assignment-value each)))
-                       (not (number-type-p
-                             (node-type
-                              (if (and (primitive-p value)
-                                       (string= "%SOME" (primitive-name value)))
-                                  (first (primitive-arguments value))
-                                  value)))))))
-              node))
+(defun place-null (var)
+  "Whether VAR may hold NIL: T, or the NVAR that says."
+  (if (maybe-type-p (var-type var)) t (var-null var)))
+
+(defun null-of (node)
+  "Whether what NODE gives may be NIL: NIL if not, T if so, or the NVAR
+that says."
+  (cond ((maybe-type-p (node-type node)) t)
+        ;; What gives only NIL, as a TAGBODY that comes to its end does.
+        ((nil-type-p (node-type node)) t)
+        (t (typecase node
+             (reference (place-null (reference-var node)))
+             (moved (place-null (moved-var node)))
+             (call (fn-result-null (call-fn node)))
+             (binding (null-of (binding-body node)))
+             (series (and (series-forms node)
+                          (null-of (first (last (series-forms node))))))
+             (assignment (null-of (assignment-value node)))
+             (primitive (if (string= "%FLOW" (primitive-name node))
+                            (primitive-data node)
+                            (node-null node)))
+             (t (node-null node))))))
+
+(defun null-p (null)
+  "Whether NULL, as NULL-OF gives it, has turned out to say NIL may be."
+  (if (nvar-p null) (nvar-state null) null))
+
+(defun oblige (node form)
+  "What NODE gives is used as it is at FORM, and not tested or given to a
+place: if it turns out to be a number or NIL, the program is refused."
+  (when (null-of node)
+    (push (list node form *definition* *place*) (program-obliged *program*))))
+
+(defun flow (value type null form)
+  "The node VALUE as it is given, at FORM, to a place of TYPE. NULL says
+whether the place may hold NIL: an NVAR that is to be told, T if it may,
+NIL if it never may."
+  (let* ((found (prune (node-type value)))
+         (nil-p (nil-type-p found)))
+    (cond ((null null)
+           (unify type (node-type value) form)
+           (oblige value form)
+           value)
+          (t
+           ;; NIL says nothing of the type of the place: it is given to
+           ;; one that holds a number as it is to one that holds a list.
+           (unless nil-p
+             (let ((wanted (prune type)))
+               (unify (if (maybe-type-p wanted) (second wanted) type)
+                      (if (maybe-type-p found) (second found) (node-type value))
+                      form)))
+           (when (nvar-p null)
+             (let ((from (if nil-p t (null-of value))))
+               (cond ((eq from t) (may-be-nil null))
+                     ((nvar-p from)
+                      (if (nvar-state from)
+                          (may-be-nil null)
+                          (push null (nvar-to from)))))))
+           (cond ((narrowable-p type)
+                  (make-primitive :name "%FLOW" :arguments (list value)
+                                  :type type :data null :form (node-form value)))
+                 ;; A place that holds what NIL is one of, as a list.
+                 (t (when nil-p (unify type (node-type value) form))
+                    value))))))
+
+(defun flow-to (value var form)
+  (flow value (var-type var) (place-null var) form))
+
+;;; A variable of the function's own that a test has found not to be NIL
+;;; is read as the number it is, where the test has come out that way.
+;;; That holds for good only if the variable is never given NIL, or what
+;;; may be NIL, but for what it starts as: so it is known only when the
+;;; whole program has been seen, and a reading is refused then if it does
+;;; not hold.
 
 (defun narrowable-p (type)
   "Whether a variable of TYPE, so far, may turn out to hold a number or
 NIL."
   (let ((type (prune type)))
-    (or (maybe-type-p type)
-        (and (tvar-p type) (member (tvar-kind type) '(nil :nil :some))))))
+    (or (tvar-p type) (maybe-type-p type) (number-type-p type))))
 
 (defun narrowed (node form)
   "NODE, a variable read at FORM, as the number it is if it is one of
 those found not to be NIL here."
   (let ((entry (and (reference-p node) (assoc (reference-var node) *narrowed*))))
-    (if (and entry (narrowable-p (node-type node)))
-        (let* ((place (prune (node-type node)))
-               ;; What it is where it is not NIL.
-               (type (cond ((maybe-type-p place) (second place))
-                           ((some-tvar-p place) (tvar-of place))
-                           (t (make-tvar)))))
-          (push (cons type form) (cdr entry))
-          (make-primitive :name "%VALUE" :arguments (list node)
-                          :type type :form form))
-        node)))
+    (cond ((and entry (narrowable-p (node-type node)))
+           (let ((var (reference-var node))
+                 (type (prune (node-type node))))
+             (push (list var (cdr entry) form *definition* *place*)
+                   (program-narrowed *program*))
+             (make-primitive :name "%VALUE" :arguments (list node) :form form
+                             :type (if (maybe-type-p type)
+                                       (second type)
+                                       (node-type node)))))
+          (t node))))
 
 ;;; Which variables are not NIL where a test has come out true, and which
 ;;; where it has come out false. Each is (var . through): THROUGH are the
 ;;; variables whose first values were looked at to know it, which holds
-;;; only if neither is given a new value while they last. :ALL is every
-;;; variable, of a test that can't come out that way.
+;;; only if they are never given another. :ALL is every variable, of a
+;;; test that can't come out that way.
 
 (defun all-of (one other)
   (cond ((or (eq one :all) (eq other :all)) :all)
@@ -1004,17 +1083,24 @@ those found not to be NIL here."
                  for same = (assoc var other)
                  when same collect (cons var (append through (cdr same)))))))
 
+(defun read-of (node)
+  "The variable that NODE is only the reading of, if it is."
+  (cond ((reference-p node) (reference-var node))
+        ((and (primitive-p node)
+              (member (primitive-name node) '("%VALUE" "%FLOW") :test #'string=))
+         (read-of (first (primitive-arguments node))))))
+
 (defun not-nil-by (test)
   "Two values: the variables that are not NIL where the node TEST is true,
 and those that are not where it is false."
   (typecase test
-    (literal (if (and (eql 0 (literal-value test)) (null (node-form test)))
+    (literal (if (eq t (node-null test))
                  (values :all '())
                  (values '() '())))
     (reference
      (let ((var (reference-var test)))
        (if (member (var-kind var) '(:local :parameter))
-           (if (and (var-init var) (not (var-assigned-p var)))
+           (if (var-init var)
                ;; It is true as what it was first given was.
                (multiple-value-bind (then else) (not-nil-by (var-init var))
                  (flet ((through (set)
@@ -1026,7 +1112,7 @@ and those that are not where it is false."
                (values (list (list var)) '()))
            (values '() '()))))
     (primitive
-     (cond ((member (primitive-name test) '("%VALUE" "%SOME") :test #'string=)
+     (cond ((member (primitive-name test) '("%VALUE" "%FLOW") :test #'string=)
             (not-nil-by (first (primitive-arguments test))))
            ((string= "NOT" (primitive-name test))
             (multiple-value-bind (then else)
@@ -1037,6 +1123,11 @@ and those that are not where it is false."
      (multiple-value-bind (test-then test-else) (not-nil-by (conditional-test test))
        (multiple-value-bind (then-then then-else) (not-nil-by (conditional-then test))
          (multiple-value-bind (else-then else-else) (not-nil-by (conditional-else test))
+           ;; (if v v ...), as OR is: it is not false by that arm.
+           (when (and (read-of (conditional-test test))
+                      (eq (read-of (conditional-test test))
+                          (read-of (conditional-then test))))
+             (setf then-else :all))
            (values (in-both (all-of test-then then-then) (all-of test-else else-then))
                    (in-both (all-of test-then then-else) (all-of test-else else-else)))))))
     (binding (if (binding-block-p test)
@@ -1047,65 +1138,42 @@ and those that are not where it is false."
                 (values '() '())))
     (t (values '() '()))))
 
-(defun not-narrowed (var type form)
-  "VAR is given a new value where it was found not to be NIL, so its
-reading at FORM, of TYPE, is of what it holds: a number or NIL, if that is
-what it holds."
-  (cond ((and (maybe-type-p (var-type var)) (number-type-p type))
-         (refuse 'type-mismatch form
-                 "~A is given a new value after it is found not to be NIL, ~
-                  so it may be NIL here. Keep what it holds in a variable ~
-                  of its own first: (let ((n ~:*~A)) (when n ...))."
-                 (var-name var)))
-        ((and (tvar-p (prune type)) (null (tvar-kind (prune type))))
-         (unify type (var-type var) form))
-        ;; It is read as a number, and may yet turn out to hold NIL.
-        (t (push (list var type form *definition* *place* t)
-                 (program-narrowed *program*)))))
+;;; After an IF one of whose arms surely goes elsewhere, what comes next
+;;; is come to only by the other arm: (when (null x) (return 0)) and then
+;;; x is a number.
 
-(defun settle-narrowed (var type form &optional last-p)
-  "Make TYPE, of a reading of VAR at FORM where it is not NIL, the type
-of the number VAR holds, if what VAR holds is known. Says whether it was.
-If LAST-P, the whole program has been seen, and what is known is all."
-  (let ((place (prune (var-type var))))
-    (cond ((maybe-type-p place) (unify type (second place) form) t)
-          ((some-tvar-p place) (unify type (tvar-of place) form) t)
-          ;; Never given anything but NIL: it is never read there.
-          ((nil-type-p place) last-p)
-          ((or last-p (not (tvar-p place))) (unify type (var-type var) form) t))))
+(defun goes-elsewhere-p (node &optional within)
+  "Whether NODE surely goes out of itself, by GO or RETURN-FROM, and never
+comes to its end. WITHIN are the tags of its own that it may go to."
+  (typecase node
+    (jump (not (member (jump-label node) within)))
+    (series (let ((forms (series-forms node)))
+              (and forms (goes-elsewhere-p (first (last forms)) within))))
+    (conditional (and (goes-elsewhere-p (conditional-then node) within)
+                      (goes-elsewhere-p (conditional-else node) within)))
+    ;; A BLOCK may be left by a RETURN-FROM to it, and so come to its end.
+    (binding (and (not (binding-block-p node))
+                  (goes-elsewhere-p (binding-body node) within)))
+    (tags (let ((last (first (last (tags-items node)))))
+            (and (node-p last)
+                 (goes-elsewhere-p last (append (remove-if #'node-p (tags-items node))
+                                                within)))))))
+
+(defun narrow-after (node)
+  "From here on in the forms that are converted in turn, the variables
+that NODE has found not to be NIL for what comes after it."
+  (when (conditional-p node)
+    (multiple-value-bind (then else) (not-nil-by (conditional-test node))
+      (when (and (listp else) (goes-elsewhere-p (conditional-then node)))
+        (setf *narrowed* (append else *narrowed*)))
+      (when (and (listp then) (goes-elsewhere-p (conditional-else node)))
+        (setf *narrowed* (append then *narrowed*))))))
 
 (defun convert-narrowed (vars form context)
   "FORM converted where each of VARS, (var . through), has been found not
 to be NIL."
-  (if (or (eq vars :all) (null vars))
-      (convert form context)
-      (let* ((entries (loop for (var) in vars
-                            unless (assoc var *narrowed*)
-                              collect (list var)))
-             (node (let ((*narrowed* (append entries *narrowed*)))
-                     (convert form context))))
-        (dolist (entry entries)
-          (let* ((var (first entry))
-                 (changed (gives-nil-p var node)))
-            (loop for (type . at) in (cdr entry)
-                  do (cond (changed (not-narrowed var type at))
-                           (t (unless (settle-narrowed var type at)
-                                (push (list var type at *definition* *place* nil)
-                                      (program-narrowed *program*)))
-                              (dolist (through (cdr (assoc var vars)))
-                                (push (list through var type at) *through*)))))))
-        node)))
-
-(defun check-through (vars body)
-  "The LET of VARS has all of BODY: what was known of a variable through
-one of VARS holds only if neither was given a new value in BODY."
-  (setf *through*
-        (loop for entry in *through*
-              for (through var type form) = entry
-              if (member through vars)
-                do (when (or (gives-nil-p var body) (assigns-p through body))
-                     (not-narrowed var type form))
-              else collect entry)))
+  (let ((*narrowed* (if (eq vars :all) *narrowed* (append vars *narrowed*))))
+    (convert form context)))
 
 (defun byte-or-nil-p (type)
   "Whether TYPE, of a number, is of one that takes a byte: a number of
@@ -1116,48 +1184,25 @@ two bytes or NIL can't be held yet."
             (<= -128 (tvar-low type) (tvar-high type) 127))
         (and (member type '(:u8 :s8)) t))))
 
-(defun without-idle (node)
-  "NODE, without the %SOME and %VALUE in it that turned out to do nothing:
-those of a place that holds only numbers."
-  (map-children #'without-idle node)
-  (if (primitive-p node)
-      (let ((argument (first (primitive-arguments node))))
-        (cond ((string= "%SOME" (primitive-name node))
-               (cond ((not (maybe-type-p (node-type node))) argument)
-                     ;; A number or NIL already.
-                     ((maybe-type-p (node-type argument)) argument)
-                     ((byte-or-nil-p (second (prune (node-type node)))) node)
-                     (t (refuse 'not-built (node-form node)
-                                "This is a number too great for a byte, ~
-                                 where a number or NIL is held, and only a ~
-                                 number of 8 bits or NIL can be held yet: ~
-                                 (unsigned-byte 8) or (signed-byte 8)."))))
-              ((string= "%VALUE" (primitive-name node))
-               (if (or (maybe-type-p (node-type argument))
-                       (nil-type-p (node-type argument)))
-                   node
-                   argument))
-              (t node)))
-      node))
-
 (define-special "IF" (form context)
   (unless (<= 2 (length (rest form)) 3)
     (refuse 'malformed-form form "IF takes a test, a form, and perhaps another."))
   (with-parts (test then &optional else) ((rest form) form)
-    (let ((test (convert test)))
+    (let ((test (convert test :test))
+          (inner (case context ((:effect :test) context) (t :any))))
       (multiple-value-bind (not-nil-then not-nil-else) (not-nil-by test)
-        (let ((then (convert-narrowed not-nil-then then context))
-              (else (convert-narrowed not-nil-else else context)))
+        (let ((then (convert-narrowed not-nil-then then inner))
+              (else (convert-narrowed not-nil-else else inner)))
           (if (eq context :effect)
               (make-conditional :test test :then then :else else :form form
                                 :type :void)
-              ;; What the IF gives is a place that each arm gives to: a
-              ;; number down one and NIL down the other is a number or NIL.
-              (let ((type (make-tvar)))
-                (setf then (flow then type form)
-                      else (flow else type form))
-                (make-conditional :test test :then then :else else :form form
-                                  :type type))))))))
+              ;; What the IF gives is a place that each arm gives to.
+              (let ((type (make-tvar))
+                    (null (make-nvar)))
+                (make-conditional :test test
+                                  :then (flow then type null form)
+                                  :else (flow else type null form)
+                                  :form form :type type :null null))))))))
 
 (define-special "LET" (form context)
   (unless (and (rest form) (proper-list-p (second form)))
@@ -1171,16 +1216,15 @@ those of a place that holds only numbers."
                                   (refuse 'malformed-form form
                                           "~S is not a variable and its value." item))
                                 (make-var :name name :kind :local :fn *fn*
-                                          :init (convert init))))))
+                                          :init (convert init :any))))))
       (declare-variables declarations vars form)
       (dolist (var vars)
         (setf (var-init var)
-              (flow (var-init var) (var-type var) (node-form (var-init var)))))
+              (flow-to (var-init var) var (node-form (var-init var)))))
       (let ((body (let ((*vars* (append (mapcar (lambda (var) (cons (var-name var) var))
                                                 (reverse vars))
                                         *vars*)))
                     (convert-body body context form))))
-        (check-through vars body)
         (if vars
             (make-binding :vars vars :body body :form form :type (node-type body))
             body)))))
@@ -1189,7 +1233,9 @@ those of a place that holds only numbers."
   "The node for FORM, which gives the variable VAR what the node VALUE
 gives."
   (setf (var-assigned-p var) t)
-  (make-assignment :var var :value (flow value (var-type var) form)
+  ;; Whether it may be NIL after this, for what a test has found of it.
+  (push (if (nil-type-p (node-type value)) t (null-of value)) (var-given var))
+  (make-assignment :var var :value (flow-to value var form)
                    :form form :type (var-type var)))
 
 (define-special "SETQ" (form context)
@@ -1205,7 +1251,7 @@ gives."
                                (if (captured-read-p reference)
                                    (set-captured reference (convert value) form)
                                    (assign (reference-var reference)
-                                           (convert value) form))))))
+                                           (convert value :any) form))))))
     (cond ((null nodes) (nil-node form))
           ((null (rest nodes)) (first nodes))
           (t (make-series :forms nodes :form form
@@ -1231,10 +1277,17 @@ no value of its own."
                     when (tag-p item)
                       collect (cons item (make-label "TAG"))))
          (*tags* (append new *tags*))
-         (items (loop for item in (rest form)
-                      collect (if (tag-p item)
-                                  (cdr (assoc item new))
-                                  (convert item :effect))))
+         ;; What a test that leaves has found holds until the next tag,
+         ;; which can be come to from elsewhere.
+         (items (let ((before *narrowed*))
+                  (let ((*narrowed* before))
+                    (loop for item in (rest form)
+                          collect (cond ((tag-p item)
+                                         (setf *narrowed* before)
+                                         (cdr (assoc item new)))
+                                        (t (let ((node (convert item :effect)))
+                                             (narrow-after node)
+                                             node)))))))
          (last (first (last items))))
     ;; One that ends by going elsewhere never comes to its end, and so
     ;; is never NIL: a loop that is only left by RETURN has the type of
@@ -1255,9 +1308,12 @@ no value of its own."
 
 (define-special "THE" (form context)
   (with-parts (type value) ((rest form) form)
-    (let ((node (convert value)))
-      (unify (parse-type type form) (node-type node) form)
-      node)))
+    (let ((type (parse-type type form)))
+      (if (maybe-type-p type)
+          (flow (convert value :any) type t form)
+          (let ((node (convert value)))
+            (unify type (node-type node) form)
+            node)))))
 
 (define-special "DECLARE" (form context)
   (refuse 'malformed-form form
@@ -1300,6 +1356,11 @@ one of them, it is moved."
      (let ((last (last (series-forms node))))
        (setf (first last) (give-last (first last) ending)))
      node)
+    (primitive
+     (when (string= "%FLOW" (primitive-name node))
+       (setf (first (primitive-arguments node))
+             (give-last (first (primitive-arguments node)) ending)))
+     node)
     (conditional
      (setf (conditional-then node) (give-last (conditional-then node) ending)
            (conditional-else node) (give-last (conditional-else node) ending))
@@ -1332,7 +1393,8 @@ function it is put in place in do not."
            (record (list name var label nil
                          (if whole-p *outside* (append *vars* *outside*))))
            (body (let ((*blocks* (cons record *blocks*)))
-                   (convert-body forms context form))))
+                   (convert-body forms (if (eq context :effect) :effect :any)
+                                 form))))
       (cond ((not (fourth record)) body)
             (t
 ;; Something for the variable to start with, of whatever
@@ -1342,7 +1404,7 @@ function it is put in place in do not."
                    (var-assigned-p var) t)
              (let* ((value-p (not (eq context :effect)))
                     (type (if value-p (var-type var) :void)))
-               (when value-p (setf body (flow body (var-type var) form)))
+               (when value-p (setf body (flow-to body var form)))
                (progn
                 (make-binding
                 :vars (list var) :form form :type type :block-p t
@@ -1368,7 +1430,7 @@ function it is put in place in do not."
         (check-not-leaving name #'closure-blocks form)
         (refuse 'unknown-name form "There is no block ~A to return from here." name))
       (setf (fourth record) t)
-      (let ((value (convert value))
+      (let ((value (convert value :any))
             (var (second record)))
         ;; A variable bound inside the block ends with this, so what it owns
         ;; is given, and not lent.
@@ -1379,7 +1441,7 @@ function it is put in place in do not."
         (make-series
          :form form
          :forms (list (make-assignment :var var
-                                       :value (flow value (var-type var) form)
+                                       :value (flow-to value var form)
                                        :form form :type (var-type var))
                       (make-jump :label (third record) :form form)))))))
 
@@ -1420,6 +1482,7 @@ function it is put in place in do not."
            (type (list :function (mapcar #'var-type (fn-parameters fn)) gives
                        (make-width))))
       (push (cons fn gives) (program-given *program*))
+      (push (list fn form *definition* *place*) (program-kept *program*))
       (push (list type form *definition* *place*) (program-plain *program*))
       (constant (cdr entry) type form))))
 
@@ -1481,10 +1544,14 @@ number, or if WIDE-P by a pointer to it, a closure."
               "A function of this type takes ~D argument~:P, and is given ~D."
               (length (second type)) (length arguments)))
     (let ((fn (dispatcher type form))
-          (nodes (mapcar #'convert arguments)))
-      (loop for node in nodes
-            for parameter in (rest (fn-parameters fn))
-            do (unify (var-type parameter) (node-type node) (node-form node)))
+          (nodes (mapcar (lambda (argument) (convert argument :any)) arguments)))
+      ;; A parameter is a number or NIL only where the type says so.
+      (setf nodes
+            (loop for node in nodes
+                  for parameter in (rest (fn-parameters fn))
+                  collect (flow node (var-type parameter)
+                                (maybe-type-p (var-type parameter))
+                                (node-form node))))
       (let ((node (make-call :fn fn :arguments (cons called nodes) :form form
                              :type (fn-result fn))))
         (push (list node (node-type called) type form fn)

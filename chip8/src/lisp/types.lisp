@@ -23,13 +23,6 @@
 ;;;; same type. A type the compiler makes only to compare with has none.
 (in-package #:xo-lisp)
 
-(defparameter *integers*
-  ;; type, bytes, least, greatest, how Common Lisp writes it
-  '((:u8 1 0 255 (unsigned-byte 8))
-    (:s8 1 -128 127 (signed-byte 8))
-    (:u16 2 0 65535 (unsigned-byte 16))
-    (:s16 2 -32768 32767 (signed-byte 16))))
-
 (defstruct (tvar (:constructor %make-tvar))
   link        ; what it has turned out to be, another type
   kind        ; NIL: anything. :INT: some integer. :NIL: the constant NIL.
@@ -37,54 +30,12 @@
               ; :WIDTH: how wide a place that holds a function is.
   (low 0)     ; for :INT, the least and the greatest it has to hold
   (high 0)
-  gives       ; for :GIVES, what each function it may be gives back itself
-  of          ; for :SOME, the type of what the place was given
-  nil-p)      ; for :SOME, whether it was given NIL too
+  gives)      ; for :GIVES, what each function it may be gives back itself
 
 (defun make-tvar () (%make-tvar))
 (defun make-integer-tvar (&optional (low 0) (high low))
   (%make-tvar :kind :int :low low :high high))
 (defun make-nil-tvar () (%make-tvar :kind :nil))
-
-;;; A place that has been given something, and may yet be given NIL, is
-;;; of a type that is not settled: :SOME, of the type of what it was given.
-;;; If that is a number and the place is given NIL too, it turns out to be
-;;; (:MAYBE number), a number or NIL, which is a byte longer than the
-;;; number: a byte that is 1 for a number and 0 for NIL comes first. If it
-;;; is used as a number first, a number is all it is. If what it was given
-;;; turns out to be a list, or anything else that NIL is one of, it is
-;;; that.
-(defun make-some-tvar (of) (%make-tvar :kind :some :of of))
-(defun some-tvar-p (type) (and (tvar-p type) (eq (tvar-kind type) :some)))
-
-(defvar *settling* '()
-  "The types of the kind :SOME that are being looked into.")
-
-(defun settled-some (some)
-  "What SOME, a type of the kind :SOME, has turned out to be, or NIL if
-that is not known yet."
-  (let ((of (if (member some *settling*)
-                ;; It was given what holds it: nothing is known by that.
-                some
-                (let ((*settling* (cons some *settling*)))
-                  (prune (tvar-of some))))))
-    (cond ((eq of some) nil)
-          ((tvar-p of)
-           (case (tvar-kind of)
-             (:int (and (tvar-nil-p some) (list :maybe of)))
-             ;; Given what another place holds, and NIL: the number that
-             ;; place holds, or NIL. The other place is as it was.
-             (:some (and (tvar-nil-p some)
-                         (number-type-p (tvar-of of))
-                         (list :maybe (tvar-of of))))))
-          ((assoc of *integers*) (and (tvar-nil-p some) (list :maybe of)))
-          (t of))))
-(defun maybe-type-p (type)
-  (let ((type (prune type))) (and (consp type) (eq (first type) :maybe))))
-(defun nil-type-p (type)
-  "Whether TYPE is that of NIL, and nothing more is known of it."
-  (let ((type (prune type)))
-    (and (tvar-p type) (eq :nil (tvar-kind type)))))
 (defun make-width () (%make-tvar :kind :width))
 
 ;;; What a function gives back, where it is kept as a value, is one of two
@@ -114,15 +65,16 @@ they have to give the same."
 
 (defun prune (type)
   "TYPE, or what it has turned out to be."
-  (loop
-    (cond ((not (tvar-p type)) (return type))
-          ((tvar-link type) (setf type (tvar-link type)))
-          ((eq :some (tvar-kind type))
-           (let ((settled (settled-some type)))
-             (if settled
-                 (setf (tvar-link type) settled)
-                 (return type))))
-          (t (return type)))))
+  (loop while (and (tvar-p type) (tvar-link type))
+        do (setf type (tvar-link type)))
+  type)
+
+(defparameter *integers*
+  ;; type, bytes, least, greatest, how Common Lisp writes it
+  '((:u8 1 0 255 (unsigned-byte 8))
+    (:s8 1 -128 127 (signed-byte 8))
+    (:u16 2 0 65535 (unsigned-byte 16))
+    (:s16 2 -32768 32767 (signed-byte 16))))
 
 (defun number-type-p (type)
   "Whether TYPE is of a number, settled or not."
@@ -130,6 +82,19 @@ they have to give the same."
     (if (tvar-p type)
         (eq :int (tvar-kind type))
         (and (assoc type *integers*) t))))
+
+(defun nil-type-p (type)
+  "Whether TYPE is that of NIL, and nothing more is known of it."
+  (let ((type (prune type)))
+    (and (tvar-p type) (eq :nil (tvar-kind type)))))
+
+;;; (:MAYBE number) is a number or NIL: a byte that is 1 for a number and
+;;; 0 for NIL, and then the number. A type is one only where it is
+;;; declared, until the whole program has been converted: see "A number
+;;; or NIL" in convert.lisp.
+(defun maybe-type-p (type)
+  (let ((type (prune type))) (and (consp type) (eq (first type) :maybe))))
+
 (defun wide-type-p (type)
   "Whether TYPE is of a function in a wide place: a pointer to a closure."
   (let ((type (prune type)))
@@ -191,7 +156,6 @@ looked at."
                  (ecase (tvar-kind type)
                    ((nil) :u8)
                    (:nil :boolean)
-                   (:some (resolve (tvar-of type)))
                    (:gives (resolve (first (tvar-gives type))))
                    (:int (let ((low (tvar-low type)) (high (tvar-high type)))
                            (or (loop for (name nil least greatest) in *integers*
@@ -227,8 +191,6 @@ yet be kept as one that gives nothing counts as giving what it gives."
   (let ((type (prune type)))
     (cond ((and as-given-p (gives-tvar-p type))
            (settled-type (first (tvar-gives type)) t))
-          ;; Given only numbers so far: a number.
-          ((some-tvar-p type) (settled-type (tvar-of type) as-given-p))
           ((tvar-p type) nil)
           ((atom type) type)
           (t (ecase (first type)
@@ -258,8 +220,6 @@ yet be kept as one that gives nothing counts as giving what it gives."
            (ecase (tvar-kind type)
              ((nil) "a type not yet known")
              (:nil "NIL")
-             (:some (format nil "~A~:[~; or NIL~]" (type-words (tvar-of type))
-                            (tvar-nil-p type)))
              (:gives (type-words (first (tvar-gives type))))
              (:int (if (= (tvar-low type) (tvar-high type) 0)
                        "an integer"
@@ -284,17 +244,20 @@ yet be kept as one that gives nothing counts as giving what it gives."
                                   (type-words (third type)))))))))
 
 (defun type-clash (form wanted found)
-  (if (and (or (maybe-type-p found)
-               (and (some-tvar-p (prune found)) (tvar-nil-p (prune found))))
-           (number-type-p wanted))
+  (if (and (maybe-type-p found) (number-type-p wanted))
       (refuse 'type-mismatch form
               "This is ~A, and a number is wanted: it may be NIL here. Test ~
                it first, as in (when x ...) or (if x ... ...), and use it ~
                where it has been found not to be NIL."
               (type-words found)
               :wanted wanted :found found)
-      (refuse 'type-mismatch form "This is ~A, and ~A is wanted."
+      (refuse 'type-mismatch form
+              "This is ~A, and ~A is wanted.~:[~; A number or NIL can be held ~
+               by a variable, a parameter, a field of a structure and what a ~
+               function gives, and not yet by a list or an array.~]"
               (type-words found) (type-words wanted)
+              (or (and (nil-type-p found) (number-type-p wanted))
+                  (and (nil-type-p wanted) (number-type-p found)))
               :wanted wanted :found found)))
 
 (defun within-type-p (variable type)
@@ -305,7 +268,6 @@ yet be kept as one that gives nothing counts as giving what it gives."
           ;; function itself gives.
           ((gives-tvar-p type)
            (some (lambda (each) (within-type-p variable each)) (tvar-gives type)))
-          ((some-tvar-p type) (within-type-p variable (tvar-of type)))
           ((atom type) nil)
           (t (case (first type)
                ((:list :array) (within-type-p variable (second type)))
@@ -328,8 +290,6 @@ function that takes or gives a function of its own type. It has no end."
     (cond ((eq a b))
           ((gives-tvar-p a) (bind-gives a b form nil))
           ((gives-tvar-p b) (bind-gives b a form t))
-          ((some-tvar-p a) (bind-some a b form wanted found))
-          ((some-tvar-p b) (bind-some b a form wanted found))
           ((tvar-p a) (check-not-within a b form) (bind-tvar a b form wanted found))
           ((tvar-p b) (check-not-within b a form) (bind-tvar b a form wanted found))
           ((and (consp a) (consp b) (eq (first a) (first b)))
@@ -399,38 +359,3 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
                    (member (first type) '(:list :struct :function :maybe))))
              (t (fail)))))
     (setf (tvar-link variable) type)))
-
-(defun bind-some (some type form wanted found)
-  "SOME, the type of a place that has been given something, meets TYPE."
-  (let ((of (tvar-of some)))
-    (flet ((a-number ()
-             (when (tvar-nil-p some) (type-clash form wanted found))
-             (unify of type form)
-             (setf (tvar-link some) (prune of))))
-      (cond ((tvar-p type)
-             (ecase (tvar-kind type)
-               ((nil) (cond ((within-type-p type of)
-                             ;; It is what it was given, and no more.
-                             (unify of type form)
-                             (when (tvar-nil-p some)
-                               (unify (make-nil-tvar) type form))
-                             (setf (tvar-link some) (prune of)))
-                            (t (setf (tvar-link type) some))))
-               ;; Used as a number, it is a number and no more.
-               (:int (a-number))
-               ;; Given NIL too.
-               (:nil (setf (tvar-nil-p some) t
-                           (tvar-link type) some))
-               (:some (unify of (tvar-of type) form)
-                (when (tvar-nil-p some) (setf (tvar-nil-p type) t))
-                (setf (tvar-link some) type))
-               (:width (type-clash form wanted found))))
-            ((assoc type *integers*) (a-number))
-            ((maybe-type-p type)
-             (unify of (second type) form)
-             (setf (tvar-link some) type))
-            (t
-             (unify of type form)
-             ;; NIL is one of these, or it is refused here.
-             (when (tvar-nil-p some) (unify type (make-nil-tvar) form))
-             (setf (tvar-link some) type))))))
