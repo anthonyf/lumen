@@ -375,6 +375,26 @@
   ("incf by an incf of the same variable"
    (let ((k 10)) (incf k (incf k (incf k))) k)
    44)
+  ("incf at an index that a closure in the amount changes its copy of"
+   ((defun app (f)
+      (declare (type (function () (unsigned-byte 8)) f))
+      (funcall f))
+    (defun main ()
+      (let ((k 1) (a (make-array 4 :initial-element 0)))
+        (incf (aref a k) (app (lambda () (setq k 3) 5)))
+        (aref a 1))))
+   5)
+  ("incf of a place that functions put in place read and set by a LAMBDA"
+   ((defvar *a* (make-array 4 :initial-element 3))
+    (defun four () 4)
+    (declaim (inline pick (setf pick)))
+    (defun pick (f) (aref *a* (funcall f)))
+    (defun (setf pick) (v f) (setf (aref *a* (funcall f)) v))
+    (defun main ()
+      (incf (pick (lambda () 1)))
+      (incf (pick (lambda () 1)) (four))
+      (aref *a* 1)))
+   8)
   ("incf through a parameter whose type is not written"
    ((defun one () 1)
     (defun bump (ys)
