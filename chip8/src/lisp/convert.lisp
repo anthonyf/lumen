@@ -183,7 +183,12 @@ be worked out, they are all worked out first, in the order written."
       (let ((names (loop for (nil value) on given by #'cddr
                          collect (and (not (function-form-p value))
                                       (not (written-out-p value))
-                                      (gensym "KEY")))))
+                                      ;; Marked as read once, where it is
+                                      ;; passed on: the ownership check
+                                      ;; goes by that.
+                                      (let ((name (gensym "KEY")))
+                                        (setf (get name 'passed-on) t)
+                                        name)))))
         `(let ,(loop for (nil value) on given by #'cddr
                      for name in names
                      when name collect (list name value))

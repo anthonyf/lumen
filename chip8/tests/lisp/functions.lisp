@@ -1431,3 +1431,33 @@
         (let ((r (rest xs)))
           (+ (k xs :a (one)) (car r))))))
    xo-lisp:borrow-conflict xs))
+
+;;; What gives an empty list is nothing borrowed, through the compiler's
+;;; variable as without it.
+(define-run-tests
+  ("what a function gave as an empty list, given to keep beside an argument that is worked out"
+   ((defun one () 1)
+    (defun empty () (let ((l (list 1))) (declare (ignorable l)) nil))
+    (defun k (l &key (a 0)) (declare (owned l)) (if l (+ (car l) a) a))
+    (defun main () (+ (k (list 0) :a 0) (k (empty) :a (one)))))
+   1)
+  ("a quoted empty list, given to keep beside an argument that is worked out"
+   ((defun one () 1)
+    (defun k (l &key (a 0)) (declare (owned l)) (if l (+ (car l) a) a))
+    (defun main () (+ (k (list 0) :a 0) (k '() :a (one)))))
+   1))
+
+;;; Only the compiler's own variables for arguments are done with what they
+;;; were lent once it is passed on: one a macro names is read again.
+(define-refusal-tests
+  ("a variable a macro named, read again after what it borrows from is cut"
+   ((defmacro peek (xs)
+      (let ((g (gensym)))
+        `(let ((,g (cdr ,xs)))
+           (+ (car (move ,g))
+              (progn (setf (cdr ,xs) nil) 0)
+              (car ,g)))))
+    (defun main ()
+      (let ((xs (list 1 2 3)))
+        (peek xs))))
+   xo-lisp:borrow-conflict xs))
