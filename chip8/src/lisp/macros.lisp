@@ -70,6 +70,14 @@
            ,result)))))
 
 (define-macro dolist ((variable list &optional result) &body body)
+  (when (and result (symbolp variable)
+             (gethash variable (program-globals *program*)))
+    (refuse 'not-built result
+            "~A is a global variable, and a DOLIST that goes along a list ~
+             with one can't have a form for its value yet: Common Lisp ~
+             works that out with ~A holding NIL. Write the form after the ~
+             DOLIST."
+            variable variable :about variable))
   (let ((top (gensym "TOP")) (rest (gensym "REST")) (whole (gensym "LIST")))
     `(block nil
        ;; Two variables, so that a list made here is owned by the first

@@ -971,13 +971,8 @@ variable, or NIL if it binds none."
                                ;; Its type may only be known later.
                                (push (list var form *definition* *place*)
                                      (program-rebound *program*))
-                               (when (and (or (atom item) (null (second item)))
-                                          (member (resolve (var-type var))
-                                                  '(:u8 :u16 :s8 :s16)))
-                                 (refuse 'type-mismatch form
-                                         "~A holds a number, and this LET ~
-                                          gives it NIL, which is none."
-                                         name :about name)))
+                               (when (or (atom item) (null (second item)))
+                                 (check-not-nil var (make-nil-tvar) form)))
                              (when (assoc name globals)
                                (refuse 'malformed-form form
                                        "~A is bound twice in this LET." name))
@@ -1004,7 +999,7 @@ variable, or NIL if it binds none."
               (let ,(loop for (name nil old) in globals
                           collect (list old name))
                 ,@(loop for (name new) in globals
-                        collect (stands-for `(setq ,name ,new) form))
+                        collect (stands-for `(,*rebind* ,name ,new) form))
                 ,@(if (eq context :effect)
                       `((,*rebound* ,names ,@body) ,@restore)
                       `((let ((,result (,*rebound* ,names ,@body)))
@@ -1012,10 +1007,37 @@ variable, or NIL if it binds none."
                           ,result)))))
            form))))))
 
+(defun check-not-nil (var type form)
+  "Refuse FORM, a LET that gives the global variable VAR a value of TYPE,
+if VAR holds a number and the value is NIL. NIL counts as nought where a
+number is wanted, and nought is true: a variable of the function alone,
+as the LET used to make, would have held NIL."
+  (let ((type (prune type))
+        (held (prune (var-type var))))
+    (when (and (tvar-p type) (eq :nil (tvar-kind type))
+               (or (assoc held *integers*)
+                   (and (tvar-p held) (eq :int (tvar-kind held)))))
+      (refuse 'type-mismatch form
+              "~A holds a number, and this LET gives it NIL, which is none."
+              (var-name var) :about (var-name var)))))
+
+(define-special "%REBIND" (form context)
+  (unless (eq (first form) *rebind*)
+    (refuse 'malformed-form form
+            "~A is the compiler's own, and can't be written in a program."
+            (first form)))
+  (destructuring-bind (name new) (rest form)
+    (check-not-nil (gethash name (program-globals *program*))
+                   (var-type (cdr (assoc new *vars*)))
+                   form)
+    (convert `(setq ,name ,new) context)))
+
 (defun check-rebound (var form)
   "Refuse FORM, a LET of the global variable VAR, if VAR holds what is on
 the heap."
-  (when (pointer-type-p (var-type var))
+  (when (or (pointer-type-p (var-type var))
+            ;; A closure is on the heap too.
+            (wide-type-p (var-type var)))
     (refuse 'not-built form
             "~A holds what is on the heap, and a LET can't bind such a ~
              global variable yet: what it holds would have to be put aside ~

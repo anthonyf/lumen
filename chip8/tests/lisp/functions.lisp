@@ -1723,6 +1723,26 @@
    ((defvar *g* 10)
     (defun main () (let ((*g* (list 1))) *g*)))
    xo-lisp:type-mismatch)
+  ("a LET that gives a global that holds a number what is NIL"
+   ((defvar *g* 10)
+    (defun main () (let ((n nil)) (let ((*g* n)) (if *g* 1 2)))))
+   xo-lisp:type-mismatch *g* "gives it NIL")
+  ("the same, NIL quoted"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* 'nil)) (if *g* 1 2))))
+   xo-lisp:type-mismatch *g* "gives it NIL")
+  ("a LET of a global that holds a closure"
+   ((defun mk (a) (lambda (x) (+ x a)))
+    (defvar *op* (mk 1))
+    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) *op*))
+    (defun ap (n) (funcall *op* n))
+    (defun main () (+ (let ((*op* (mk 20))) (ap 5)) (ap 5))))
+   xo-lisp:not-built *op* "holds what is on the heap")
+  ("a DOLIST with a global, that has a form for its value"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (+ (dolist (*g* (list 1 2 3) (if *g* 50 60))) (rd))))
+   xo-lisp:not-built *g* "can't have a form for its value yet")
   ("what the compiler writes round a LET of a global can't be written"
    (%rebound (a) 1)
    xo-lisp:malformed-form nil "the compiler's own"))

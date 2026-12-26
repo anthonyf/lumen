@@ -2022,8 +2022,11 @@ place:
 - A `let` of a global variable that is left early, by `return-from`,
   `return` or `go`: the variable has its old value again at the end of
   the `let`, and only there.
-- A `let` of a global variable that holds a list, a structure or an
-  array.
+- A `let` of a global variable that holds a list, a structure, an array
+  or a closure.
+- A `let` of a global variable that holds a number, given NIL.
+- A `dolist` that goes along a list with a global variable, and has a
+  form for its value.
 - A `let` that binds a global variable and gives, as its value, a list
   that another variable of the same `let` owns.
 

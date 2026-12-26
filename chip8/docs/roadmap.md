@@ -17,8 +17,14 @@ pull request of its own:
 - **`(or nil 6)` gives 0**, where it is 6; and a `lambda` whose body gives
   nothing counts as 0 where a number is wanted, which is an error in
   Common Lisp.
-- **A variable that holds a number can be given NIL**, by `setq`, and
-  is then 0, which is true: `(setq *g* nil) (if *g* 1 2)` gives 1.
+- **NIL counts as the number 0, and 0 is true.** A variable that holds
+  a number can be given NIL, by `setq` or as an argument, and is then 0:
+  `(setq *g* nil) (if *g* 1 2)` gives 1. `(or nil 6)` above is of this
+  family. The result of a block and a parameter left out with no value
+  lean on NIL being 0, so this is a change through the compiler, with a
+  pull request of its own.
+- **The form for the value of a `dolist` can't use the `dolist`'s
+  variable**, which Common Lisp has as NIL there.
 - **A `let` of a constant's name** is accepted; Common Lisp refuses it.
 - **An argument given by name is read after a value for a parameter left
   out has been worked out**, so it sees what that changed: `(k :b *g*)`
