@@ -819,14 +819,17 @@ given only by putting the other arguments in it."
                                      (owned-type-p (var-type var))))
                             :take
                             :borrow))))
-         (unless (eq :owner (var-class var))
-           (setf held (union (remove :dead (roots-of (var-init var))) held))))
+         ;; What a variable owns is its own from here: if what a later
+         ;; one is given jumps away, the jump frees it. What one borrows
+         ;; is only held, until they are all in scope.
+         (if (eq :owner (var-class var))
+             (progn (push var owners)
+                    (push (list :owner var) *scope*))
+             (setf held (union (remove :dead (roots-of (var-init var))) held))))
        (dolist (var (binding-vars node))
          (let ((class (var-class var)))
-           (cond ((eq class :owner)
-                  (push var owners)
-                  (push (list :owner var) *scope*))
-                 (class (push (list :borrow var) *scope*)))))
+           (when (and class (not (eq class :owner)))
+             (push (list :borrow var) *scope*))))
        (setf (binding-body node) (visit (binding-body node) mode))
        (setf *scope* scope)
        (finish-binding node (nreverse owners))))
@@ -969,15 +972,15 @@ given only by putting the other arguments in it."
 
 ;;; --- A jump out of an argument -------------------------------------------
 ;;;
-;;; The arguments of a call are worked out one after another, and so is what
-;;; the variables of a LET are given. If one of them jumps away, by
-;;; RETURN-FROM or GO, what those before it made has to be freed, and it can
-;;; be only if a variable in scope owns it. So before anything is checked,
-;;; each such call is put in LETs, one inside another, that hold what comes
-;;; before the jump, and each such LET is made LETs one inside another. A
-;;; call or a LET that nothing jumps out of is left as it is.
+;;; The arguments of a call are worked out one after another. If one of
+;;; them jumps away, by RETURN-FROM or GO, what those before it made has to
+;;; be freed, and it can be only if a variable owns it. So before anything
+;;; is checked, each such call is put in a LET that holds what comes before
+;;; the jump, and the jumping argument too, in the order written. A LET's
+;;; variables own what they are given from where each is given it, so the
+;;; jump frees them. A call that nothing jumps out of is left as it is.
 
-(defun leaves-p (node)
+(defun jumps-out-p (node)
   "Whether a jump in NODE goes to somewhere outside NODE."
   (let ((labels '()) (jumps '()))
     (walk (lambda (each)
@@ -988,29 +991,32 @@ given only by putting the other arguments in it."
           node)
     (and (some (lambda (label) (not (member label labels))) jumps) t)))
 
-(defun settled-p (node)
-  "Whether NODE is the same whenever it is worked out, with nothing of its
-own to free: a value written out, or a variable that holds a pointer, which
-nothing may change while it is lent."
+(defun stays-p (node mode)
+  "Whether NODE can stay in the call while arguments after it are worked
+out before it: a value written out, or a variable given to be kept, which
+has to be moved or is refused. Any other variable is held with the rest,
+so that what it points to counts as lent while those after it are worked
+out, and so that it is read before any of them changes it."
   (or (literal-p node) (address-p node)
-      (and (reference-p node) (owned-type-p (node-type node)))))
+      (and (reference-p node) (owned-type-p (node-type node)) (eq mode :take))))
 
 (defun guard-arguments (arguments modes)
   "The arguments to use for ARGUMENTS, and the variables to bind round what
-they are given to, the first outermost, if a jump out of one of them could
-leave what one before it made. MODES says what becomes of each."
-  (let ((last (position-if #'leaves-p arguments :from-end t)))
+they are given to, if a jump out of one of them could leave what one before
+it made. MODES says what becomes of each."
+  (let ((last (position-if #'jumps-out-p arguments :from-end t)))
     (if (and last
              (loop for argument in arguments
                    repeat last
                    thereis (and (owned-type-p (node-type argument))
-                                (not (settled-p argument)))))
+                                (not (literal-p argument))
+                                (not (reference-p argument)))))
         (let ((vars '()))
           (values
            (loop for argument in arguments
                  for mode in modes
                  for at from 0
-                 collect (if (or (> at last) (settled-p argument))
+                 collect (if (or (> at last) (stays-p argument mode))
                              argument
                              (let ((var (make-temporary argument *fn*)))
                                ;; Read once, where it is passed on.
@@ -1025,17 +1031,16 @@ leave what one before it made. MODES says what becomes of each."
            (nreverse vars)))
         (values arguments '()))))
 
-(defun bind-in-turn (vars node)
-  "NODE inside a LET of each of VARS, the first outermost."
+(defun bind-round (vars node)
+  "NODE inside a LET of VARS, if there are any."
   (if vars
-      (make-binding :vars (list (first vars))
-                    :body (bind-in-turn (rest vars) node)
+      (make-binding :vars vars :body node
                     :type (node-type node) :form (node-form node))
       node))
 
 (defun guard-jumps (node)
-  "NODE, with what comes before a jump out of an argument, or out of what a
-variable of a LET is given, held by a variable that is in scope at the jump."
+  "NODE, with what comes before a jump out of an argument held by a
+variable, which the jump frees."
   (map-children #'guard-jumps node)
   (typecase node
     (call
@@ -1043,7 +1048,7 @@ variable of a LET is given, held by a variable that is in scope at the jump."
          (guard-arguments (call-arguments node)
                           (mapcar #'parameter-mode (fn-parameters (call-fn node))))
        (setf (call-arguments node) arguments)
-       (bind-in-turn vars node)))
+       (bind-round vars node)))
     (primitive
      (let ((takes (primitive-info-takes (primitive-info (primitive-name node)))))
        (if (equal takes '(:pop))
@@ -1055,22 +1060,7 @@ variable of a LET is given, held by a variable that is in scope at the jump."
                       for at from 0
                       collect (or (nth at takes) (first (last takes)) :borrow)))
              (setf (primitive-arguments node) arguments)
-             (bind-in-turn vars node)))))
-    (binding
-     (let* ((vars (binding-vars node))
-            (last (position-if (lambda (var)
-                                 (and (not (var-alias var)) (var-init var)
-                                      (leaves-p (var-init var))))
-                               vars :from-end t)))
-       (if (and last (plusp last) (not (binding-block-p node))
-                (loop for var in vars
-                      repeat last
-                      thereis (owned-type-p (var-type var))))
-           (let ((inner (make-binding :vars (nthcdr last vars)
-                                      :body (binding-body node)
-                                      :type (node-type node) :form (node-form node))))
-             (bind-in-turn (subseq vars 0 last) inner))
-           node)))
+             (bind-round vars node)))))
     (t node)))
 
 (defun check-ownership (fn)
