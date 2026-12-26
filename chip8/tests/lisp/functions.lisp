@@ -1731,6 +1731,15 @@
    ((defvar *g* 10)
     (defun main () (let ((*g* 'nil)) (if *g* 1 2))))
    xo-lisp:type-mismatch *g* "gives it NIL")
+  ("a LET that gives NIL to a global only known later to hold a number"
+   ((defvar *g*)
+    (defun main () (setg) (let ((*g* nil)) (if *g* 1 2)))
+    (defun setg () (setq *g* 10)))
+   xo-lisp:type-mismatch *g* "gives it NIL")
+  ("a LET of a global given what is not of its type shows the LET"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* (= 1 2))) *g*)))
+   xo-lisp:type-mismatch nil "This is boolean")
   ("a LET of a global that holds a closure"
    ((defun mk (a) (lambda (x) (+ x a)))
     (defvar *op* (mk 1))

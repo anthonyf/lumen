@@ -969,7 +969,9 @@ variable, or NIL if it binds none."
                                                        *program*))))
                                (check-rebound var form)
                                ;; Its type may only be known later.
-                               (push (list var form *definition* *place*)
+                               (push (list var form *definition* *place*
+                                           (or (atom item)
+                                               (null (second item))))
                                      (program-rebound *program*))
                                (when (or (atom item) (null (second item)))
                                  (check-not-nil var (make-nil-tvar) form)))
@@ -1018,7 +1020,10 @@ as the LET used to make, would have held NIL."
                (or (assoc held *integers*)
                    (and (tvar-p held) (eq :int (tvar-kind held)))))
       (refuse 'type-mismatch form
-              "~A holds a number, and this LET gives it NIL, which is none."
+              "~A holds a number, and this LET gives it NIL, or what may ~
+               be NIL for all that is known of it where the LET is ~
+               written. NIL is no number. If it is a number, say so, as in ~
+               (the (unsigned-byte 8) ...)."
               (var-name var) :about (var-name var)))))
 
 (define-special "%REBIND" (form context)
@@ -1030,7 +1035,7 @@ as the LET used to make, would have held NIL."
     (check-not-nil (gethash name (program-globals *program*))
                    (var-type (cdr (assoc new *vars*)))
                    form)
-    (convert `(setq ,name ,new) context)))
+    (convert (stands-for `(setq ,name ,new) form) context)))
 
 (defun check-rebound (var form)
   "Refuse FORM, a LET of the global variable VAR, if VAR holds what is on

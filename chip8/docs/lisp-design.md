@@ -2024,7 +2024,14 @@ place:
   the `let`, and only there.
 - A `let` of a global variable that holds a list, a structure, an array
   or a closure.
-- A `let` of a global variable that holds a number, given NIL.
+- A `let` of a global variable that holds a number, given NIL, or given
+  what is not yet known to be a number where the `let` is written: a
+  variable that starts as NIL and is given a number further down. NIL
+  counts as nought where a number is wanted, and nought is true, so NIL
+  can't be let in. What is told of it goes by the order the program is
+  written in. Until NIL is no number at all, which is on the roadmap,
+  some NILs still get in: one that a function defined further down gives,
+  or a parameter that is given NIL.
 - A `dolist` that goes along a list with a global variable, and has a
   form for its value.
 - A `let` that binds a global variable and gives, as its value, a list
