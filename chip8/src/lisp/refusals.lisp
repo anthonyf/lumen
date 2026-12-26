@@ -70,6 +70,8 @@ be, further on.")
    (borrower conflict-borrower))
   (move-missing "An owned parameter is given a value without MOVE.")
   (borrow-outlives "A borrow would outlast what it borrows.")
+  (changed-capture "A closure changes its own copy of a variable that is
+used outside it afterwards.")
   (recursion "A function could be entered while it waits."
    (calls recursion-loop))
   (calls-too-deep "The longest chain of calls is more than the machine holds."
@@ -81,6 +83,15 @@ be, further on.")
   (missing-character "A string has a character its font lacks.")
   (bad-assembly "The assembler refused what an ASM form came to."
    (cause bad-assembly-cause)))
+
+(defvar *step* (make-symbol "SETQ")
+  "The head of the SETQ that DOTIMES steps its variable with. It is a SETQ
+like any other, but for what CHECK-CHANGED-CAPTURES makes of it. No name
+that can be written is this symbol.")
+
+(defvar *closure-number* (make-symbol "%CLOSURE-NUMBER")
+  "The head of the form that reads which function a closure is, which only
+the compiler writes. No name that can be written is this symbol.")
 
 (defvar *held* (make-symbol "HELD")
   "The head of a form the compiler writes, (held type form): FORM, whose

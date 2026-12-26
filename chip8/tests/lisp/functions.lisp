@@ -402,14 +402,6 @@
   ("what is built into the compiler can't be kept as a value"
    (let ((f #'car)) 0)
    xo-lisp:not-built nil "built into the compiler")
-  ("a lambda given to an inline function can't be passed on"
-   ((defun call-it (f n)
-      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
-      (funcall f n))
-    (declaim (inline twice))
-    (defun twice (f n) (call-it f n))
-    (defun main () (twice (lambda (x) x) 3)))
-   xo-lisp:not-built nil "LAMBDA")
   ("a call through a value may change what it is given, if any function of the type does"
    ((defun head (xs) (car xs))
     (defun bump (xs) (declare (mutable xs)) (setf (car xs) 9) 0)
@@ -435,9 +427,6 @@
   ("a function that keeps what it is given can't be kept as a value yet"
    ((defun eat (xs) (declare (owned xs)) (car xs))
     (defun main () (let ((f #'eat)) 0)))
-   xo-lisp:not-built)
-  ("a lambda can't be kept as a value yet"
-   (let ((f (lambda (x) x))) 0)
    xo-lisp:not-built)
   ("a function kept as a value can't call through a value of its own type"
    ((defun again (n)

@@ -116,9 +116,20 @@ tests of each of these:
 
 A `lambda` that is kept: returned from a function, put in a variable or in
 a field of a structure, and called later, with the variables it took from
-where it was written. Today a `lambda` can only be given to an inline
-function, which puts its body in place of the call, so nothing of it is
-left when the program runs.
+where it was written.
+
+**The first step is built**: a `lambda` that is kept and captures numbers.
+What it does, what it refuses and how it was built are in
+[lisp-design.md](lisp-design.md) under "What exists". The second step, a
+closure that captures a pointer, and the third, a plain function in a wide
+place, are not.
+
+Two things come before the second step, since the first step refuses
+right programs for want of them: a closure that is lent uses the variable
+itself and copies nothing, and then so does a closure that stays in the
+function that made it. The list of what is refused though it is right is
+in [lisp-design.md](lisp-design.md) under "Right programs that are
+refused".
 
 The design is decided, in [lisp-design.md](lisp-design.md) under
 "Closures": a closure passed down borrows what it captures and needs no

@@ -26,6 +26,15 @@
                    ((symbolp thing)
                     (cond ((assoc thing labels) (cdr (assoc thing labels)))
                           ((asm-register-p thing) thing)
+                          ((and (not (assoc thing *vars*))
+                                (enclosing-variable-p thing))
+                           (refuse 'not-built form
+                                   "~A is a variable of the function round ~
+                                    this LAMBDA, which is kept, and an ASM ~
+                                    can't reach what a closure captured yet. ~
+                                    Bind it to a variable in the LAMBDA, and ~
+                                    use that here."
+                                   thing :about thing))
                           ((or (assoc thing *vars*)
                                (gethash thing (program-globals *program*)))
                            (let ((var (or (cdr (assoc thing *vars*))

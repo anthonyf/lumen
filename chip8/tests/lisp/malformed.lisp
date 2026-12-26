@@ -61,7 +61,7 @@
    (let ((f (function (lambda 42)))) 0)
    xo-lisp:malformed-form nil "doesn't name a function")
   ("a function kept as a value is of that kind"
-   (let ((f (lambda (x) x))) (funcall f 1))
+   (let ((f (function (setf car)))) 0)
    xo-lisp:not-built)
   ("a let with a binding of three parts"
    (let ((x 1 2)) x)
