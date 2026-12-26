@@ -166,6 +166,19 @@
     (defun f (c) (cond ((= c 1) (setq *g* 7)) ((= c 2) (setq *g* 8))))
     (defun main () (f 2) *g*))
    8)
+  ("a function left early with nothing, that ends with a number, can be called for what it does"
+   ((defvar *g* 1)
+    (defun f (c) (when c (return-from f)) (setq *g* 9))
+    (defun main () (f nil) (f t) *g*))
+   9)
+  ("a TAGBODY that every way out of leaves is never NIL"
+   ((defvar *c* 0)
+    (defun main ()
+      (block b
+        (+ 1 (tagbody
+                (incf *c*)
+                (if (= *c* 1) (return-from b 3) (return-from b 4)))))))
+   3)
   ("a loop that is only left by RETURN gives what is returned"
    ((defun main () (let ((i 0)) (loop (when (= i 7) (return i)) (incf i)))))
    7)
@@ -222,11 +235,25 @@
   ("a number or NIL, used as a number"
    ((defun f (c) (when c 5))
     (defun main () (+ 1 (f t))))
-   xo-lisp:type-mismatch nil "This is no value")
+   xo-lisp:type-mismatch f "its value is used here")
+  ("the same, with the function written after the call"
+   ((defun main () (let ((v (g 1))) (if v 1 2)))
+    (defun g (k) (when (< k 2) 0)))
+   xo-lisp:type-mismatch g "its value is used here")
+  ("a number or NIL, tested"
+   ((defvar *c* 1)
+    (defun main () (if (when (= *c* 1) 0) 1 2)))
+   xo-lisp:type-mismatch nil "its value is used")
+  ("a variable that is NIL and then a number"
+   ((defun main () (let ((found nil)) (setq found 5) (if found 1 2))))
+   xo-lisp:type-mismatch nil "NIL is wanted")
+  ("NIL compared with a number"
+   ((defun main () (if (eq nil 0) 1 2)))
+   xo-lisp:type-mismatch)
   ("a loop that may come to its end, left with a number"
    ((defun main ()
       (+ 1 (dolist (x (list 1 2 3)) (when (> x 1) (return x))))))
-   xo-lisp:type-mismatch nil "This is NIL")
+   xo-lisp:type-mismatch)
   ("a main that gives a number or NIL"
    ((defvar *g* 1)
     (defun main () (when (= *g* 1) 5)))

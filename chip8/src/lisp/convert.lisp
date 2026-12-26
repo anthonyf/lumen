@@ -628,7 +628,12 @@ once. It takes none that can be left out or are given by name."
           (loop for node in nodes
                 for parameter in (fn-parameters fn)
                 do (unify (var-type parameter) (node-type node) (node-form node)))
-          (make-call :fn fn :arguments nodes :form form :type (fn-result fn))))))
+          (progn
+            (unless (eq context :effect)
+              (when (fn-no-value fn) (refuse-no-value fn form))
+              (unless (fn-value-used fn) (setf (fn-value-used fn) form)))
+            (make-call :fn fn :arguments nodes :form form
+                       :type (fn-result fn)))))))
 
 (defun function-form-p (form)
   "Whether FORM is a function written out: #'name, a LAMBDA, or a parameter
@@ -826,9 +831,11 @@ the context :EFFECT nothing comes of what its body gives."
           (*vars* (mapcar (lambda (var) (cons (var-name var) var))
                           (fn-parameters fn)))
           (*outside* '())
-          (*tags* '()) (*blocks* '()) (*inlining* (list fn)))
+          (*tags* '()) (*blocks* '()) (*inlining* (list fn))
+          (*either* '()))
       (let ((body (convert-block (block-name fn) (fn-source fn) context
                                  (fn-name fn) :whole-p t)))
+        (check-either fn body context)
         (unless (eq context :effect)
           (unify (fn-result fn) (node-type body) (node-form body)))
         (setf (fn-body fn) body)))))
@@ -889,33 +896,82 @@ the context :EFFECT nothing comes of what its body gives."
 (define-special "PROGN" (form context)
   (convert-body (rest form) context form))
 
-(defun either-value-p (node &optional (seen (list nil)))
-  "Whether the value of NODE comes from an IF that is a number down one
-arm and NIL down the other, here or in a function that NODE's value is
-the value of. SEEN holds the functions looked into."
+(defun value-ifs (node)
+  "The IFs whose value is the value of NODE, where NODE is the body of a
+function: through last forms, the arms of an IF, the body of a LET, and
+what a block is left with."
   (typecase node
-    (conditional (or (and (member node (program-either *program*)) t)
-                     (either-value-p (conditional-then node) seen)
-                     (either-value-p (conditional-else node) seen)))
+    (conditional (cons node (append (value-ifs (conditional-then node))
+                                    (value-ifs (conditional-else node)))))
     (series (let ((forms (series-forms node)))
-              (and forms (either-value-p (first (last forms)) seen))))
-    (binding (either-value-p (binding-body node) seen))
-    (call (let* ((fn (call-fn node))
-                 (body (fn-body fn)))
-            (unless (member fn (rest seen))
-              (push fn (rest seen))
-              (and body (either-value-p body seen)))))))
+              (and forms (value-ifs (first (last forms))))))
+    (binding
+     (if (binding-block-p node)
+         ;; What the block's variable is given, where it ends and
+         ;; wherever it is left.
+         (let ((var (first (binding-vars node)))
+               (found (list node)))
+           (walk (lambda (each)
+                   (when (and (assignment-p each) (eq var (assignment-var each)))
+                     (setf found (append (value-ifs (assignment-value each))
+                                         found))))
+                 (binding-body node))
+           found)
+         (value-ifs (binding-body node))))))
+
+(defun check-either (fn body context)
+  "BODY is what FN's body was converted to. An IF that is a number down
+one arm and NIL down the other has no value that can be held, so it is
+refused wherever its value is used. It may be what the function gives,
+as the last form of a function that is called for what it does often is:
+the function then gives no value."
+  (let ((allowed (and (not (eq context :effect))
+                      (symbolp (fn-name fn))
+                      (value-ifs body))))
+    (dolist (node (reverse *either*))
+      (unless (member node allowed)
+        (refuse 'type-mismatch (node-form node)
+                "This is a number down one path and NIL down another, and ~
+                 its value is used. Nothing here can hold a value that is ~
+                 either yet: give a number down the other path too, as ~
+                 (if ... 5 0) does."
+                :found "a number or NIL")))
+    (when *either*
+      (setf (fn-no-value fn) (node-form (first *either*)))
+      (when (fn-value-used fn)
+        (refuse-no-value fn (fn-value-used fn))))))
+
+(defun refuse-no-value (fn form)
+  (refuse 'type-mismatch form
+          "~A gives a number down one path and NIL down another, and its ~
+           value is used here. Nothing here can hold a value that is ~
+           either yet: have ~A give a number down every path."
+          (fn-name fn) (fn-name fn) :about (fn-name fn)
+          :found "a number or NIL"))
 
 (defun check-main-value (main)
   "Refuse MAIN, the function the program begins in, if what it gives is a
-number down one path and NIL down another: nothing here can hold both,
-and the program would end with neither."
-  (when (and (fn-body main) (either-value-p (fn-body main)))
+number down one path and NIL down another: the program would end with
+neither."
+  (when (fn-no-value main)
     (refuse 'type-mismatch (fn-name main)
             "~A gives a number down one path and NIL down another, and ~
              what a program ends with can't be either yet. End it with a ~
              form that is always a number, as (if ... 5 0) is."
             (fn-name main) :about (fn-name main))))
+
+(defun either-types-p (one other)
+  "Whether a value that is of the type ONE down one path and OTHER down
+another is a number or NIL, or already has no value for being so."
+  (flet ((none-p (a b)
+           (and (or (nil-type-p a) (eq :void (prune a)))
+                (or (number-type-p b) (eq :void (prune b))))))
+    (or (none-p one other) (none-p other one))))
+
+(defun note-either (either-p node)
+  "NODE, which is a number down one path and NIL down another if EITHER-P."
+  (when either-p (push node *either*))
+  node)
 
 (defun nil-type-p (type)
   "Whether TYPE is that of NIL and nothing else so far."
@@ -942,16 +998,9 @@ and the program would end with neither."
             ;; number nor NIL, and NIL is no number: it can be worked out
             ;; for what it does, as the last form of a function often is,
             ;; and not used.
-            ((flet ((none-p (a b)
-                      (and (or (nil-type-p (node-type a))
-                               (eq :void (prune (node-type a))))
-                           (or (number-type-p (node-type b))
-                               (eq :void (prune (node-type b)))))))
-               (or (none-p then else) (none-p else then)))
-             (let ((node (make-conditional :test test :then then :else else
-                                           :form form :type :void)))
-               (push node (program-either *program*))
-               node))
+            ((either-types-p (node-type then) (node-type else))
+             (note-either t (make-conditional :test test :then then :else else
+                                              :form form :type :void)))
             (t (unify (node-type then) (node-type else) form)
                (make-conditional :test test :then then :else else :form form
                                  :type (node-type then)))))))
@@ -1009,18 +1058,18 @@ gives."
 
 (defun tag-p (thing) (or (integerp thing) (and thing (symbolp thing))))
 
-(defun leaves-p (node)
+(defun surely-leaves-p (node)
   "Whether NODE surely goes elsewhere, by GO or RETURN-FROM, and so has
 no value of its own."
   (typecase node
     (jump t)
     (series (let ((forms (series-forms node)))
-              (and forms (leaves-p (first (last forms))))))
-    (conditional (and (leaves-p (conditional-then node))
-                      (leaves-p (conditional-else node))))
-    (binding (leaves-p (binding-body node)))
+              (and forms (surely-leaves-p (first (last forms))))))
+    (conditional (and (surely-leaves-p (conditional-then node))
+                      (surely-leaves-p (conditional-else node))))
+    (binding (surely-leaves-p (binding-body node)))
     (tags (let ((last (first (last (tags-items node)))))
-            (and (node-p last) (leaves-p last))))))
+            (and (node-p last) (surely-leaves-p last))))))
 
 (define-special "TAGBODY" (form context)
   (let* ((new (loop for item in (rest form)
@@ -1036,7 +1085,7 @@ no value of its own."
     ;; is never NIL: a loop that is only left by RETURN has the type of
     ;; what is returned.
     (make-tags :form form
-               :type (if (and (node-p last) (leaves-p last))
+               :type (if (and (node-p last) (surely-leaves-p last))
                          (make-tvar)
                          (make-nil-tvar))
                :items items)))
@@ -1125,8 +1174,11 @@ function it is put in place in do not."
       (declare-variables declarations (mapcar #'cdr *vars*) form))
     (let* ((var (make-var :name (make-symbol "RESULT") :kind :local :fn *fn*))
            (label (make-label "END"))
+           ;; The last says whether the block is left with a number one
+           ;; way and NIL another.
            (record (list name var label nil
-                         (if whole-p *outside* (append *vars* *outside*))))
+                         (if whole-p *outside* (append *vars* *outside*))
+                         nil))
            (body (let ((*blocks* (cons record *blocks*)))
                    (convert-body forms context form))))
       (cond ((not (fourth record)) body)
@@ -1136,12 +1188,20 @@ function it is put in place in do not."
              ;; given that value before it is read.
              (setf (var-init var) (constant 0 (var-type var) form)
                    (var-assigned-p var) t)
-             (let ((value-p (not (eq context :effect))))
+             (let* ((wanted-p (not (eq context :effect)))
+                    (either-p (and wanted-p
+                                   (or (sixth record)
+                                       (either-types-p (var-type var)
+                                                       (node-type body)))))
+                    (value-p (and wanted-p (not either-p)))
+                    (type (if either-p :void (var-type var))))
                (when value-p (unify (var-type var) (node-type body) form))
-               (make-binding
-                :vars (list var) :form form :type (var-type var) :block-p t
+               (note-either
+                either-p
+                (make-binding
+                :vars (list var) :form form :type type :block-p t
                 :body (make-series
-                       :form form :type (var-type var)
+                       :form form :type type
                        :forms (list (make-tags
                                      :form form :type (make-nil-tvar)
                                      :items (list (if value-p
@@ -1153,7 +1213,7 @@ function it is put in place in do not."
                                     ;; A move, so that a block can give
                                     ;; back what it owns.
                                     (make-moved :var var :form form
-                                                :type (var-type var)))))))))))
+                                                :type (var-type var))))))))))))
 
 (define-special "RETURN-FROM" (form context)
   (with-parts (name &optional value) ((rest form) form)
@@ -1170,12 +1230,22 @@ function it is put in place in do not."
                                (lambda (var)
                                  (and (member (var-kind var) '(:local :parameter))
                                       (not (rassoc var (fifth record)))))))
-        (unify (var-type var) (node-type value) form)
-        (make-series
-         :form form
-         :forms (list (make-assignment :var var :value value :form form
-                                       :type (var-type var))
-                      (make-jump :label (third record) :form form)))))))
+        (cond ((or (sixth record)
+                   (either-types-p (var-type var) (node-type value)))
+               ;; The block is left with a number one way and NIL
+               ;; another, so nothing can come of its value, and it is
+               ;; not kept.
+               (setf (sixth record) t)
+               (make-series
+                :form form
+                :forms (list value (make-jump :label (third record) :form form))))
+              (t
+               (unify (var-type var) (node-type value) form)
+               (make-series
+                :form form
+                :forms (list (make-assignment :var var :value value :form form
+                                              :type (var-type var))
+                             (make-jump :label (third record) :form form)))))))))
 
 ;;; --- Functions kept as values -------------------------------------------
 ;;;

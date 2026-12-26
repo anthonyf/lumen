@@ -189,8 +189,9 @@ structure and no function; given where a number is wanted, it is refused.
 It used to count as 0 there, and 0 is true, so a variable that held a
 number and was given `nil` was true where Common Lisp has it false. A
 form that is a number down one arm of an `if` and `nil` down the other,
-as `(when c 5)` is, has no value that can be used: it can be worked out
-for what it does, as the last form of a function often is.
+as `(when c 5)` is, has no value that can be held, and is refused where
+its value is used. It may be the last form of a function that is only
+called for what it does, which then gives no value.
 
 **Decided.** A function can't tell whether an argument was left out or
 given: there is no third part to a parameter, as Common Lisp's
@@ -2039,14 +2040,31 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
-- A value that is a number or NIL, used: `(if (when c 5) 1 2)`,
-  `(or (when c 5) 0)`, a variable that holds a number or NIL, a parameter
-  that is a number where it is given and NIL where it is left out, a
-  `dolist` or `dotimes` with no form for its value that a `return` leaves
-  with a number. No place here can hold both yet: that waits on types
-  that have others within them, which is on the roadmap. Give the number
-  for the other case, as `(if c 5 0)` and `(dolist (x xs 0) …)` do.
+- A value that is a number or NIL, used. Common Lisp has such values
+  everywhere, and nothing here can hold one yet: that waits on types that
+  have others within them, which is on the roadmap. These are all of it:
+  - `(if (when c 5) 1 2)`, `(or (when c 5) 0)`, `(and 5 6)` as a value;
+  - a variable that is NIL and later a number, as `(let ((found nil)) …
+    (setq found x))` and `(let (n) (setq n 5))` are, and a list that
+    holds both;
+  - a parameter that is a number where it is given and NIL where it is
+    left out or given NIL;
+  - a `dolist`, `dotimes` or `do` with no form for its value, that a
+    `return` leaves with a number;
+  - NIL compared with a number, as `(eq x nil)` of a number is.
+
+  Give the number for the other case: `(if c 5 0)`, `(dolist (x xs 0) …)`,
+  `(&optional (n 0))`. A function that gives a number down one path and
+  NIL down another, by its last form or by `return-from`, can still be
+  called for what it does, and that is all: its value can't be used, and
+  nor can it be the last form of another function, which would give it
+  on.
 - A `main` whose value is a number down one path and NIL down another.
+
+And one that is accepted and wrong, since it is only known as the program
+runs: the first of an empty list of numbers, `(car nil)`, is 0 here, and
+0 is true. It is NIL in Common Lisp. So is what `pop` and `nth` give past
+the end.
 
 ### Where it differs from the design, or adds to it
 
