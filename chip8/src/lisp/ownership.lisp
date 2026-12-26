@@ -414,6 +414,9 @@ that was known, and been told it is no pointer: put that right, or refuse."
         (let ((class (var-class var)))
           (cond ((eq class :owner) (list :borrow var))
                 ((null class) :none)
+                ;; One that borrows from nothing holds no pointer that is
+                ;; anything's to free: NIL, as what it was bound to gave.
+                ((null (rest class)) :none)
                 (t class))))))
 
 (defun roots-of (node)
@@ -771,10 +774,12 @@ given only by putting the other arguments in it."
                           (and (eq (var-kind var) :parameter) (var-name var))
                           :about (var-name var))
                   (progn
-                    ;; One the compiler made, to hold what was lent until
-                    ;; it is passed on, is done with it here: what takes
-                    ;; it is the borrower from now.
-                    (unless (symbol-package (var-name var))
+                    ;; One the compiler made to hold an argument until
+                    ;; the call, which is read this once and never again,
+                    ;; is done with what it was lent: what takes it is the
+                    ;; borrower from now. No name a macro makes is marked
+                    ;; so, and one of those may be read again.
+                    (when (get (var-name var) 'passed-on)
                       (pushnew var *given-on*))
                     (reference-to var (node-form node)))))
              (t (check-unborrowed var (node-form node)
