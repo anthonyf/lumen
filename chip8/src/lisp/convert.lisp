@@ -1078,6 +1078,12 @@ gives something."
   (loop for (each . gives) in (program-given *program*)
           thereis (and (eq each fn) (eq (prune gives) :void))))
 
+(defun kept-for-something-p (fn)
+  "Whether FN is kept somewhere as a function that gives what it gives, or
+could be: not only where nothing is given back."
+  (loop for (each . gives) in (program-given *program*)
+          thereis (and (eq each fn) (not (eq (prune gives) :void)))))
+
 (defun kept-of-type (type)
   "The functions of TYPE the program keeps as values, each with its number.
 Of a type that gives nothing, those too that give something and are kept
@@ -1086,7 +1092,8 @@ as if they gave none."
         for takes = (mapcar #'var-type (fn-parameters each))
         ;; What is still not settled of a function it takes, when the
         ;; program is done, never will be.
-        when (or (equal type (settled-type (list :function takes (fn-result each)) t))
+        when (or (and (kept-for-something-p each)
+                      (equal type (settled-type (list :function takes (fn-result each)) t)))
                  (and (eq (third type) :void)
                       (kept-for-nothing-p each)
                       (equal type (settled-type (list :function takes :void) t))))
