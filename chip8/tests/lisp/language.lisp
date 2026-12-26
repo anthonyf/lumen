@@ -154,10 +154,21 @@
    ((defun f (a &optional (b 10) (c 100)) (+ a b c))
     (defun main () (f 1 2)))
    103)
-  ("an optional parameter with no value is nought"
-   ((defun f (a &optional b) (+ a b))
-    (defun main () (f 5)))
-   5)
+  ("an optional parameter with no value is NIL"
+   ((defun f (a &optional b) (if b (+ a 1) a))
+    (defun main () (+ (f 5) (f 5 t))))
+   11)
+  ("NIL written first in an OR is passed over"
+   ((defun main () (or nil 6)))
+   6)
+  ("a form that is a number or NIL can be worked out for what it does"
+   ((defvar *g* 1)
+    (defun f (c) (cond ((= c 1) (setq *g* 7)) ((= c 2) (setq *g* 8))))
+    (defun main () (f 2) *g*))
+   8)
+  ("a loop that is only left by RETURN gives what is returned"
+   ((defun main () (let ((i 0)) (loop (when (= i 7) (return i)) (incf i)))))
+   7)
   ("key parameters"
    ((defun f (a &key (x 1) (y 2)) (+ a (* x 10) y))
     (defun main () (f 100 :y 5)))
@@ -200,6 +211,26 @@
    9000))
 
 (define-refusal-tests
+  ("NIL given to a variable that holds a number"
+   ((defvar *g* 10)
+    (defun main () (setq *g* nil) (if *g* 1 2)))
+   xo-lisp:type-mismatch nil "This is NIL")
+  ("a parameter left out with no value, used as a number"
+   ((defun f (a &optional b) (+ a b))
+    (defun main () (f 5)))
+   xo-lisp:type-mismatch nil "This is NIL")
+  ("a number or NIL, used as a number"
+   ((defun f (c) (when c 5))
+    (defun main () (+ 1 (f t))))
+   xo-lisp:type-mismatch nil "This is no value")
+  ("a loop that may come to its end, left with a number"
+   ((defun main ()
+      (+ 1 (dolist (x (list 1 2 3)) (when (> x 1) (return x))))))
+   xo-lisp:type-mismatch nil "This is NIL")
+  ("a main that gives a number or NIL"
+   ((defvar *g* 1)
+    (defun main () (when (= *g* 1) 5)))
+   xo-lisp:type-mismatch main "down one path and NIL down another")
   ("a function that waits on itself is refused"
    ((defun sum-to (n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
     (defun main () (sum-to 5)))

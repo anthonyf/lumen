@@ -445,6 +445,9 @@ goes, and NIL comes back if there is no MAIN yet."
           ;; only not there yet. One the program comes to is checked, and
           ;; refused when the ROM is made.
           (read-as-written (and *refusals* t))
+          (when main-fn
+            (guarded (let ((*definition* (fn-name main-fn)))
+                       (check-main-value main-fn))))
           (let ((left (let ((nothing (coming-to-nothing converted)))
                         (if (or *refusals* (null start))
                             nothing

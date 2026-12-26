@@ -24,7 +24,10 @@
         (t `(if ,(first forms) (and ,@(rest forms)) nil))))
 
 (define-macro or (&rest forms)
-  (cond ((null forms) nil)
+  ;; NIL written out is never the value while a form comes after it.
+  (cond ((and (rest forms) (member nil (butlast forms)))
+         `(or ,@(remove nil (butlast forms)) ,@(last forms)))
+        ((null forms) nil)
         ((null (rest forms)) (first forms))
         (t (let ((value (gensym "VALUE")))
              `(let ((,value ,(first forms)))

@@ -304,10 +304,7 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
                 ((nil) (setf (tvar-kind type) :int
                              (tvar-low type) (tvar-low variable)
                              (tvar-high type) (tvar-high variable)))
-                ;; NIL is nought, so NIL and an integer make an integer.
-                (:nil (setf (tvar-kind type) :int
-                            (tvar-low type) (min 0 (tvar-low variable))
-                            (tvar-high type) (max 0 (tvar-high variable))))
+                (:nil (fail))
                 (:int (setf (tvar-low type) (min (tvar-low type) (tvar-low variable))
                             (tvar-high type) (max (tvar-high type) (tvar-high variable))))))
              ((assoc type *integers*)
@@ -321,7 +318,7 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
        (cond ((tvar-p type)
               (when (null (tvar-kind type)) (setf (tvar-kind type) :nil)))
              ((member type '(:boolean :void)))
-             ((assoc type *integers*))
-             ((member (first type) '(:list :struct :function)))
+             ((and (consp type)
+                   (member (first type) '(:list :struct :function))))
              (t (fail)))))
     (setf (tvar-link variable) type)))

@@ -180,8 +180,17 @@ which arguments it passes:
 ```
 
 **Decided.** A parameter that names no value for when it is left out gets
-`nil`, as in Common Lisp. `nil` is nought, so for a parameter that is a
-number, an argument left out looks the same as 0.
+`nil`, as in Common Lisp. `nil` is no number: a parameter that is used as
+a number has to name the number it gets when it is left out, as
+`(&optional (n 0))` does.
+
+**Decided.** `nil` is no number. It is false, the empty list, and no
+structure and no function; given where a number is wanted, it is refused.
+It used to count as 0 there, and 0 is true, so a variable that held a
+number and was given `nil` was true where Common Lisp has it false. A
+form that is a number down one arm of an `if` and `nil` down the other,
+as `(when c 5)` is, has no value that can be used: it can be worked out
+for what it does, as the last form of a function often is.
 
 **Decided.** A function can't tell whether an argument was left out or
 given: there is no third part to a parameter, as Common Lisp's
@@ -2030,6 +2039,14 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
+- A value that is a number or NIL, used: `(if (when c 5) 1 2)`,
+  `(or (when c 5) 0)`, a variable that holds a number or NIL, a parameter
+  that is a number where it is given and NIL where it is left out, a
+  `dolist` or `dotimes` with no form for its value that a `return` leaves
+  with a number. No place here can hold both yet: that waits on types
+  that have others within them, which is on the roadmap. Give the number
+  for the other case, as `(if c 5 0)` and `(dolist (x xs 0) …)` do.
+- A `main` whose value is a number down one path and NIL down another.
 
 ### Where it differs from the design, or adds to it
 
