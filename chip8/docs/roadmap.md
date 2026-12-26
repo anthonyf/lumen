@@ -81,27 +81,40 @@ environment on the heap. What is to be thought through to build it:
   was captured. The value that is kept and passed about is a pointer to
   that block, of two bytes, so it comes back from a function as any
   pointer does.
-- **Two types. Decided.** A function that captures nothing, named or a
-  `lambda`, stays a function value of one byte, called by picking among
-  the functions of its type: most functions capture nothing, and they
-  shouldn't pay for those that do. A `lambda` that captures is a closure,
-  a pointer of two bytes, and its type is a different one. The compiler
-  knows which a `lambda` is when it compiles it.
-- **A plain function where a closure is wanted. Decided.** A field or a
-  parameter that is to hold either is given the closure's type, and a
-  plain function put there is made a closure without being asked: a
-  pointer to a block of one byte, in the data and never freed, with
-  nothing captured. A closure can't go where a plain function is wanted.
-  A closure is called with the pointer to its block as an argument the
-  caller doesn't write, and a plain function takes no such argument. So
-  that one call serves both, the pointer is passed in a place of its own
-  that no written parameter uses: a plain function never reads it, and
-  needs no second entry. If no such place can be kept, the compiler
-  writes a few bytes for each plain function made a closure, which drop
-  the pointer and jump to it.
-  To be settled: which of those two it is, how the two types are written,
-  and how letting go of a closure tells a block in the data from one on
-  the heap.
+- **One type, and the compiler says how wide. Decided.** There is one way
+  to write the type, `(function (arguments) result)`, whether what is held
+  captures anything or not: a program never says which. Each place that
+  holds a function, a field, a global variable, the cars of a list, a
+  parameter, starts as the one byte a function value is today. If a
+  `lambda` that captures something can come to that place, it is two bytes
+  there, a pointer to the closure's block. The compiler works that out for
+  the whole program, as it works out whether a number is of 8 bits or 16.
+  A program with no closures is compiled as it is today, byte for byte.
+
+  What follows from it:
+  - No program is refused for putting a closure where a plain function was
+    meant: the place is made wide.
+  - Two places that the same value can reach are as wide as each other.
+  - A place that is wide owns what is in it, and frees it; one that is not
+    owns nothing. That too is never written.
+  - The fields of a structure can't be laid out when `defstruct` is read,
+    as they are now, since how wide a field that holds a function is isn't
+    known until the types are worked out. Laying them out has to come
+    after.
+  - Nothing in the program shows that a place was made wide, and it costs
+    a byte in every structure and a little at every call. So the compiler
+    should say which places it made wide, for whoever asks.
+- **A plain function in a wide place. Decided.** It is made a closure
+  without being asked: a pointer to a block of one byte, in the data and
+  never freed, with nothing captured. A closure is called with the pointer
+  to its block as an argument the caller doesn't write, and a plain
+  function takes no such argument. So that one call serves both, the
+  pointer is passed in a place of its own that no written parameter uses:
+  a plain function never reads it, and needs no second entry. If no such
+  place can be kept, the compiler writes a few bytes for each plain
+  function made a closure, which drop the pointer and jump to it.
+  To be settled: which of those two it is, and how letting go of a closure
+  tells a block in the data from one on the heap.
 - **How it is called.** A call through a value picks among the functions
   of one type. A closure's function takes the pointer to its block as one
   more argument, which the caller doesn't write.
@@ -109,10 +122,20 @@ environment on the heap. What is to be thought through to build it:
   moved in when the closure is kept, and the closure then owns it, so
   letting the closure go frees the environment and what it owns: one
   routine to free it for each `lambda`.
-- **Changing what is captured.** A number copied in is a copy: `setq` on
-  it inside the closure changes nothing outside. Whether that is refused,
-  or the closure keeps a number of its own between calls, as a counter
-  does.
+- **Changing what is captured. Decided, for now.** A number copied in is
+  the closure's own from then on: `setq` on it inside the closure changes
+  the closure's copy, which it keeps between calls, as a counter does, and
+  changes nothing outside. So that no program gives a wrong answer without
+  a word, one is refused where a closure that is kept changes a number it
+  captured and the variable is read outside afterwards: the two would no
+  longer agree, and the message says so. A `lambda` given to an inline
+  function is no closure, and changes the variable itself, as it does
+  today.
+
+  Not built, and to come back to: a variable that a closure and what is
+  outside it both see change, or that two closures share. That needs a
+  block of its own for the variable with more than one owner, and so some
+  count of who holds it, which the language doesn't have.
 - **Ownership.** A kept closure is an owner like a list: it is moved,
   lent, and freed once. Calling it lends its environment for the call.
   A closure that borrows can't be kept, and the message has to say which
