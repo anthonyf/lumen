@@ -2024,6 +2024,8 @@ place:
   the `let`, and only there.
 - A `let` of a global variable that holds a list, a structure or an
   array.
+- A `let` that binds a global variable and gives, as its value, a list
+  that another variable of the same `let` owns.
 
 ### A LET of a global variable
 
@@ -2034,6 +2036,11 @@ name gives the variable itself the value for as long as the `let`'s forms
 run: every function called from them reads it, and the variable has its
 old value again afterwards. `let*`, `dotimes`, `dolist` and `do` bind as
 `let` does. The values of a `let` are all worked out before any is given.
+Whether something leaves the `let` early goes by where it runs and not
+by where it is written: a `lambda` written outside, that a function put
+in place calls in the `let`, can't leave it either. What comes with the
+language has variables of its own, and a global variable of the program
+with the name of one is not touched by it.
 
 ### Where it differs from the design, or adds to it
 

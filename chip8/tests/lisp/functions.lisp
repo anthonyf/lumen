@@ -1637,6 +1637,26 @@
     (defvar *g* 10))
    3))
 
+(define-run-tests
+  ("a variable of the library is its own, whatever the program names"
+   ((defvar count 2)
+    (defvar list 5)
+    (defun main ()
+      (+ (count-if (lambda (x) (< x count)) (list 0 1 5))
+         (length '(1 2 3)) count list)))
+   12)
+  ("a block and a loop in a LET of a global are left as ever"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (funcall f 1))
+    (defun main ()
+      (+ (let ((*g* 3))
+           (dotimes (i 5) (when (= i 2) (return)))
+           (block b (app (lambda (x) (return-from b (+ x (rd)))))))
+         (rd))))
+   14))
+
 (define-refusal-tests
   ("a parameter with the name of a global"
    ((defvar *g* 10)
@@ -1667,6 +1687,42 @@
     (defun rd () (car *xs*))
     (defun main () (let ((*xs* (list 7 8))) (rd))))
    xo-lisp:not-built *xs* "holds what is on the heap")
+  ("a LAMBDA written outside a LET of a global, that leaves it"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (let ((*g* 3)) (funcall f (rd))))
+    (defun main ()
+      (+ (block outer (app (lambda (x) (return-from outer x))) 50) (rd))))
+   xo-lisp:not-built nil "the block OUTER is outside it")
+  ("the same, out of a DOTIMES that counts in a global"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (dotimes (*g* 5) (funcall f (rd))))
+    (defun main ()
+      (block out (app (lambda (x) (when (= x 2) (return-from out 0)))))
+      (rd)))
+   xo-lisp:not-built nil "the block OUT is outside it")
+  ("a LET that gives a global that holds a number NIL"
+   ((defvar *g* 10)
+    (defun main () (let (*g*) (if *g* 1 2))))
+   xo-lisp:type-mismatch *g* "gives it NIL")
+  ("a parameter with the name of a global defined after it"
+   ((defun rd () *g*)
+    (defun f (*g*) (rd))
+    (defun main () (f 1))
+    (defvar *g* 10))
+   xo-lisp:not-built *g* "a parameter can't have its name yet")
+  ("a LET of a global that is only known later to hold a list"
+   ((defvar *xs* nil)
+    (defun main () (fill-it) (let ((*xs* (list 7 8))) (car *xs*)))
+    (defun fill-it () (setq *xs* (list 1 2))))
+   xo-lisp:not-built *xs* "holds what is on the heap")
+  ("a LET of a global given what is not of its type, as it was written"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* (list 1))) *g*)))
+   xo-lisp:type-mismatch)
   ("what the compiler writes round a LET of a global can't be written"
    (%rebound (a) 1)
    xo-lisp:malformed-form nil "the compiler's own"))

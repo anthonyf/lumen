@@ -444,6 +444,11 @@ goes, and NIL comes back if there is no MAIN yet."
           ;; program never comes to it: it would be refused for what is
           ;; only not there yet. One the program comes to is checked, and
           ;; refused when the ROM is made.
+          (loop for (var form definition place)
+                  in (reverse (program-rebound *program*))
+                do (guarded
+                     (let ((*definition* definition) (*place* place))
+                       (check-rebound var form))))
           (let ((left (let ((nothing (coming-to-nothing converted)))
                         (if (or *refusals* (null start))
                             nothing
