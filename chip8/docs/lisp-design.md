@@ -2031,7 +2031,9 @@ place:
   can't be let in. What is told of it goes by the order the program is
   written in. Until NIL is no number at all, which is on the roadmap,
   some NILs still get in: one that a function defined further down gives,
-  or a parameter that is given NIL.
+  a parameter that is given NIL, the first of an empty list, an element
+  of an array, a value that is NIL down one branch and a number down the
+  other, and NIL that THE is told is a number.
 - A `dolist` that goes along a list with a global variable, and has a
   form for its value.
 - A `let` that binds a global variable and gives, as its value, a list

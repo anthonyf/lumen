@@ -1736,6 +1736,11 @@
     (defun main () (setg) (let ((*g* nil)) (if *g* 1 2)))
     (defun setg () (setq *g* 10)))
    xo-lisp:type-mismatch *g* "gives it NIL")
+  ("the same, of a variable that holds NIL"
+   ((defvar *g*)
+    (defun main () (setg) (let ((n nil)) (let ((*g* n)) (if *g* 1 2))))
+    (defun setg () (setq *g* 10)))
+   xo-lisp:type-mismatch *g* "gives it NIL")
   ("a LET of a global given what is not of its type shows the LET"
    ((defvar *g* 10)
     (defun main () (let ((*g* (= 1 2))) *g*)))
@@ -1755,3 +1760,10 @@
   ("what the compiler writes round a LET of a global can't be written"
    (%rebound (a) 1)
    xo-lisp:malformed-form nil "the compiler's own"))
+
+(define-test "a LET that gives a number global NIL is refused once"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *g* 10)
+                     (defun main () (let ((*g* nil)) (if *g* 1 2)))))))
+    (values (= 1 (length refusals))
+            (format nil "~{~A~^; ~}" refusals))))
