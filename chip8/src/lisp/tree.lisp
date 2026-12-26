@@ -227,6 +227,12 @@ a function: (name target vars tags blocks function-values inlining types
 closure). TARGET is the name of a function or a LAMBDA form, and the rest
 is what was in scope where it was written.")
 
+(defvar *left-out-of* nil
+  "If the form being converted is a value for something left out, (of .
+before): OF is the function whose parameter has the value, or the name of
+the structure whose field does, and BEFORE names the parameters of the
+function before that one.")
+
 (defvar *closure* nil
   "The CLOSURE of the LAMBDA whose body is being converted, if it is one
 that is kept: what it uses of the function round it, it captures.")

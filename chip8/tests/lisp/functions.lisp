@@ -1450,3 +1450,146 @@
       (let ((xs (list 1 2 3)))
         (peek xs))))
    xo-lisp:borrow-conflict xs))
+
+;;; The value a parameter has when it is left out is of the function it
+;;; is written in, and sees no variable of the function that calls.
+(define-run-tests
+  ("a value for a parameter left out, that names a global variable"
+   ((defvar *g* 10)
+    (defun more (a &optional (b *g*)) (+ a b))
+    (defun main () (let ((b 50)) (+ b (more 3)))))
+   63)
+  ("a LAMBDA for a parameter left out has variables of its own"
+   ((defun more (n &optional (f (lambda (x) (+ x 1))))
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (let ((x 40)) (+ x (more 6)))))
+   47)
+  ("a LAMBDA for a parameter left out of an inline function"
+   ((declaim (inline app))
+    (defun app (n &optional (f (lambda (x) (+ x 2)))) (funcall f n))
+    (defun main () (let ((x 9)) (+ x (app 6)))))
+   17)
+  ("a value for a parameter left out binds variables of its own"
+   ((defun more (n &optional (b (let ((n 4)) (+ n 1)))) (+ n b))
+    (defun main () (more 4)))
+   9)
+  ("a value for a field left out, that names a global variable"
+   ((defvar *g* 7)
+    (defstruct point (x (+ *g* 1) :type (unsigned-byte 8)))
+    (defun main () (let ((x 100)) (+ x (point-x (make-point))))))
+   108)
+  ("a closure in a value for a parameter left out, with a variable of its own"
+   ((defun app (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 1))
+    (defun more (n &optional (b (let ((n 5)) (app (lambda (x) (+ x n))))))
+      (+ n b))
+    (defun main () (more 3)))
+   9)
+  ("a value for a parameter left out names a global, not the parameter"
+   ((defvar *w* 4)
+    (defvar c 4)
+    (defun wide (a &optional (*w* *w*)) (+ a *w*))
+    (defun later (a &optional (b c) (c 2)) (+ a b c))
+    (defun main () (+ (wide 3) (wide 3 1) (later 3))))
+   20)
+  ("a call for a parameter left out, by name"
+   ((defun five () 5)
+    (defun k (&key (a (five)) (b 1)) (+ a b))
+    (defun main () (let ((a 100)) (+ a (k) (k :a 1 :b 2)))))
+   109))
+
+(define-refusal-tests
+  ("a value for a parameter left out, that uses another parameter"
+   ((defun more (a &optional (b (+ a 1))) (+ a b))
+    (defun main () (let ((a 50)) (+ a (more 3)))))
+   xo-lisp:not-built a "another parameter of MORE")
+  ("a value for a parameter left out, that uses a variable of the caller"
+   ((defun more (a &optional (b (+ zz 1))) (+ a b))
+    (defun main () (let ((zz 50)) (+ zz (more 3)))))
+   xo-lisp:unknown-name zz "where MORE is written")
+  ("a LAMBDA for a parameter left out, that uses a variable of the caller"
+   ((defun more (m &optional (f (lambda () (setq n (+ n 1)) n)))
+      (declare (type (function () (unsigned-byte 8)) f))
+      (+ m (funcall f)))
+    (defun main () (let ((n 50)) (+ n (more 3)))))
+   xo-lisp:unknown-name n "where MORE is written")
+  ("a LAMBDA for a parameter left out of an inline function, the same"
+   ((declaim (inline app))
+    (defun app (n &optional (f (lambda (x) (+ x q)))) (funcall f n))
+    (defun main () (let ((q 9)) (+ q (app 6)))))
+   xo-lisp:unknown-name q "where APP is written")
+  ("a value for a parameter left out can't leave a block of the caller"
+   ((defun more (a &optional (b (return-from out 9))) (+ a b))
+    (defun main () (block out (more 3))))
+   xo-lisp:unknown-name)
+  ("a value for a parameter left out, that names one a global is named as"
+   ((defvar n 5)
+    (defun more (n &optional (b n)) (+ n b))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a LAMBDA for a parameter left out, that names another parameter"
+   ((defvar n 5)
+    (defun more (n &optional (f (lambda (x) (+ x n))))
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a mistake in a function that a value for a parameter left out calls"
+   ((declaim (inline helper))
+    (defun helper () (+ a 1))
+    (defun more (a &optional (b (helper))) (+ a b))
+    (defun main () (more 3)))
+   xo-lisp:unknown-name nil "There is no variable A.")
+  ("a value for a field left out, that uses a variable of the caller"
+   ((defstruct point (x zz :type (unsigned-byte 8)))
+    (defun main () (let ((zz 3)) (point-x (make-point)))))
+   xo-lisp:unknown-name zz "where the structure POINT is written")
+  ("a closure in a value for a parameter left out, that names another"
+   ((defun app (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 1))
+    (defun more (n &optional (b (app (lambda (x) (+ x n))))) (+ n b))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("assembly in a value for a parameter left out, that names another"
+   ((defun more (n &optional (b (progn (asm (ld v0 n)) 1))) (+ n b))
+    (defun main () (more 4)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a mistake in a function called from a value that binds the same name"
+   ((declaim (inline helper))
+    (defun helper () (+ a 1))
+    (defun more (a &optional (b (let ((a 2)) (+ a (helper))))) (+ a b))
+    (defun main () (more 3)))
+   xo-lisp:unknown-name nil "There is no variable A.")
+  ("a LAMBDA given to an inline function in a value left out, the same"
+   ((defvar n 5)
+    (declaim (inline app))
+    (defun app (f) (funcall f 1))
+    (defun more (n &optional (b (app (lambda (x) (+ x n))))) (+ n b))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a LAMBDA given to a function of the library in a value left out"
+   ((defvar n 2)
+    (defun more (n &optional (b (count-if (lambda (x) (= x n))
+                                          (list 1 2 3 3))))
+      (+ n b))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a LAMBDA of several forms for a parameter left out is shown as written"
+   ((defun more (n &optional (f (lambda (x) (+ x 1) (list x))))
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f n))
+    (defun main () (more 3)))
+   xo-lisp:type-mismatch)
+  ("the same, of a LAMBDA that takes nothing, put in place"
+   ((defvar *g* 0)
+    (declaim (inline more))
+    (defun more (n &optional (f (lambda () (setq *g* 1) (list 1))))
+      (+ n (funcall f)))
+    (defun main () (more 3)))
+   xo-lisp:type-mismatch nil "This is (list")
+  ("what the compiler writes for a parameter left out can't be written"
+   (%left-out 1 2 3)
+   xo-lisp:malformed-form nil "the compiler's own"))
