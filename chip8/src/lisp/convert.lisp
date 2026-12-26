@@ -225,7 +225,8 @@ IN-PLACE-P says that what they are given to puts a function in place."
 
 (defun left-out (fn default)
   "The form for DEFAULT, the value that a parameter of FN has when it is
-left out, to put in a call."
+left out, to put in a call. FN is a function, or the name of what makes a
+structure, whose fields have such values too."
   (flet ((hidden (lambda-form)
            ;; A LAMBDA stays one, so that an inline function can put it in
            ;; place. Its body sees its own parameters.
@@ -234,7 +235,9 @@ left out, to put in a call."
                `(,word ,parameters
                        ,@(and declarations `((declare ,@declarations)))
                        (,*left-out* ,fn ,(remove-if-not #'symbolp parameters)
-                                    (progn ,@forms)))))))
+                                    ,(if (and forms (null (rest forms)))
+                                         (first forms)
+                                         `(progn ,@forms))))))))
     (cond ((written-out-p default) default)
           ((not (and (consp default) (proper-list-p default)
                      (symbolp (first default))))
@@ -483,7 +486,16 @@ once. It takes none that can be left out or are given by name."
 
 (defun convert-variable (name)
   (let ((local (cdr (assoc name *vars*))))
-    (cond (local (make-reference :var local :type (var-type local) :form name))
+    (cond ((and local (eq (var-kind local) :left-out))
+           (refuse 'not-built name
+                   "~A is another parameter of ~A, and the value that a ~
+                    parameter has when it is left out can't use one yet. ~
+                    Give the argument in the call, or have ~A take a value ~
+                    that says it was left out and work the other out ~
+                    itself."
+                   name (fn-name (var-fn local)) (fn-name (var-fn local))
+                   :about name))
+          (local (make-reference :var local :type (var-type local) :form name))
           ;; In a LAMBDA that is kept, a variable of the function round it
           ;; is read from the closure's block.
           ((captured-variable name))
@@ -1553,32 +1565,47 @@ refused unless that is a function."
         ((unknown-name
            (lambda (condition)
              (let ((name (refusal-form condition)))
-               (when (and (symbolp name)
-                          (find name (fn-parameters fn) :key #'var-name))
-                 (refuse 'not-built default
-                         "~A is another parameter of ~A, and the value that ~
-                          a parameter has when it is left out can't use ~
-                          one yet. Give the argument in the call, or have ~
-                          ~A take a value that says it was left out and ~
-                          work the other out itself."
-                         name (fn-name fn) (fn-name fn) :about name))
+               ;; Only a name written in the value itself is said to be
+               ;; of where the function is written: one in a function
+               ;; that the value calls is that function's own mistake.
                (when (and name (symbolp name)
-                          (not (typep condition 'unknown-function)))
+                          (not (typep condition 'unknown-function))
+                          (written-in-p name default))
                  (refuse 'unknown-name name
                          "There is no variable ~A where ~A is written, ~
                           which is where the value that its parameter has ~
                           when it is left out is from: a variable of the ~
                           function that calls ~A is none of its."
-                         name (fn-name fn) (fn-name fn) :about name))))))
-      (let ((*vars* (loop for name in names
-                          for entry = (assoc name *vars*)
-                          when entry collect entry))
+                         name (left-out-of fn) (left-out-of fn)
+                         :about name))))))
+      ;; The parameters of the function are in scope where the value is
+      ;; written, and here they are only so as to be refused: a global
+      ;; variable of the name is not what was meant.
+      (let ((*vars* (append
+                     (loop for name in names
+                           for entry = (assoc name *vars*)
+                           when entry collect entry)
+                     (loop for parameter in (and (fn-p fn) (fn-parameters fn))
+                           collect (cons (var-name parameter)
+                                         (make-var :name (var-name parameter)
+                                                   :kind :left-out :fn fn)))))
             (*tags* '())
             (*blocks* '())
             (*function-values* '())
             (*function-types* '())
             (*closure* nil))
         (convert default context)))))
+
+(defun left-out-of (fn)
+  "The name of FN, which is a function or the name of what makes a
+structure."
+  (if (fn-p fn) (fn-name fn) fn))
+
+(defun written-in-p (name form)
+  "Whether the symbol NAME is written anywhere in FORM."
+  (if (consp form)
+      (or (written-in-p name (car form)) (written-in-p name (cdr form)))
+      (eq name form)))
 
 (define-special "MOVE" (form context)
   (with-parts (name) ((rest form) form)
