@@ -247,7 +247,7 @@
 (define-refusal-tests
   ("a function kept in a variable"
    (let ((f (lambda (x) x))) (funcall f 1))
-   xo-lisp:malformed-form)
+   xo-lisp:type-mismatch nil "say its type")
   ("a function called that is only a variable"
    ((defun apply-it (f x) (funcall f x))
     (defun main () (apply-it 1 2)))

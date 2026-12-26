@@ -117,7 +117,7 @@ kept, and NIL is the value."
                (let ((var (gethash name (program-globals *program*))))
                  (unless var
                    (refuse 'unknown-name form "There is no variable ~A." name))
-                 (unify type (var-type var) form)))))
+                 (unify (with-own-widths type) (var-type var) form)))))
           ((named-p (first declaration) "RESIDENT" "TOGETHER" "OPTIMIZE"
                     "NOTINLINE"))
           (t (refuse 'malformed-form form "There is no declaration ~A."
@@ -200,29 +200,53 @@ kept, and NIL is the value."
 (defun finish-function-values (seen)
   "Convert the functions that are kept as values, which nothing may call by
 name, and write the functions that call them. Gives back those."
-  ;; Converting one may keep another.
-  (loop for waiting = (remove-if #'fn-converted-p
+  ;; Converting one may keep another. The body of a LAMBDA that is kept
+  ;; was converted where it was written, and what it calls is seen to here.
+  (loop for waiting = (remove-if (lambda (fn) (member fn (rest seen)))
                                  (mapcar #'car (program-taken *program*)))
         while waiting
         do (dolist (fn waiting)
              (guarded (convert-reachable fn seen))))
-  (flet ((write-it (type fn usable)
-           (guarded
-             (write-dispatcher type fn usable)
-             (setf (fn-converted-p fn) nil)
-             ;; One that gives nothing may call what gives something.
-             (convert-function fn (if (eq (third type) :void) :effect :value))
-             (dolist (callee (raw-calls (fn-body fn)))
-               (convert-reachable callee seen)))))
-    (loop with before = *refusals*
-          for (type fn) in (reverse (program-dispatchers *program*))
-          do (write-it type fn t)
-             ;; If something was refused before, what is refused of this
-             ;; would only be that again: it is left to go round.
-             (when (and before (not (eq before *refusals*)))
-               (setf *refusals* before)
-               (write-it type fn nil))
-          when (fn-body fn) collect fn)))
+  (let ((before *refusals*)
+        (written '()))
+    (flet ((write-it (type fn usable wide-p)
+             (guarded
+               (write-dispatcher type fn usable wide-p)
+               (setf (fn-converted-p fn) nil)
+               ;; One that gives nothing may call what gives something.
+               (convert-function fn (if (eq (third type) :void) :effect :value))
+               (dolist (callee (raw-calls (fn-body fn)))
+                 (convert-reachable callee seen)))))
+      ;; Which calls go through a closure is known only now, and writing
+      ;; the function for one type may show it of another.
+      (loop
+        (widen-calls)
+        (let ((new (remove-if (lambda (entry)
+                                (or (member entry written)
+                                    (left-p (second entry))))
+                              (reverse (program-dispatchers *program*)))))
+          (unless new (return))
+          (loop for entry in new
+                for (type fn nil wide-p) = entry
+                do (push entry written)
+                   (write-it type fn t wide-p)
+                   ;; If something was refused before, what is refused of
+                   ;; this would only be that again: it is left to go round.
+                   (when (and before (not (eq before *refusals*)))
+                     (setf *refusals* before)
+                     (write-it type fn nil wide-p))))))
+    (loop for (nil fn) in (reverse (program-dispatchers *program*))
+          when (and (fn-body fn) (not (left-p fn))) collect fn)))
+
+(defun check-function-values ()
+  "Refuse what a function kept as a value can't do yet, which shows only
+once the types of the whole program are worked out."
+  (dolist (closure (reverse (program-closures *program*)))
+    (guarded (check-closure closure)))
+  (loop for (type form definition place) in (reverse (program-plain *program*))
+        do (guarded
+             (let ((*definition* definition) (*place* place))
+               (check-plain type form)))))
 
 (defun coming-to-nothing (fns)
   "Those of FNS that can come to a call through a value with nothing it
@@ -301,6 +325,8 @@ is the table of them, or NIL to put nought for all."
   "The COMPILED of the program that begins in START, whose functions have
 been converted and checked."
   (let ((fns (reachable start)))
+    (maphash (lambda (name info) (declare (ignore name)) (lay-out info))
+             (program-structs *program*))
     (loop for (type fn form) in (program-dispatchers *program*)
           do (when (and (member fn fns) (nothing-kept-p fn))
                (let ((*definition* nil))
@@ -395,7 +421,10 @@ goes, and NIL comes back if there is no MAIN yet."
                  (finish-function-values seen)))
              (converted (append (and start (list start))
                                 (remove-if-not #'fn-body functions)
+                                (mapcar #'closure-fn
+                                        (reverse (program-closures *program*)))
                                 dispatchers)))
+        (check-function-values)
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*changes* (make-hash-table :test #'eq))

@@ -24,7 +24,16 @@
   (routines (make-hash-table :test #'equal))  ; routines made for this program
   (taken '())                                 ; (FN . number): functions kept as values
   (given '())                                 ; (FN . what it gives, each time it is kept)
-  (dispatchers '())                           ; (type FN form): see FUNCALL
+  (dispatchers '())                           ; (type FN form wide-p): see
+                                              ; FUNCALL
+  (value-calls '())                           ; (node called type form FN):
+                                              ; each call through a value,
+                                              ; the type of what it calls,
+                                              ; and where it went at first
+  (plain '())                                 ; (type form definition place):
+                                              ; each function kept that
+                                              ; captures nothing
+  (closures '())                              ; a CLOSURE for each LAMBDA kept
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
@@ -43,8 +52,8 @@
 
 (defstruct struct-info
   name
-  fields          ; (name type offset init-form), in order
-  size)
+  fields          ; (name type offset init-form), in order. The offsets, and
+  size)           ; the size, are not known until the types are: see LAY-OUT
 
 ;;; --- Variables and functions --------------------------------------------
 
@@ -74,6 +83,7 @@
   library-p
   converted-p
   start-p         ; whether it is where the program begins, and not written
+  closure         ; if it is the body of a LAMBDA that captures, its CLOSURE
   place           ; where it was written
   ;; filled in by the later passes
   calls           ; (FN tail-p node), every call in the body
@@ -85,6 +95,35 @@
 (defun fn-parameters (fn)
   (append (fn-required fn) (mapcar #'first (fn-optional fn))
           (mapcar #'first (fn-key fn))))
+
+(defun fn-takes (fn)
+  "The parameters of FN that a call through a value gives: all but the
+pointer to its block, if it is the body of a closure."
+  (if (fn-closure fn) (rest (fn-parameters fn)) (fn-parameters fn)))
+
+;;; --- A LAMBDA that is kept ----------------------------------------------
+
+(defstruct closure
+  fn              ; the function that its body is
+  maker           ; the function it is written in
+  form            ; as written
+  type            ; its type as a value
+  code            ; the number that says which function it is
+  pointer         ; the parameter of FN that points to its block
+  captures        ; a CAPTURED for each variable, in their order in the block
+  node            ; the node that makes it
+  vars            ; what was in scope where it was written: the variables,
+  functions       ; the parameters that were given a function, the tags
+  tags            ; and the blocks
+  blocks
+  parent          ; the CLOSURE it was written in the body of, if any
+  definition      ; the definition it was written in, and where that was
+  place)
+
+(defstruct captured
+  var             ; the variable of the function round the LAMBDA
+  closure         ; the CLOSURE that has a copy of it
+  changed)        ; the first SETQ of the copy in the LAMBDA, if any
 
 ;;; --- Nodes --------------------------------------------------------------
 
@@ -182,6 +221,10 @@ function declares. A LAMBDA is held to it where it is put in place.")
 
 (defvar *function-values* '()
   "The parameters of the inline function being put in place that were given
-a function: (name target vars tags blocks function-values inlining). TARGET
-is the name of a function or a LAMBDA form, and the rest is what was in
-scope where it was written.")
+a function: (name target vars tags blocks function-values inlining types
+closure). TARGET is the name of a function or a LAMBDA form, and the rest
+is what was in scope where it was written.")
+
+(defvar *closure* nil
+  "The CLOSURE of the LAMBDA whose body is being converted, if it is one
+that is kept: what it uses of the function round it, it captures.")

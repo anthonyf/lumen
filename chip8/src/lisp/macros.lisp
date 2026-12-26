@@ -48,6 +48,12 @@
   (let ((top (gensym "TOP")))
     `(block nil (tagbody ,top ,@body (go ,top)))))
 
+;;; DOTIMES steps its variable with a SETQ of the compiler's own. Common
+;;; Lisp leaves open whether each time round of a DOTIMES has a new
+;;; variable, and here a closure made in the loop has the number of its
+;;; own time round: so the step is no new value given after the closure
+;;; was made. See CHECK-CHANGED-CAPTURES. The variables of a DO are bound
+;;; once, so its steps are new values like any other.
 (define-macro dotimes ((variable count &optional result) &body body)
   (let ((top (gensym "TOP")) (limit (gensym "LIMIT")))
     (multiple-value-bind (declarations body) (parse-body body)
@@ -59,7 +65,7 @@
               ,top
               (when (< ,variable ,(if (integerp count) count limit))
                 ,@body
-                (setq ,variable (+ ,variable 1))
+                (,*step* ,variable (+ ,variable 1))
                 (go ,top)))
            ,result)))))
 

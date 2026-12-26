@@ -12,7 +12,11 @@
 (defun owned-type-p (type)
   "Whether a value of TYPE is a block on the heap, which something owns."
   (let ((type (prune type)))
-    (and (consp type) (member (first type) '(:list :struct :array)) t)))
+    (and (consp type)
+         (or (member (first type) '(:list :struct :array))
+             ;; A closure, which a place that is wide holds.
+             (wide-type-p type))
+         t)))
 
 ;;; --- Reaching memory through a pointer ----------------------------------
 
