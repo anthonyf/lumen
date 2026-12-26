@@ -21,6 +21,10 @@
 (defvar *transit* nil "VAR -> the kind of the value it carries past a freeing.")
 (defvar *moved* '() "(VAR . form) for each variable that may have been moved, or :DEAD where the program can't come.")
 (defvar *surely* '() "The variables that have certainly been moved.")
+(defvar *given-on* '()
+  "The variables the compiler made that only borrowed, and have given on
+what they held: each was there to hold a value until it was passed on, and
+borrows nothing once it has been.")
 (defvar *scope* '() "What is in scope, innermost first: (:OWNER var), (:BORROW var) and (:TAGS node).")
 (defvar *label-states* nil "label -> (:PENDING state ...) or (:SEEN moved).")
 (defvar *fresh-globals* '() "Global variables that nothing has been put in yet.")
@@ -410,6 +414,9 @@ that was known, and been told it is no pointer: put that right, or refuse."
         (let ((class (var-class var)))
           (cond ((eq class :owner) (list :borrow var))
                 ((null class) :none)
+                ;; One that borrows from nothing holds no pointer that is
+                ;; anything's to free: NIL, as what it was bound to gave.
+                ((null (rest class)) :none)
                 (t class))))))
 
 (defun roots-of (node)
@@ -452,6 +459,7 @@ or from a place where the state was MOVED and SURELY."
         ;; A lent parameter stands for what it was lent, and is no
         ;; borrower of itself.
         (when (and (not (eq borrower except))
+                   (not (member borrower *given-on*))
                    ;; unless it has been pointed somewhere since, which may
                    ;; be further into the same thing
                    (not (and (eq borrower var) (null (gethash var *sources*))))
@@ -765,7 +773,15 @@ given only by putting the other arguments in it."
                           (var-name var)
                           (and (eq (var-kind var) :parameter) (var-name var))
                           :about (var-name var))
-                  (reference-to var (node-form node))))
+                  (progn
+                    ;; One the compiler made to hold an argument until
+                    ;; the call, which is read this once and never again,
+                    ;; is done with what it was lent: what takes it is the
+                    ;; borrower from now. No name a macro makes is marked
+                    ;; so, and one of those may be read again.
+                    (when (get (var-name var) 'passed-on)
+                      (pushnew var *given-on*))
+                    (reference-to var (node-form node)))))
              (t (check-unborrowed var (node-form node)
                                   (if (moved-implicit-p node) "given on" "moved"))
                 (note-change var (node-form node)
@@ -966,6 +982,7 @@ gives back."
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
            (*moved* '()) (*surely* '())
+           (*given-on* '())
            ;; What a caller has pending is no business of this function.
            (*pending* '())
            (owners (remove-if-not (lambda (parameter) (eq :owner (var-class parameter)))

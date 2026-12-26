@@ -165,6 +165,12 @@ or the MOVE of a name."
            (named-p (first form) "MOVE") (consp (rest form)) (atom (second form))
            (null (cddr form)))))
 
+(defun written-out-p (form)
+  "Whether FORM is a value written out, that nothing has to be done to get:
+a number, NIL, T, a keyword, a character or a string."
+  (or (null form) (eq form t) (numberp form) (keywordp form)
+      (characterp form) (stringp form)))
+
 (defun in-written-order (given build)
   "GIVEN is names and values in pairs, as written. BUILD makes a form of
 such a list, and may put the values in another order. If any value has to
@@ -172,17 +178,27 @@ be worked out, they are all worked out first, in the order written."
   (if (loop for (nil value) on given by #'cddr always (at-rest-p value))
       (funcall build given)
       ;; A function written out is nothing to work out, and stays where
-      ;; it is: it is no value a variable could hold.
+      ;; it is: it is no value a variable could hold. Nor is a value
+      ;; written out, which is the same wherever it is.
       (let ((names (loop for (nil value) on given by #'cddr
-                         collect (and (not (function-form-p value)) (gensym "KEY")))))
+                         collect (and (not (function-form-p value))
+                                      (not (written-out-p value))
+                                      ;; Marked as read once, where it is
+                                      ;; passed on: the ownership check
+                                      ;; goes by that.
+                                      (let ((name (gensym "KEY")))
+                                        (setf (get name 'passed-on) t)
+                                        name)))))
         `(let ,(loop for (nil value) on given by #'cddr
                      for name in names
                      when name collect (list name value))
            ;; MOVE gives on what was moved here, and is nothing to a number
-           ;; or a borrow.
+           ;; or a borrow. What is said of it is said of the value written.
            ,(funcall build (loop for (key value) on given by #'cddr
                                  for name in names
-                                 append (list key (if name `(move ,name) value))))))))
+                                 append (list key (if name
+                                                      (stands-for `(move ,name) value)
+                                                      value))))))))
 
 (defvar *expansions* 0 "How many macros deep the form being converted is.")
 
@@ -490,17 +506,32 @@ once. It takes none that can be left out or are given by name."
 ;;; --- Calls --------------------------------------------------------------
 
 (defun convert-call (fn form context)
-  ;; Arguments given by name are worked out in the order they are written.
-  (let* ((positional (+ (length (fn-required fn)) (length (fn-optional fn))))
+  ;; Arguments given by name are worked out in the order they are written,
+  ;; and after those before them, which are given by where they are.
+  (let* ((positional (min (+ (length (fn-required fn)) (length (fn-optional fn)))
+                          (length (rest form))))
          (given (and (fn-key fn) (nthcdr positional (rest form)))))
     (when (and given (evenp (length given))
                (notevery (lambda (value) (or (at-rest-p value) (function-form-p value)))
                          (loop for (nil value) on given by #'cddr collect value)))
       (return-from convert-call
-        (convert (in-written-order
-                  given
-                  (lambda (given)
-                    (append (ldiff form (nthcdr positional (rest form))) given)))
+        (convert (stands-for
+                  (in-written-order
+                   ;; Each of those given by where it is, as if by a name:
+                   ;; the name is not looked at.
+                   (append (loop for value in (rest form)
+                                 repeat positional
+                                 append (list nil value))
+                           given)
+                   (lambda (given)
+                     (stands-for
+                      (cons (first form)
+                            (append (loop for (nil value) on given by #'cddr
+                                          repeat positional
+                                          collect value)
+                                    (nthcdr (* 2 positional) given)))
+                      form)))
+                  form)
                  context))))
   (let ((arguments (match-arguments fn (rest form) form)))
     (if (and (fn-inline-p fn) (not (member fn *inlining*)))
