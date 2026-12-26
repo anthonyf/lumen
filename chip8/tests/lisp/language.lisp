@@ -310,3 +310,52 @@
    (mod -5 2)
    xo-lisp:malformed-form nil "with a sign")
   ("minus of nothing" (-) xo-lisp:malformed-form))
+
+;;; INCF and DECF work out the parts of the place once and in their turn,
+;;; then the amount, and read the place after that, as Common Lisp does.
+(define-run-tests
+  ("incf reads its variable after the amount is worked out"
+   (let ((k 10)) (incf k (setq k 50)) k)
+   100)
+  ("decf reads its variable after the amount is worked out"
+   (let ((k 10)) (decf k (progn (setq k 50) 1)) k)
+   49)
+  ("incf of a global variable that the amount changes"
+   ((defvar *g* 10)
+    (defun bump () (setq *g* 50) 1)
+    (defun main () (incf *g* (bump)) *g*))
+   51)
+  ("incf of 16 bits reads its variable after the amount"
+   (let ((n 1000))
+     (declare (type (unsigned-byte 16) n))
+     (incf n (progn (setq n 5000) 1))
+     (if (= n 5001) 1 0))
+   1)
+  ("incf works out a part of its place once"
+   ((defvar *k* 0)
+    (defun bump () (setq *k* (+ *k* 1)) *k*)
+    (defun main ()
+      (let ((a (make-array 4 :initial-element 0)))
+        (incf (aref a (bump)) 5)
+        (+ (* 100 *k*) (* 10 (aref a 1)) (aref a 2)))))
+   150)
+  ("incf holds a part of its place that the amount changes"
+   (let ((a (make-array 4 :initial-element 10)) (i 1))
+     (incf (aref a i) (progn (setq i 3) 1))
+     (+ (* 10 (- (aref a 1) 10)) (- (aref a 3) 10)))
+   10)
+  ("incf of a part of a list, by another part of it"
+   (let ((xs (list 1 20 3)))
+     (incf (car (cdr xs)) (car xs))
+     (decf (car (cdr xs)) 2)
+     (car (cdr xs)))
+   19)
+  ("incf of a global array, by what a function gives"
+   ((defvar *a* (make-array 4 :initial-element 0))
+    (defun four () 4)
+    (defun main ()
+      (let ((i 2))
+        (incf (aref *a* i) (four))
+        (incf (aref *a* i) (four))
+        (aref *a* 2))))
+   8))
