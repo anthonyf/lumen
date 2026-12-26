@@ -453,6 +453,7 @@ goes, and NIL comes back if there is no MAIN yet."
                        (if nil-p
                            (check-not-nil var (make-nil-tvar) form)
                            (check-rebound var form)))))
+          (read-as-written (and *refusals* t))
           (let ((left (let ((nothing (coming-to-nothing converted)))
                         (if (or *refusals* (null start))
                             nothing

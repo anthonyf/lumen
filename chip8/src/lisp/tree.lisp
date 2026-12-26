@@ -36,6 +36,8 @@
   (closures '())                              ; a CLOSURE for each LAMBDA kept
   (rebound '())                               ; (VAR form definition place)
                                               ; for each global a LET binds
+  (read-first '())                            ; (binding VAR VAR nodes): see
+                                              ; READ-AS-WRITTEN
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
