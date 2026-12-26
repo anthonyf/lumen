@@ -984,3 +984,50 @@
         (setq z (pass (tick) (list (tick))))
         (car z))))
    xo-lisp:borrow-outlives nil "something made here"))
+
+;;; A variable given to be changed, and pointed elsewhere by what is worked
+;;; out after it, is not what the change is made through: it would be left
+;;; pointing at what the change freed.
+(define-refusal-tests
+  ("a list cut through a variable that a later argument has pointed further in"
+   ((defun k (l a) (declare (mutable l)) (setf (cdr l) nil) (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (+ (k p (progn (setq p (cdr (cdr p))) 1)) (car p)))))
+    (defun main () (f)))
+   xo-lisp:borrow-conflict xs)
+  ("a list cut by SETF through a variable that the new value has pointed further in"
+   ((defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (setf (cdr p) (progn (setq p (cdr (cdr p))) nil))
+          (car p))))
+    (defun main () (f)))
+   xo-lisp:borrow-conflict xs)
+  ("a list given a new rest through a variable that the new rest has pointed further in"
+   ((defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (setf (cdr p) (progn (setq p (cdr p)) (list 9)))
+          (car p))))
+    (defun main () (f)))
+   xo-lisp:borrow-conflict xs))
+
+(define-run-tests
+  ("a number put in a list through a variable that the number has pointed further in"
+   ((defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (setf (car p) (progn (setq p (cdr (cdr p))) 9))
+          (+ (car p) (car xs)))))
+    (defun main () (f)))
+   12)
+  ("a list cut through a variable that nothing points elsewhere"
+   ((defun k (l a) (declare (mutable l)) (setf (cdr l) nil) (+ (car l) a))
+    (defun f ()
+      (let ((xs (list 1 2 3 4)))
+        (let ((p xs))
+          (+ (k p 1) (car p)))))
+    (defun main () (f)))
+   3))

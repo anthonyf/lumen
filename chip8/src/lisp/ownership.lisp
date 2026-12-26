@@ -502,12 +502,17 @@ borrower the program wrote, and points where VAR does."
         (list var (reference-var init))
         (list var))))
 
-(defun check-mutable (node &optional harmless)
+(defun check-mutable (node &optional harmless later)
   "Refuse if what NODE points to can't be changed here. If HARMLESS is true,
 the change frees nothing: a number is put in the place of a number. If it
 is :GIVEN, NODE is given to a function to change, and what that does to a
-global variable or a parameter is noted where the call is."
-  (let ((through (and (reference-p node) (through-of (reference-var node)))))
+global variable or a parameter is noted where the call is. LATER is what
+is worked out after NODE and before the change: a variable that any of it
+points elsewhere is by then a borrower like any other, and not what the
+change is made through, unless the change frees nothing."
+  (let ((through (and (reference-p node)
+                      (or (eq harmless t) (steady-p node later))
+                      (through-of (reference-var node)))))
     (dolist (root (roots-of node))
       (unless (eq root :dead)
         (when (and (eq (var-kind root) :parameter)
@@ -726,7 +731,7 @@ given only by putting the other arguments in it."
                                         (not (owned-type-p (node-type argument)))))
                        :given))
          (held '())
-         (new (loop for argument in arguments
+         (new (loop for (argument . later) on arguments
                     for mode in modes
                     collect (let ((node
                                     ;; What comes before is worked out, and
@@ -736,7 +741,7 @@ given only by putting the other arguments in it."
                                           (visit argument :take)
                                           (lend (visit argument :borrow)
                                                 (lambda (var) (push var temporaries)))))))
-                              (when (eq mode :mutate) (check-mutable node harmless))
+                              (when (eq mode :mutate) (check-mutable node harmless later))
                               (setf held (union (remove :dead (roots-of node)) held))
                               node))))
     ;; Nothing is given up or changed while another argument borrows it.
