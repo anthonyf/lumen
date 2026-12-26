@@ -118,10 +118,10 @@ own, nor the keywords, nor none at all."
 (define-special "%MAKE-STRUCT" (form context)
   (with-parts (name &rest values) ((rest form) form)
     (let* ((info (gethash name (program-structs *program*)))
-           (nodes (mapcar #'convert values)))
-      (loop for node in nodes
-            for (nil type) in (struct-info-fields info)
-            do (unify type (node-type node) (node-form node)))
+           (nodes (loop for value in values
+                        for (nil type) in (struct-info-fields info)
+                        collect (let ((node (convert value)))
+                                  (flow node type (node-form node))))))
       (make-primitive :name "%MAKE-STRUCT" :arguments nodes :data info :form form
                       :type (list :struct name)))))
 
@@ -139,7 +139,7 @@ own, nor the keywords, nor none at all."
       (let ((structure (convert structure))
             (value (convert value)))
         (unify (list :struct name) (node-type structure) (node-form structure))
-        (unify (second field) (node-type value) (node-form value))
+        (setf value (flow value (second field) (node-form value)))
         (make-primitive :name "%SET-FIELD" :arguments (list structure value)
                         :data field :form form :type :void)))))
 

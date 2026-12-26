@@ -223,11 +223,97 @@
      (- (+ a b c d e f g) 20000))
    9000))
 
-(define-refusal-tests
-  ("NIL given to a variable that holds a number"
+;;; A number or NIL. What a place is given says what it holds, and one
+;;; that is given a number and NIL holds either: it is tested, and where
+;;; it has been found not to be NIL it is the number.
+(define-run-tests
+  ("a function that gives a number or NIL, tested and then used"
+   ((defun f (c) (when c 5))
+    (defun main () (let ((v (f t))) (if v (+ v 1) 0))))
+   6)
+  ("the same, when it gives NIL"
+   ((defun f (c) (when c 5))
+    (defun main () (let ((v (f nil))) (if v (+ v 1) 0))))
+   0)
+  ("the same, with the function written after the call"
+   ((defun main () (let ((v (g 1))) (if v 1 2)))
+    (defun g (k) (when (< k 2) 0)))
+   1)
+  ("nought is a number, and true, where NIL could be"
+   ((defvar *c* 1)
+    (defun main () (if (when (= *c* 1) 0) 1 2)))
+   1)
+  ("a variable that is NIL and then a number"
+   ((defun main ()
+      (let ((found nil))
+        (dolist (x (list 1 2 3)) (when (= x 2) (setq found x)))
+        (if found (+ found 4) 0))))
+   6)
+  ("a variable that is a number and then NIL"
+   ((defun main () (let ((n 5)) (setq n nil) (if n 1 2))))
+   2)
+  ("a global variable that is a number and then NIL"
    ((defvar *g* 10)
     (defun main () (setq *g* nil) (if *g* 1 2)))
-   xo-lisp:type-mismatch nil "This is NIL")
+   2)
+  ("a loop that may come to its end, left with a number"
+   ((defun index-of (xs v)
+      (let ((i 0)) (dolist (x xs) (when (= x v) (return i)) (incf i))))
+    (defun main ()
+      (let ((at (index-of (list 5 6 7) 7))
+            (not-there (index-of (list 5 6 7) 9)))
+        (+ (if at (+ at 2) 99) (if not-there 100 0)))))
+   4)
+  ("a number or NIL, with OR to say what NIL is to be"
+   ((defun main ()
+      (+ 1 (or (dolist (x (list 1 2 3)) (when (> x 5) (return x))) 9))))
+   10)
+  ("an optional parameter that is given or not"
+   ((defun f (a &optional b) (if b (+ a b) a))
+    (defun main () (+ (f 1) (f 2 3))))
+   6)
+  ("the greatest of a list, starting from NIL"
+   ((defun main ()
+      (let ((best nil))
+        (dolist (x (list 3 9 4))
+          (when (or (null best) (> x best)) (setq best x)))
+        (or best 0))))
+   9)
+  ("AND tests a variable for what comes after it"
+   ((defun f (c) (when c 7))
+    (defun main () (let ((v (f t))) (if (and v (> v 5)) 1 2))))
+   1)
+  ("a number or NIL kept in another variable where it is a number"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)) (y nil))
+        (when x (setq y x))
+        (if y (+ y 1) 0))))
+   2)
+  ("a number below nought, or NIL"
+   ((defun main () (let ((x (if (= 1 1) -3 nil))) (if x x 0))))
+   -3)
+  ("a number or NIL that is declared"
+   ((defun f (x) (declare (type (or null (unsigned-byte 8)) x)) (if x x 1))
+    (defun main () (+ (f nil) (f 0))))
+   1)
+  ("NIL compared with a number or NIL"
+   ((defun main () (let ((x (when (= 1 1) 0))) (if (eq x nil) 2 1))))
+   1)
+  ("a number or NIL in a list"
+   ((defun main ()
+      (let ((v (list (when (= 1 1) 1) nil)))
+        (if (car v) (if (car (cdr v)) 1 2) 3))))
+   2)
+  ("a main that gives a number"
+   ((defvar *g* 1)
+    (defun main () (when (= *g* 1) 5)))
+   5)
+  ("a main that gives NIL"
+   ((defvar *g* 2)
+    (defun main () (when (= *g* 1) 5)))
+   nil))
+
+(define-refusal-tests
   ("a parameter left out with no value, used as a number"
    ((defun f (a &optional b) (+ a b))
     (defun main () (f 5)))
@@ -235,29 +321,25 @@
   ("a number or NIL, used as a number"
    ((defun f (c) (when c 5))
     (defun main () (+ 1 (f t))))
-   xo-lisp:type-mismatch f "its value is used here")
-  ("the same, with the function written after the call"
-   ((defun main () (let ((v (g 1))) (if v 1 2)))
-    (defun g (k) (when (< k 2) 0)))
-   xo-lisp:type-mismatch g "its value is used here")
-  ("a number or NIL, tested"
-   ((defvar *c* 1)
-    (defun main () (if (when (= *c* 1) 0) 1 2)))
-   xo-lisp:type-mismatch nil "its value is used")
-  ("a variable that is NIL and then a number"
-   ((defun main () (let ((found nil)) (setq found 5) (if found 1 2))))
-   xo-lisp:type-mismatch nil "NIL is wanted")
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL, used as a number after it is given a new value"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1))) (when x (setq x nil) (+ x 1)))))
+   xo-lisp:type-mismatch nil "is given a new value after it is found not to be NIL")
+  ("a number or NIL known through a variable, after it is given a new value"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (let ((none (null x)))
+          (setq x nil)
+          (if none 0 (+ x 1))))))
+   xo-lisp:type-mismatch nil "is given a new value after it is found not to be NIL")
+  ("a number of two bytes or NIL"
+   ((defun f (c) (when c 300))
+    (defun main () (if (f t) 1 2)))
+   xo-lisp:not-built nil "only a number of 8 bits or NIL")
   ("NIL compared with a number"
    ((defun main () (if (eq nil 0) 1 2)))
    xo-lisp:type-mismatch)
-  ("a loop that may come to its end, left with a number"
-   ((defun main ()
-      (+ 1 (dolist (x (list 1 2 3)) (when (> x 1) (return x))))))
-   xo-lisp:type-mismatch)
-  ("a main that gives a number or NIL"
-   ((defvar *g* 1)
-    (defun main () (when (= *g* 1) 5)))
-   xo-lisp:type-mismatch main "down one path and NIL down another")
   ("a function that waits on itself is refused"
    ((defun sum-to (n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
     (defun main () (sum-to 5)))

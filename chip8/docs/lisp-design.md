@@ -187,11 +187,50 @@ a number has to name the number it gets when it is left out, as
 **Decided.** `nil` is no number. It is false, the empty list, and no
 structure and no function; given where a number is wanted, it is refused.
 It used to count as 0 there, and 0 is true, so a variable that held a
-number and was given `nil` was true where Common Lisp has it false. A
-form that is a number down one arm of an `if` and `nil` down the other,
-as `(when c 5)` is, has no value that can be held, and is refused where
-its value is used. It may be the last form of a function that is only
-called for what it does, which then gives no value.
+number and was given `nil` was true where Common Lisp has it false.
+
+**Decided.** A place can hold a number or NIL, and what it is given says
+whether it does. A variable, a parameter, what a function gives back,
+what an `if` or a `block` gives: each is a place, and each is of the type
+of all that is given to it. Given only numbers, it holds a number, as it
+always did, and costs nothing more. Given a number one way and NIL
+another, as `(when c 5)` is, or a `found` that starts as `nil`, or a
+parameter that may be left out, it holds a number or NIL: a byte more,
+that says which, so that 0 is not NIL.
+
+A number or NIL is not a number, and is refused where a number is
+wanted, since NIL there is an error in Common Lisp. It is tested, and
+where it has been found not to be NIL it is the number:
+
+```lisp
+(let ((at (position-of 7 xs)))      ; a number or NIL
+  (if at (+ at 1) 0))               ; a number, where AT is true
+```
+
+`when`, `unless`, `cond`, `and`, `or`, `not` and `null` all say so, being
+made of `if`: `(and at (> at 3))`, `(or at 0)`, and
+`(when (or (null best) (> x best)) (setq best x))` are as they are in
+Common Lisp. A type can be said: `(or null (unsigned-byte 8))`.
+
+What is known of the variable is known only while it holds what was
+tested. It is known still if it is given a number there, and not if it
+is given anything else, anywhere in the form that runs when it is not
+NIL: it is then refused where it is used as a number.
+
+So far:
+
+- Only a number of 8 bits or NIL is held. One of 16 is refused.
+- Only a variable of the function's own is known not to be NIL by a
+  test. A global variable is not, since any function may change it, and
+  nor is a variable read inside a `lambda` that is kept: put what it
+  holds in a `let` first.
+- Nothing is known after a test that leaves: `(unless x (return))` does
+  not make `x` a number in what follows.
+- A number or NIL is compared with NIL, by `eq` or `null`, and not with a
+  number: `(eql x 5)` is refused until `x` is tested.
+- A function whose last form is a number down one path and NIL down
+  another gives a number or NIL though no caller looks at it, which
+  costs two instructions where it returns.
 
 **Decided.** A function can't tell whether an argument was left out or
 given: there is no third part to a parameter, as Common Lisp's
@@ -2040,26 +2079,13 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
-- A value that is a number or NIL, used. Common Lisp has such values
-  everywhere, and nothing here can hold one yet: that waits on types that
-  have others within them, which is on the roadmap. These are all of it:
-  - `(if (when c 5) 1 2)`, `(or (when c 5) 0)`, `(and 5 6)` as a value;
-  - a variable that is NIL and later a number, as `(let ((found nil)) …
-    (setq found x))` and `(let (n) (setq n 5))` are, and a list that
-    holds both;
-  - a parameter that is a number where it is given and NIL where it is
-    left out or given NIL;
-  - a `dolist`, `dotimes` or `do` with no form for its value, that a
-    `return` leaves with a number;
-  - NIL compared with a number, as `(eq x nil)` of a number is.
-
-  Give the number for the other case: `(if c 5 0)`, `(dolist (x xs 0) …)`,
-  `(&optional (n 0))`. A function that gives a number down one path and
-  NIL down another, by its last form or by `return-from`, can still be
-  called for what it does, and that is all: its value can't be used, and
-  nor can it be the last form of another function, which would give it
-  on.
-- A `main` whose value is a number down one path and NIL down another.
+- A number or NIL where more is needed than is built: see "A place can
+  hold a number or NIL" above. A number of 16 bits or NIL; a global
+  variable, or a variable read in a `lambda` that is kept, used as a
+  number after it is tested; a variable used as a number after a test
+  that leaves, as `(unless x (return))` is; a number or NIL compared with
+  a number; a variable given a new value that is not a number, and then
+  used as one, in the form that runs when it is not NIL.
 
 And one that is accepted and wrong, since it is only known as the program
 runs: the first of an empty list of numbers, `(car nil)`, is 0 here, and
