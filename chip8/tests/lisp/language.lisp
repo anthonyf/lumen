@@ -487,3 +487,15 @@
   ("incf by what is no number names what was written"
    (let ((xs (list 1 2)) (k 1)) (incf k (cdr xs)) k)
    xo-lisp:type-mismatch))
+
+(define-test "a mistake in what an INCF calls brings no refusal of the INCF"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *xs* (list 1 2 3))
+                     (declaim (inline (setf rd)))
+                     (defun rd (xs) (car xs))
+                     (defun (setf rd) (v xs) (setf (car xs) v))
+                     (defun one () (+ 1 nosuch))
+                     (defun main () (incf (rd *xs*) (one)) (car *xs*))))))
+    (values (and (= 1 (length refusals))
+                 (typep (first refusals) 'xo-lisp:unknown-name))
+            (format nil "~{~A~^; ~}" refusals))))

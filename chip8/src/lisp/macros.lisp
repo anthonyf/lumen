@@ -256,11 +256,12 @@ way that is seen without looking in the functions it calls."
                            (closure-captures (primitive-data each)))))))
        node)))
 
-(defun may-renew-p (var nodes)
+(defun may-renew-p (var nodes refused-p)
   "Whether running NODES could give the global variable VAR a new value,
 pop it or move what it holds, going by the functions they call, which
-have all been converted by now. What can't be looked into, a call through
-a value or assembly, is taken to."
+have all been converted by now. What can't be looked into, assembly or a
+function with no body, is taken to: but if REFUSED-P, a function has no
+body because it was refused, and nothing more is to be refused for that."
   (let ((seen '()))
     (labels ((in-p (node)
                (contains-p
@@ -277,7 +278,7 @@ a value or assembly, is taken to."
                     (call
                      (let ((fn (call-fn each)))
                        (cond ((member fn seen) nil)
-                             ((not (node-p (fn-body fn))) t)
+                             ((not (node-p (fn-body fn))) (not refused-p))
                              (t (push fn seen)
                                 (in-p (fn-body fn))))))))
                 node)))
@@ -419,18 +420,19 @@ PART."
                   binding)
                 node))))))
 
-(defun read-as-written ()
+(defun read-as-written (refused-p)
   "Have each variable that was held lest the reading of a place change it,
 or lest a call after it did, and that holds a list, a structure or an
-array, be read where it is written after all, if no such call does. What such a variable holds can't be changed for
-another while it is lent to what reads the place, which the checker sees
-to, and a second variable that borrows it would only be in the way of
-what sets the place."
+array, be read where it is written after all, if no such call does. What
+such a variable holds can't be changed for another while it is lent to
+what reads the place, which the checker sees to, and a second variable
+that borrows it would only be in the way of what sets the place.
+REFUSED-P says that something of the program has been refused already."
   (loop for (binding var original later) in (program-read-first *program*)
         when (and (pointer-type-p (var-type var))
                   ;; One held for a call after it that does give the
                   ;; variable something else stays held.
-                  (not (may-renew-p original later)))
+                  (not (may-renew-p original later refused-p)))
           do (labels ((walk (node)
                         (cond ((and (reference-p node)
                                     (eq var (reference-var node)))
