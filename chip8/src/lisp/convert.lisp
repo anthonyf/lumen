@@ -247,7 +247,9 @@ values too."
                                      ,(remove-if-not #'symbolp parameters)
                                      ,(if (and forms (null (rest forms)))
                                           (first forms)
-                                          `(progn ,@forms))))
+                                          ;; Nor is this written.
+                                          (stands-for `(progn ,@forms)
+                                                      lambda-form))))
                 lambda-form)))))
     (cond ((written-out-p default) default)
           ((not (and (consp default) (proper-list-p default)
