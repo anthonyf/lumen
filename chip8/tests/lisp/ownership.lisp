@@ -929,3 +929,58 @@
           (+ (k p 1) (car p)))))
     (defun main () (f)))
    3))
+
+;;; Something made for a parameter that only borrows it is owned by a
+;;; variable of the compiler's. It is still worked out in its turn.
+(define-run-tests
+  ("a list made for a borrowing parameter, after an argument that counts"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (+ (* 10 a) (car m)))
+    (defun main () (k (tick) (list (tick)))))
+   12)
+  ("a list made for a borrowing parameter, between two arguments that count"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m b) (+ (* 100 a) (* 10 (car m)) b))
+    (defun main () (k (tick) (list (tick)) (tick))))
+   123)
+  ("a variable read before the list made after it gives it a new value"
+   ((defun k (a m) (+ (* 10 a) (car m)))
+    (defun main ()
+      (let ((x 1))
+        (k x (progn (setq x 5) (list x))))))
+   15)
+  ("a list made for a parameter that changes it, after an argument that counts"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (declare (mutable m)) (setf (car m) (+ (car m) 0)) (+ (* 10 a) (car m)))
+    (defun main () (k (tick) (list (tick)))))
+   12)
+  ("a structure made for a borrowing parameter, after an argument that counts"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (a m) (+ (* 10 a) (pt-x m)))
+    (defun main () (k (tick) (make-pt :x (tick)))))
+   12))
+
+(define-leak-tests
+  ("a list made for a borrowing parameter, after an argument that returns"
+   ((defun k (a m) (+ a (car m)))
+    (defun f (c) (k (if c (return-from f 5) 2) (list 1)))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f t)))
+        s)))
+   5)
+  ("a list moved to a borrowing parameter, after an argument that returns"
+   ((defun k (a m) (+ a (car m)))
+    (defun f (c)
+      (let ((ys (list 1)))
+        (k (if c (return-from f 5) 2) (move ys))))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (f t)))
+        s)))
+   5))
