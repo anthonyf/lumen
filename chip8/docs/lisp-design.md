@@ -1992,8 +1992,9 @@ list, or it is of a program that is wrong.
 
 **Decided.** The situations the checkers of types and of ownership meet
 are kept as a catalogue of small programs, `tests/lisp/catalog.lisp`:
-each is accepted, or refused because it has to be, or refused though it
-need not be, with why. What an entry says Common Lisp gives is checked by
+each is accepted, or refused because it has to be, or refused by a rule
+of the language, or refused though it need not be, with why; and one
+that is accepted and wrong is kept there until it is put right. What an entry says Common Lisp gives is checked by
 running it as Common Lisp. A situation that a review finds goes there.
 `(xo-lisp/tests:catalog)` prints it.
 
