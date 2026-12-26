@@ -1902,9 +1902,6 @@ These were settled in the building, and none has been agreed:
     - What a call through a value gives is settled by the call: a
       function that such a call gave back can't be put where nothing is
       given back, where one that a call by name gave back can.
-    - A parameter of an inline function that is declared to give nothing
-      back, and given a function that gives a value, can be called but
-      not put where a kept function that gives nothing back is wanted.
     - A call of a function that gives something, through a type that
       gives nothing back, is not the last thing of the function that
       makes it, and takes a return address more than other calls through
