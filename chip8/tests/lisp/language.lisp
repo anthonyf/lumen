@@ -299,11 +299,67 @@
   ("NIL compared with a number or NIL"
    ((defun main () (let ((x (when (= 1 1) 0))) (if (eq x nil) 2 1))))
    1)
-  ("a number or NIL in a list"
-   ((defun main ()
-      (let ((v (list (when (= 1 1) 1) nil)))
-        (if (car v) (if (car (cdr v)) 1 2) 3))))
+  ("NIL compared with a number is not it, nought either"
+   ((defun main () (if (eq nil 0) 1 2)))
    2)
+  ("a function that gives a number or NIL, defined after what uses it"
+   ((defvar *c* 1)
+    (defun main () (let ((r (f))) (if r (+ r 1) 0)))
+    (defun f () (when (= *c* 1) 7)))
+   8)
+  ("NIL through two functions defined later is still NIL"
+   ((defun main () (let ((x (c))) (setq x nil) (if x 1 2)))
+    (defun c () (b))
+    (defun b () 5))
+   2)
+  ("a variable that only ever holds NIL is false"
+   ((defun main () (let ((x nil)) (if (or x nil) 1 2))))
+   2)
+  ("a function given what it gave"
+   ((defun f (x) x)
+    (defun main () (f (f 3))))
+   3)
+  ("a function given the NIL it gave"
+   ((defun f (x) x)
+    (defun main () (if (f (f nil)) 1 2)))
+   2)
+  ("a number or NIL given a number where it was found not to be NIL"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if x (progn (setq x 5) (+ x 1)) 0))))
+   6)
+  ("a number or NIL tested again after it is given NIL"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if (and x (progn (setq x nil) t)) (if x 1 2) 3))))
+   2)
+  ("a number or NIL after a test for NIL that leaves"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f t))) (when (null k) (return-from main 0)) (+ k 1))))
+   6)
+  ("a number or NIL walked along in a loop"
+   ((defun nx (k) (when (< k 3) (+ k 1)))
+    (defun main ()
+      (let ((x (nx 0)) (s 0))
+        (loop (let ((k x))
+                (when (null k) (return s))
+                (incf s k)
+                (setq x (nx k)))))))
+   6)
+  ("a field of a structure that is a number or NIL"
+   ((defstruct cell (v nil :type (or null (unsigned-byte 8))))
+    (defun main ()
+      (let ((c (make-cell :v 6)) (d (make-cell)))
+        (let ((k (cell-v c)) (m (cell-v d)))
+          (+ (if k (+ k 1) 0) (if m 100 0))))))
+   7)
+  ("two that are neither NIL"
+   ((defun f (c) (when c 3))
+    (defun main ()
+      (let ((x (f t)) (y (f t)))
+        (if (or (null x) (null y)) 0 (+ x y)))))
+   6)
   ("a main that gives a number"
    ((defvar *g* 1)
     (defun main () (when (= *g* 1) 5)))
@@ -317,7 +373,7 @@
   ("a parameter left out with no value, used as a number"
    ((defun f (a &optional b) (+ a b))
     (defun main () (f 5)))
-   xo-lisp:type-mismatch nil "This is NIL")
+   xo-lisp:type-mismatch nil "it may be NIL here")
   ("a number or NIL, used as a number"
    ((defun f (c) (when c 5))
     (defun main () (+ 1 (f t))))
@@ -325,21 +381,61 @@
   ("a number or NIL, used as a number after it is given a new value"
    ((defun main ()
       (let ((x (when (= 1 1) 1))) (when x (setq x nil) (+ x 1)))))
-   xo-lisp:type-mismatch nil "is given a new value after it is found not to be NIL")
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL given NIL within the test that finds it is not"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if (and x (progn (setq x nil) t)) (+ x 1) 3))))
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL used past a loop that the test for NIL only leaves"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f nil))) (when (null k) (loop (return))) (+ k 1))))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL used at a tag that is gone to past the test"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f nil)) (s 0))
+        (tagbody (go a)
+           (when (null k) (return-from main 9))
+         a (setq s (+ k 1)))
+        s)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL in the type of a list"
+   ((defun main ()
+      (let ((v nil))
+        (declare (type (list (or null (unsigned-byte 8))) v))
+        (if v 1 2))))
+   xo-lisp:not-built nil "not yet by a list")
+  ("a function kept as a value that gives a number or NIL"
+   ((defun mb (k) (when (= k 1) 0))
+    (defun main ()
+      (let ((f #'mb))
+        (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+        (funcall f 1))))
+   xo-lisp:not-built nil "kept as a value can't take or give a number or NIL")
+  ("a number or NIL given NIL beside the variable it is known through"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (let ((none (null x)) (z (progn (setq x nil) 1)))
+          (if none z (+ x 1))))))
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL in a list"
+   ((defun main ()
+      (let ((v (list (when (= 1 1) 1) 2)))
+        (if (car v) 1 2))))
+   xo-lisp:type-mismatch nil "it may be NIL here")
   ("a number or NIL known through a variable, after it is given a new value"
    ((defun main ()
       (let ((x (when (= 1 1) 1)))
         (let ((none (null x)))
-          (setq x nil)
+          (setq none nil)
           (if none 0 (+ x 1))))))
-   xo-lisp:type-mismatch nil "is given a new value after it is found not to be NIL")
+   xo-lisp:type-mismatch nil "NONE is given a new value")
   ("a number of two bytes or NIL"
    ((defun f (c) (when c 300))
     (defun main () (if (f t) 1 2)))
    xo-lisp:not-built nil "only a number of 8 bits or NIL")
-  ("NIL compared with a number"
-   ((defun main () (if (eq nil 0) 1 2)))
-   xo-lisp:type-mismatch)
   ("a function that waits on itself is refused"
    ((defun sum-to (n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
     (defun main () (sum-to 5)))

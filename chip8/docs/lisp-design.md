@@ -212,22 +212,57 @@ made of `if`: `(and at (> at 3))`, `(or at 0)`, and
 `(when (or (null best) (> x best)) (setq best x))` are as they are in
 Common Lisp. A type can be said: `(or null (unsigned-byte 8))`.
 
-What is known of the variable is known only while it holds what was
-tested. It is known still if it is given a number there, and not if it
-is given anything else, anywhere in the form that runs when it is not
-NIL: it is then refused where it is used as a number.
+It does not matter which is written first: a function that gives a number
+or NIL may be defined after the one that calls it, and a variable may be
+given its NIL after its number. Whether a place may hold NIL is worked
+out from the whole program, apart from the types.
+
+A test that leaves says so for what comes after it, up to the next tag
+of a `tagbody`, which can be come to from elsewhere:
+
+```lisp
+(let ((at (position-of 7 xs)))
+  (when (null at) (return-from find 0))
+  (+ at 1))                         ; a number from here on
+```
+
+**Decided.** A test makes a variable a number only if no `setq` in the
+function gives it NIL, or what may be NIL: what it starts as is the only
+NIL it holds. Then it is a number wherever the test has come out that
+way, whatever else runs between, and there is nothing to follow from one
+form to the next. A variable that is given NIL again and again, as the
+next of something walked along is, is copied into a variable of its own
+that is tested:
+
+```lisp
+(loop (let ((k next))               ; NEXT is given NIL by a SETQ below
+        (when (null k) (return sum))
+        (incf sum k)
+        (setq next (after k))))
+```
+
+It is refused where it is used as a number without that, and the refusal
+says to do so. Only testing it again is always allowed: what is only
+tested is read as it is.
+
+A variable known through another, as `x` is by `(let ((none (null x)))
+(if none 0 (+ x 1)))`, is known only if the other is never given a new
+value.
 
 So far:
 
 - Only a number of 8 bits or NIL is held. One of 16 is refused.
 - Only a variable of the function's own is known not to be NIL by a
-  test. A global variable is not, since any function may change it, and
-  nor is a variable read inside a `lambda` that is kept: put what it
-  holds in a `let` first.
-- Nothing is known after a test that leaves: `(unless x (return))` does
-  not make `x` a number in what follows.
-- A number or NIL is compared with NIL, by `eq` or `null`, and not with a
-  number: `(eql x 5)` is refused until `x` is tested.
+  test. A global variable is not, since any function may change it: put
+  what it holds in a `let` first.
+- A `lambda` that is kept can't capture a variable that holds a number or
+  NIL: a closure captures only numbers so far.
+- A list or an array holds numbers, or lists, and not a number or NIL;
+  nor does a function that is kept as a value take or give one. A
+  variable, a parameter, a field of a structure, and what a function
+  that is called by name gives can.
+- A number or NIL is compared with NIL, by `eq`, `null` or `not`, and not
+  with a number: `(= x 5)` is refused until `x` is tested.
 - A function whose last form is a number down one path and NIL down
   another gives a number or NIL though no caller looks at it, which
   costs two instructions where it returns.
@@ -2081,11 +2116,11 @@ place:
   caller's variables, and gave a wrong answer where one had the name.
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
-  variable, or a variable read in a `lambda` that is kept, used as a
-  number after it is tested; a variable used as a number after a test
-  that leaves, as `(unless x (return))` is; a number or NIL compared with
-  a number; a variable given a new value that is not a number, and then
-  used as one, in the form that runs when it is not NIL.
+  variable used as a number after it is tested; a number or NIL captured
+  by a `lambda` that is kept, held in a list or an array, or taken or
+  given by a function that is kept as a value; a number or NIL compared
+  with a number; a variable that a `setq` gives NIL, used as a number
+  after a test of it and not of a copy.
 
 And one that is accepted and wrong, since it is only known as the program
 runs: the first of an empty list of numbers, `(car nil)`, is 0 here, and

@@ -282,9 +282,9 @@ and calls MAIN."
          (*inlining* '())
          (inits (loop for (var . init) in (reverse *global-inits*)
                       collect (let* ((*definition* (var-name var))
-                                     (node (convert init)))
+                                     (node (convert init :any)))
                                 (make-assignment :var var
-                                                 :value (flow node (var-type var) init)
+                                                 :value (flow-to node var init)
                                                  :form init
                                                  :type (var-type var)))))
          (call (make-call :fn main :arguments '() :form (list (fn-name main))
@@ -425,8 +425,8 @@ goes, and NIL comes back if there is no MAIN yet."
                                 (mapcar #'closure-fn
                                         (reverse (program-closures *program*)))
                                 dispatchers)))
-        (check-function-values)
         (settle-numbers-or-nil converted)
+        (check-function-values)
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*changes* (make-hash-table :test #'eq))
@@ -500,51 +500,125 @@ to OUTPUT. Gives back where the ROM is, and the COMPILED."
       (write-sequence (compiled-bytes compiled) stream))
     (values output compiled)))
 
-(defun settle-all-narrowed ()
-  "Settle the readings that waited for the whole program to be seen, and
-then refuse those of a variable that was given a new value where it was
-read as a number, and turned out to hold a number or NIL."
-  (let ((waiting (reverse (program-narrowed *program*))))
-    (setf (program-narrowed *program*) '())
-    (loop for (var type form definition place changed-p) in waiting
-          do (unless changed-p
-               (guarded (let ((*definition* definition) (*place* place))
-                          (settle-narrowed var type form t)))))
-    (loop for (var type form definition place changed-p) in waiting
-          do (when (and changed-p (maybe-type-p (var-type var)))
-               (guarded (let ((*definition* definition) (*place* place))
-                          (not-narrowed var type form)))))))
+;;; --- A number or NIL, when the whole program has been converted -----------
 
-(defun settle-given (fns)
-  "A place given what turned out to be a number or NIL holds a number or
-NIL: until nothing more turns out to."
-  (let ((given '()))
-    (dolist (fn fns)
-      (when (fn-body fn)
-        (labels ((visit (node)
-                   (when (and (primitive-p node)
-                              (string= "%SOME" (primitive-name node)))
-                     (push (cons node fn) given))
-                   (mapc #'visit (all-children node))))
-          (visit (fn-body fn)))))
-    (loop
-      (let ((changed nil))
-        (loop for (node . fn) in given
-              for argument = (first (primitive-arguments node))
-              do (when (and (maybe-type-p (node-type argument))
-                            (not (maybe-type-p (node-type node))))
-                   (setf changed t)
-                   (guarded (let ((*definition* (fn-name fn)) (*place* (fn-place fn)))
-                              (unify (node-type node) (node-type argument)
-                                     (node-form node))))))
-        (unless changed (return))))))
+(defun refuse-narrowed ()
+  "Refuse each reading of a variable as a number, where a test found it
+not to be NIL, if that does not hold for good: the variable is given NIL,
+or what may be NIL, after what it starts as, or one it was known through
+is given anything."
+  (loop for (var through form definition place) in (reverse (program-narrowed *program*))
+        do (guarded
+            (let ((*definition* definition) (*place* place))
+              (when (some #'null-p (var-given var))
+                (refuse 'type-mismatch form
+                        "~A is given NIL, or what may be NIL, by a SETQ in ~
+                         this function, so a test doesn't make it a number: ~
+                         it may be NIL here. Keep what it holds in a ~
+                         variable of its own first: (let ((n ~:*~A)) (when ~
+                         n ...))."
+                        (var-name var)))
+              (dolist (other through)
+                (when (var-given other)
+                  (refuse 'type-mismatch form
+                          "~A is known not to be NIL here only by what ~A ~
+                           started as, and ~:*~A is given a new value: it ~
+                           may be NIL here. Test ~2:*~A itself."
+                          (var-name var) (var-name other)))))))
+  (setf (program-narrowed *program*) '()))
+
+(defun number-or-nil-p (type null)
+  "Whether what is of TYPE, and may be NIL as NULL says, is a number or
+NIL."
+  (or (maybe-type-p type)
+      (and (null-p null) (number-type-p type))))
+
+(defun refuse-obliged ()
+  "Refuse each number or NIL that is used as a number."
+  (loop for (node form definition place) in (reverse (program-obliged *program*))
+        do (guarded
+            (let ((*definition* definition) (*place* place))
+              (when (number-or-nil-p (node-type node) (null-of node))
+                (refuse 'type-mismatch form
+                        "This is a number or NIL, and a number is wanted: it ~
+                         may be NIL here. Test it first, as in (when x ...) ~
+                         or (if x ... ...), and use it where it has been ~
+                         found not to be NIL.")))))
+  (setf (program-obliged *program*) '()))
+
+(defun refuse-kept ()
+  "Refuse a function that is kept as a value and takes or gives a number
+or NIL that is not declared one: what calls it knows only its type."
+  (loop for (fn form definition place) in (reverse (program-kept *program*))
+        do (guarded
+            (let ((*definition* definition) (*place* place))
+              (when (or (and (null-p (fn-result-null fn))
+                             (number-type-p (fn-result fn)))
+                        (some (lambda (var)
+                                (and (null-p (var-null var))
+                                     (number-type-p (var-type var))))
+                              (fn-parameters fn)))
+                (refuse 'not-built form
+                        "A function that is kept as a value can't take or ~
+                         give a number or NIL yet, unless its type is ~
+                         declared to.")))))
+  (setf (program-kept *program*) '()))
+
+(defun as-number-or-nil (type form)
+  "The type of a number or NIL whose number is of TYPE."
+  (unless (byte-or-nil-p type)
+    (refuse 'not-built form
+            "This is a number too great for a byte, where a number or NIL ~
+             is held, and only a number of 8 bits or NIL can be held yet: ~
+             (unsigned-byte 8) or (signed-byte 8)."))
+  (list :maybe type))
+
+(defun settle-var (var form)
+  (when (and (null-p (var-null var)) (number-type-p (var-type var)))
+    (setf (var-type var) (as-number-or-nil (var-type var) form))))
+
+(defun settle-node (node)
+  "NODE with the type of a number or NIL wherever that is what it gives,
+and each of its variables with what it holds, and without the %FLOW and
+%VALUE in it that do nothing."
+  (map-children #'settle-node node)
+  (when (binding-p node)
+    (dolist (var (binding-vars node)) (settle-var var (node-form node))))
+  (let ((flow-p (and (primitive-p node) (string= "%FLOW" (primitive-name node))))
+        (value-p (and (primitive-p node) (string= "%VALUE" (primitive-name node)))))
+    (when (and (not value-p)
+               (null-p (null-of node))
+               (number-type-p (node-type node)))
+      (setf (node-type node) (as-number-or-nil (node-type node) (node-form node))))
+    (cond (flow-p
+           (let ((argument (first (primitive-arguments node))))
+             (cond ((not (maybe-type-p (node-type node)))
+                    ;; NIL given to a place that holds what NIL is one of.
+                    (when (nil-type-p (node-type argument))
+                      (unify (node-type node) (node-type argument) (node-form node)))
+                    argument)
+                   ((maybe-type-p (node-type argument)) argument)
+                   (t (setf (primitive-data node)
+                            (if (nil-type-p (node-type argument)) :none :some))
+                      node))))
+          (value-p
+           (let ((argument (first (primitive-arguments node))))
+             (if (maybe-type-p (node-type argument)) node argument)))
+          (t node))))
 
 (defun settle-numbers-or-nil (fns)
-  "When the whole program has been converted: settle what waited, and take
-out of FNS what turned out to do nothing."
-  (settle-all-narrowed)
-  (settle-given fns)
+  "When the whole program has been converted: refuse what does not hold,
+and make each place that holds a number or NIL one of that type."
+  (refuse-narrowed)
+  (refuse-obliged)
+  (refuse-kept)
+  (dolist (var (program-global-order *program*))
+    (guarded (let ((*definition* (var-name var))) (settle-var var (var-name var)))))
   (dolist (fn fns)
     (when (fn-body fn)
-      (guarded (let ((*definition* (fn-name fn)) (*place* (fn-place fn)))
-                 (setf (fn-body fn) (without-idle (fn-body fn))))))))
+      (guarded
+       (let ((*definition* (fn-name fn)) (*place* (fn-place fn)))
+         (dolist (var (fn-parameters fn)) (settle-var var (fn-name fn)))
+         (setf (fn-body fn) (settle-node (fn-body fn)))
+         (when (and (null-p (fn-result-null fn)) (number-type-p (fn-result fn)))
+           (setf (fn-result fn) (as-number-or-nil (fn-result fn) (fn-name fn)))))))))
