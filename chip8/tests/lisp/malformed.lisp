@@ -10,6 +10,15 @@
   ("make-array with a name it hasn't"   (let ((a (make-array 4 :foo 1))) (aref a 0)) xo-lisp:malformed-form)
   ("move of two things"                 (let ((x 1)) (move x x)) xo-lisp:malformed-form)
   ("a structure with no name"           ((defstruct) (defun main () 0)) xo-lisp:malformed-form)
+  ("a structure named as Lisp names something"
+   ((defstruct pop (x 0 :type (unsigned-byte 8))) (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a structure named by a keyword"
+   ((defstruct :thing (x 0 :type (unsigned-byte 8))) (defun main () 0))
+   xo-lisp:malformed-form)
+  ("a structure named by a name in no package"
+   ((defstruct #:thing (x 0 :type (unsigned-byte 8))) (defun main () 0))
+   xo-lisp:malformed-form)
   ("a variable with no name"            ((defvar) (defun main () 0)) xo-lisp:malformed-form)
   ("a type with no body"                ((deftype small) (defun main () 0)) xo-lisp:malformed-form)
   ("a sprite whose row is not a string" ((defsprite s 5) (defun main () 0)) xo-lisp:malformed-form)
