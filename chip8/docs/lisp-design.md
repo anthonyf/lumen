@@ -2026,6 +2026,10 @@ place:
   is a list made there: it is made once, as Common Lisp makes it, and one
   list can't be kept by the setter and still read. Bind the list to a
   variable first.
+- A value for a parameter that is left out, that uses a parameter before
+  it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
+  where the call is, and sees nothing of the caller. It used to see the
+  caller's variables, and gave a wrong answer where one had the name.
 
 ### Where it differs from the design, or adds to it
 

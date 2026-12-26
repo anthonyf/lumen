@@ -81,7 +81,12 @@ own, nor the keywords, nor none at all."
                                                           when (string= (symbol-name key)
                                                                         (symbol-name field))
                                                             return (list value))))
-                                         (if found (first found) init)))))))))
+                                         (if found
+                                             (first found)
+                                             ;; As for a parameter left
+                                             ;; out: it is of where the
+                                             ;; structure is written.
+                                             (left-out name init '()))))))))))
         (dolist (field (struct-info-fields info))
           (let ((reader (name-of "~A-~A" name (first field)))
                 (field-name (first field)))
