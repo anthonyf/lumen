@@ -873,6 +873,40 @@ makes the code that jumps on it."
   :generator #'gen-shift
   :pure-p t)
 
+;;; A number made a number or NIL, and one of those read as the number
+;;; it has been found to be. The byte that says which comes first.
+(define-primitive "%SOME" (1)
+  :generator (lambda (node)
+               (let ((argument (first (primitive-arguments node))))
+                 (gen argument)
+                 (when (and (= 2 (node-size node)) (= 1 (node-size argument)))
+                   (emit 'ld (v 1) (v 0))
+                   (emit 'ld (v 0) 1))))
+  ;; A number, until its place is found to hold NIL too.
+  :teller (lambda (node)
+            (if (maybe-type-p (node-type node))
+                (values nil nil)
+                (constant-value (first (primitive-arguments node)))))
+  :pure-p t)
+
+(define-primitive "%VALUE" (1)
+  :generator (lambda (node)
+               (let ((argument (first (primitive-arguments node))))
+                 (gen argument)
+                 (cond ((maybe-type-p (resolve (node-type argument)))
+                        (emit 'ld (v 0) (v 1)))
+                       ;; Of a variable that is only ever NIL: this is
+                       ;; never come to.
+                       ((/= (node-size node) (node-size argument))
+                        (load-constant 0 (node-size node))))))
+  :teller (lambda (node)
+            (let ((argument (first (primitive-arguments node))))
+              (if (or (maybe-type-p (node-type argument))
+                      (nil-type-p (node-type argument)))
+                  (values nil nil)
+                  (constant-value argument))))
+  :pure-p t)
+
 (define-primitive "COERCE" (1)
   :folder (lambda (values) (values (first values) t))
   :generator #'gen-coerce

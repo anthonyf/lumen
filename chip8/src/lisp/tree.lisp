@@ -34,6 +34,8 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
+  (narrowed '())                              ; (VAR type form definition
+                                              ; place): see SETTLE-NARROWED
   (read-first '())                            ; (binding VAR VAR nodes): see
                                               ; READ-AS-WRITTEN
   (planes-p nil)                              ; whether the second plane is drawn in
@@ -81,9 +83,6 @@
   source          ; the forms of the body
   body            ; the body as a node, once converted
   (result (make-tvar))
-  no-value        ; the form of an IF that is a number or NIL, if that is
-                  ; what the function gives: it then gives no value
-  value-used      ; a form that calls it for its value, if one does
   inline-p
   library-p
   converted-p
@@ -207,9 +206,15 @@ else."
 (defun constant (value type form)
   (make-literal :value value :type type :form form))
 
-(defvar *either* '()
-  "Each IF converted for its value in the function being converted, that
-is a number down one arm and NIL down the other.")
+(defvar *narrowed* '()
+  "The variables found not to be NIL where the form being converted is,
+each (var (type . form) ...): the types are those of the readings of it
+there, which are settled when the whole of that part has been seen.")
+
+(defvar *through* '()
+  "What is known of a variable only while another is not given a new
+value, in the function being converted: (through var type form), for the
+LET of THROUGH to see to when it has all of its body.")
 
 (defun nil-node (form) (constant 0 (make-nil-tvar) form))
 

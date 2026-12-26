@@ -283,8 +283,9 @@ and calls MAIN."
          (inits (loop for (var . init) in (reverse *global-inits*)
                       collect (let* ((*definition* (var-name var))
                                      (node (convert init)))
-                                (unify (var-type var) (node-type node) init)
-                                (make-assignment :var var :value node :form init
+                                (make-assignment :var var
+                                                 :value (flow node (var-type var) init)
+                                                 :form init
                                                  :type (var-type var)))))
          (call (make-call :fn main :arguments '() :form (list (fn-name main))
                           :type (fn-result main))))
@@ -425,6 +426,7 @@ goes, and NIL comes back if there is no MAIN yet."
                                         (reverse (program-closures *program*)))
                                 dispatchers)))
         (check-function-values)
+        (settle-numbers-or-nil converted)
         (let ((*fn-kinds* (make-hash-table :test #'eq))
               (*asked-early* '())
               (*changes* (make-hash-table :test #'eq))
@@ -445,9 +447,6 @@ goes, and NIL comes back if there is no MAIN yet."
           ;; only not there yet. One the program comes to is checked, and
           ;; refused when the ROM is made.
           (read-as-written (and *refusals* t))
-          (when main-fn
-            (guarded (let ((*definition* (fn-name main-fn)))
-                       (check-main-value main-fn))))
           (let ((left (let ((nothing (coming-to-nothing converted)))
                         (if (or *refusals* (null start))
                             nothing
@@ -500,3 +499,52 @@ to OUTPUT. Gives back where the ROM is, and the COMPILED."
                                    :element-type '(unsigned-byte 8))
       (write-sequence (compiled-bytes compiled) stream))
     (values output compiled)))
+
+(defun settle-all-narrowed ()
+  "Settle the readings that waited for the whole program to be seen, and
+then refuse those of a variable that was given a new value where it was
+read as a number, and turned out to hold a number or NIL."
+  (let ((waiting (reverse (program-narrowed *program*))))
+    (setf (program-narrowed *program*) '())
+    (loop for (var type form definition place changed-p) in waiting
+          do (unless changed-p
+               (guarded (let ((*definition* definition) (*place* place))
+                          (settle-narrowed var type form t)))))
+    (loop for (var type form definition place changed-p) in waiting
+          do (when (and changed-p (maybe-type-p (var-type var)))
+               (guarded (let ((*definition* definition) (*place* place))
+                          (not-narrowed var type form)))))))
+
+(defun settle-given (fns)
+  "A place given what turned out to be a number or NIL holds a number or
+NIL: until nothing more turns out to."
+  (let ((given '()))
+    (dolist (fn fns)
+      (when (fn-body fn)
+        (labels ((visit (node)
+                   (when (and (primitive-p node)
+                              (string= "%SOME" (primitive-name node)))
+                     (push (cons node fn) given))
+                   (mapc #'visit (all-children node))))
+          (visit (fn-body fn)))))
+    (loop
+      (let ((changed nil))
+        (loop for (node . fn) in given
+              for argument = (first (primitive-arguments node))
+              do (when (and (maybe-type-p (node-type argument))
+                            (not (maybe-type-p (node-type node))))
+                   (setf changed t)
+                   (guarded (let ((*definition* (fn-name fn)) (*place* (fn-place fn)))
+                              (unify (node-type node) (node-type argument)
+                                     (node-form node))))))
+        (unless changed (return))))))
+
+(defun settle-numbers-or-nil (fns)
+  "When the whole program has been converted: settle what waited, and take
+out of FNS what turned out to do nothing."
+  (settle-all-narrowed)
+  (settle-given fns)
+  (dolist (fn fns)
+    (when (fn-body fn)
+      (guarded (let ((*definition* (fn-name fn)) (*place* (fn-place fn)))
+                 (setf (fn-body fn) (without-idle (fn-body fn))))))))
