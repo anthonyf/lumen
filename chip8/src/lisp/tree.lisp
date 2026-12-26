@@ -34,6 +34,8 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
+  (rebound '())                               ; (VAR form definition place)
+                                              ; for each global a LET binds
   (planes-p nil)                              ; whether the second plane is drawn in
   (labels 0))                                 ; how many labels have been made
 
@@ -46,9 +48,18 @@
            (let ((word (find-symbol (symbol-name name) '#:xo-lisp)))
              (and word (not (eq word name)) (gethash word table))))))
 
+(defvar *rebinding* '()
+  "The names of the global variables that each LET of global variables
+binds, for each such LET that what is being converted runs in, the
+innermost first.")
+
 (defun make-label (&optional (stem "L"))
-  "A label that no other has, for the assembler."
-  (make-symbol (format nil "~A~D" stem (incf (program-labels *program*)))))
+  "A label that no other has, for the assembler. It is of where it is
+made: of the LETs of global variables that what is there runs in."
+  (let ((label (make-symbol (format nil "~A~D" stem
+                                    (incf (program-labels *program*))))))
+    (setf (get label 'rebinding) *rebinding*)
+    label))
 
 (defstruct struct-info
   name
@@ -212,10 +223,6 @@ else."
   "The variables of the functions this one is being put in place in, which
 are not in scope by name, but which a function it was given may use.")
 (defvar *tags* '() "The tags in scope: (name . label).")
-(defvar *rebinding* '()
-  "For each LET of a global variable that the form being converted is in:
-(names tags blocks), the variables, and the tags and blocks that were in
-scope round the LET, which are not to be gone to from in it.")
 (defvar *blocks* '()
   "The blocks in scope: (name result-VAR label used-p VARS-outside).")
 (defvar *inlining* '() "The inline functions being put in place.")

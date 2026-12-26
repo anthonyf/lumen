@@ -17,6 +17,9 @@ pull request of its own:
 - **`(or nil 6)` gives 0**, where it is 6; and a `lambda` whose body gives
   nothing counts as 0 where a number is wanted, which is an error in
   Common Lisp.
+- **A variable that holds a number can be given NIL**, by `setq`, and
+  is then 0, which is true: `(setq *g* nil) (if *g* 1 2)` gives 1.
+- **A `let` of a constant's name** is accepted; Common Lisp refuses it.
 - **An argument given by name is read after a value for a parameter left
   out has been worked out**, so it sees what that changed: `(k :b *g*)`
   where the value for `a` changes `*g*`.
