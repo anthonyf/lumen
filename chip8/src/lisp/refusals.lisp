@@ -86,14 +86,30 @@ be, further on.")
   "The head of a form the compiler writes, (held type form): FORM, whose
 value has to be of TYPE. No name that can be written is this symbol.")
 
+(defvar *stood-for* nil
+  "While a program is compiled, a table from a form the compiler wrote in
+place of one of the program's to the form it stands for.")
+
+(defun stands-for (made written)
+  "MADE, which the compiler wrote in place of WRITTEN: a refusal of MADE
+shows WRITTEN."
+  (when (and *stood-for* (consp made))
+    (setf (gethash made *stood-for*) written))
+  made)
+
 (defun as-written (form)
-  "FORM without what the compiler wrote into it to hold a value to a type."
+  "FORM without what the compiler wrote into it to hold a value to a type,
+or wrote in place of a part of it."
   ;; A form that comes back to itself is left as it is where it does.
   (let ((above (make-hash-table :test #'eq)))
     (labels ((written (form)
                (cond ((atom form) form)
                      ((gethash form above) form)
                      ((eq (first form) *held*) (written (third form)))
+                     ((and *stood-for* (nth-value 1 (gethash form *stood-for*)))
+                      (setf (gethash form above) t)
+                      (prog1 (written (gethash form *stood-for*))
+                        (remhash form above)))
                      (t (setf (gethash form above) t)
                         (let ((first (written (car form)))
                               (rest (written (cdr form))))
