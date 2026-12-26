@@ -6,11 +6,13 @@ does today, and what of the design it leaves out, is at the end of
 
 ## Nothing undefined when a program runs
 
-The aim: a program the compiler takes can go wrong as it runs in one way
-only, by running out of memory, and that stops it where it is. Everything
-else is either refused when the program is compiled, or has one meaning
-that the language gives it. No program can write over itself, read what
-was freed, or be left running as something its source doesn't say.
+The aim: a program the compiler takes can't go wrong as it runs except by
+stopping, at a place the language names and for a reason it gives.
+Running out of memory is one such, and the only one today; an index
+outside its array is to be another. Everything else is either refused
+when the program is compiled, or has one meaning that the language gives
+it. No program can write over itself, read what was freed, or be left
+running as something its source doesn't say.
 
 Much of this holds already. What is freed can't be read again, which is
 what the ownership check is for. Arithmetic wraps within its type. The
@@ -26,8 +28,8 @@ itself only where that is a jump. What is left:
   the index into the array, or holding it at the last element, would be
   cheaper or no clearer, and would let the mistake go unseen.
 - **A check left out where it isn't needed.** The compiler drops it where
-  it can see the index is inside: a constant index, a `dotimes` up to the array's own length, an index of a type too
-  small to pass the end. A program written with care should pay little.
+  it can see the index is inside: a constant index, a `dotimes` up to the
+  array's own length, an index of a type too small to pass the end. A program written with care should pay little.
 - **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
   write the machine's address 0 today. Reading has to give something
   that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
@@ -37,9 +39,6 @@ itself only where that is a jump. What is left:
   routine sees to, and 65535 for numbers of 16, which it doesn't. Either
   one of these is said to be what it gives, for both, or it stops the
   program.
-- **What the checker still misses.** A function that moves or frees a
-  global variable while its caller borrows from it. Until that is closed a
-  program can still read what was freed.
 - **`asm`.** A form in assembly can do anything, and is outside the aim: a
   program that has none is what the promise is made to.
 - **How a program stops.** One place it goes to, as for running out of
