@@ -490,17 +490,28 @@ once. It takes none that can be left out or are given by name."
 ;;; --- Calls --------------------------------------------------------------
 
 (defun convert-call (fn form context)
-  ;; Arguments given by name are worked out in the order they are written.
-  (let* ((positional (+ (length (fn-required fn)) (length (fn-optional fn))))
+  ;; Arguments given by name are worked out in the order they are written,
+  ;; and after those before them, which are given by where they are.
+  (let* ((positional (min (+ (length (fn-required fn)) (length (fn-optional fn)))
+                          (length (rest form))))
          (given (and (fn-key fn) (nthcdr positional (rest form)))))
     (when (and given (evenp (length given))
                (notevery (lambda (value) (or (at-rest-p value) (function-form-p value)))
                          (loop for (nil value) on given by #'cddr collect value)))
       (return-from convert-call
         (convert (in-written-order
-                  given
+                  ;; Each of those given by where it is, as if by a name:
+                  ;; the name is not looked at.
+                  (append (loop for value in (rest form)
+                                repeat positional
+                                append (list nil value))
+                          given)
                   (lambda (given)
-                    (append (ldiff form (nthcdr positional (rest form))) given)))
+                    (cons (first form)
+                          (append (loop for (nil value) on given by #'cddr
+                                        repeat positional
+                                        collect value)
+                                  (nthcdr (* 2 positional) given)))))
                  context))))
   (let ((arguments (match-arguments fn (rest form) form)))
     (if (and (fn-inline-p fn) (not (member fn *inlining*)))

@@ -1263,3 +1263,80 @@
         (funcall (box-f b) 7)
         *n*)))
    7))
+
+;;; --- The order arguments are worked out in --------------------------------
+;;;
+;;; As written, left to right: those given by where they are before those
+;;; given by name after them.
+
+(define-run-tests
+  ("an argument by where it is, worked out before one by name"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (x &key (a 0)) (+ (* 10 x) a))
+    (defun main () (k (tick) :a (tick))))
+   12)
+  ("two arguments by where they are, then one by name"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (x y &key (a 0)) (+ (* 100 x) (* 10 y) a))
+    (defun main () (k (tick) (tick) :a (tick))))
+   123)
+  ("one that can be left out, then one by name"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (x &optional (o 0) &key (a 0)) (+ (* 100 x) (* 10 o) a))
+    (defun main () (k (tick) (tick) :a (tick))))
+   123)
+  ("the same of a function put in place"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (declaim (inline k))
+    (defun k (x &key (a 0)) (+ (* 10 x) a))
+    (defun main () (k (tick) :a (tick))))
+   12)
+  ("a variable given, that an argument by name after it changes"
+   ((defvar *x* 1)
+    (defun k (x &key (a 0)) (+ (* 10 x) a))
+    (defun main () (k *x* :a (setq *x* 5))))
+   15)
+  ("a call with arguments by name, as an argument of one"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (x &key (a 0)) (+ (* 10 x) a))
+    (defun main () (k (k (tick) :a (tick)) :a (tick))))
+   123)
+  ("a function written out, given before an argument by name"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (declaim (inline k))
+    (defun k (f &key (a 0)) (+ (funcall f 1) a))
+    (defun main () (k (lambda (x) (+ x 10)) :a (tick))))
+   12)
+  ("a list that is lent, given before an argument by name"
+   ((defvar *n* 0)
+    (defun tick () (setq *n* (+ *n* 1)) *n*)
+    (defun k (l &key (a 0)) (+ (first l) a))
+    (defun main ()
+      (let ((l (list 7 8)))
+        (+ (k l :a (tick)) (first l)))))
+   15))
+
+(define-leak-tests
+  ("a list made for an argument, before one by name, is freed"
+   ((defun one () 1)
+    (defun k (l &key (a 0)) (+ (first l) (second l) a))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (k (list 1 2) :a (one))))
+        s)))
+   4)
+  ("a structure made for an argument, before one by name, is freed"
+   ((defun one () 1)
+    (defstruct p (x 0 :type (unsigned-byte 8)))
+    (defun k (q &key (a 0)) (+ (p-x q) a))
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i rounds) (setq s (k (make-p :x 5) :a (one))))
+        s)))
+   6))
