@@ -133,9 +133,10 @@ environment on the heap. What is to be thought through to build it:
   longer agree, and the message says so. A `lambda` that an inline
   function only calls, and neither keeps nor passes on, is no closure: it
   is put in place of the call, and changes the variable itself, as it
-  does today. One that the inline function gives back, or passes to a
-  function that is not put in place, is kept, and is a closure like any
-  other.
+  does today. One that the inline function passes on to a function that
+  is not put in place is a closure, though only lent to that call: it
+  borrows what it captures, and needs no heap. One that is given back or
+  stored is kept, and owns what it captures.
 
   Not built, and to come back to: a variable that a closure and what is
   outside it both see change, or that two closures share. That needs a
