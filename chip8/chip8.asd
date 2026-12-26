@@ -57,6 +57,18 @@ a window, and checks what they leave."
                (:static-file "roms.sexp"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))
 
+(asdf:defsystem "chip8/lisp/fuzz"
+  :license "MIT"
+  :description "Makes XO-Lisp programs at random, by number, and checks
+that those the compiler takes give what they give as Common Lisp, and leak
+nothing. Slow: run when wanted, not with the tests."
+  :depends-on ("chip8/lisp/tests")
+  :pathname "tests/lisp/"
+  :components ((:file "fuzz"))
+  :perform (asdf:test-op (o c)
+             (unless (uiop:symbol-call :xo-lisp/fuzz :fuzz)
+               (error "Programs made at random failed."))))
+
 (asdf:defsystem "chip8/game"
   :license "MIT"
   :description "A session drawn and played with lumen: screen, keypad, debugger, beeps."
