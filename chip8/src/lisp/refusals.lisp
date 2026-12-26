@@ -104,7 +104,10 @@ place of one of the program's to the form it stands for.")
 (defun stands-for (made written)
   "MADE, which the compiler wrote in place of WRITTEN: a refusal of MADE
 shows WRITTEN."
-  (when (and *stood-for* (consp made))
+  (when (and *stood-for*
+             (or (consp made)
+                 ;; A name the compiler made up, for a variable of its own.
+                 (and made (symbolp made) (null (symbol-package made)))))
     (setf (gethash made *stood-for*) written))
   made)
 
@@ -114,7 +117,11 @@ or wrote in place of a part of it."
   ;; A form that comes back to itself is left as it is where it does.
   (let ((above (make-hash-table :test #'eq)))
     (labels ((written (form)
-               (cond ((atom form) form)
+               (cond ((and *stood-for* form (symbolp form)
+                           (null (symbol-package form))
+                           (nth-value 1 (gethash form *stood-for*)))
+                      (written (gethash form *stood-for*)))
+                     ((atom form) form)
                      ((gethash form above) form)
                      ((eq (first form) *held*) (written (third form)))
                      ((and *stood-for* (nth-value 1 (gethash form *stood-for*)))
