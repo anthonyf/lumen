@@ -1229,3 +1229,37 @@
       (register #'note)
       (funcall (calc-run *c*) 3)))
    xo-lisp:type-mismatch))
+
+;;; What a function was declared to give where it came from, it still has
+;;; to give when it is kept by a parameter that is declared to give nothing.
+(define-refusal-tests
+  ("a function put in place, kept through a parameter that gives nothing, giving more than was declared"
+   ((defstruct box (f nil :type (function ((unsigned-byte 8)))))
+    (declaim (inline outer inner big))
+    (defun big (n) (declare (type (unsigned-byte 8) n)) (if (> n 9) 300 301))
+    (defun inner (g)
+      (declare (type (function ((unsigned-byte 8))) g))
+      (make-box :f g))
+    (defun outer (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (inner f))
+    (defun main ()
+      (let ((b (outer #'big)))
+        (funcall (box-f b) 1)
+        1)))
+   xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a parameter declared to give a value, put where none is given back"
+   ((defvar *n* 0)
+    (defstruct box (f nil :type (function ((unsigned-byte 8)))))
+    (declaim (inline outer small))
+    (defun small (n) (declare (type (unsigned-byte 8) n)) (setq *n* n) (+ n 1))
+    (defun outer (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (make-box :f f))
+    (defun main ()
+      (let ((b (outer #'small)))
+        (funcall (box-f b) 7)
+        *n*)))
+   7))

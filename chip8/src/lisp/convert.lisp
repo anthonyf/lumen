@@ -420,11 +420,8 @@ once. It takes none that can be left out or are given by name."
                     ;; declared to have.
                     (let ((node (convert (list 'function given)))
                           (declared (cdr (assoc name *function-types*))))
-                      ;; One declared to give nothing may be one that
-                      ;; gives something: it is kept, here, as one that
-                      ;; gives nothing.
                       (when declared
-                        (unify declared (node-type node) name))
+                        (hold-value-to-type node declared name))
                       node))
                    ((function-name-p given)
                     (refuse 'not-built name
@@ -1170,6 +1167,30 @@ NIL if nothing."
              ;; one thing that is passed along.
              (values (gethash declared (program-inherited *program*)))
              (third type)))))
+
+(defun hold-value-to-type (node declared name)
+  "Hold NODE, a function kept as a value that the parameter NAME was given,
+to the type the parameter is DECLARED to have: it takes what that says, and
+gives what that says, or what was said where it came from. Whether it is
+kept as one that gives nothing is still for where it is put to say."
+  (let ((wanted (prune declared))
+        (found (node-type node)))
+    (if (and (consp wanted) (eq (first wanted) :function))
+        (let ((held (result-held declared))
+              (gives (third found)))
+          (unify (list :function (second wanted) :void)
+                 (list :function (second found) :void)
+                 name)
+          (when held
+            (if (and (gives-tvar-p gives) (null (tvar-link gives)))
+                (dolist (each (tvar-gives gives)) (unify held each name))
+                (unify held gives name)))
+          ;; One declared to give nothing is kept as one that gives
+          ;; nothing. One declared to give something may yet be put where
+          ;; nothing is given back.
+          (when (eq (prune (third wanted)) :void)
+            (unify (third wanted) gives name)))
+        (unify declared found name))))
 
 (defun check-value-wanted (name declared context form)
   "Refuse FORM if the value is wanted of NAME, which is DECLARED to give
