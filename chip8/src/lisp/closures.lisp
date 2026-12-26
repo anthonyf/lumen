@@ -45,7 +45,8 @@
         (dolist (var vars)
           (when (eq (var-ownership var) :owned)
             (not-built
-             form "Functions that keep what they are given, kept as values, are")))
+             form
+             "Functions that keep what they are given, kept as values, are")))
         ;; The body sees its parameters by name, and nothing else of where
         ;; it is written but what it captures.
         (let ((body (let ((*fn* fn)
@@ -274,6 +275,12 @@ the tags or the blocks that were in scope where a closure was written."
 ;;; from the block. What is asked this of is a closure, so where it is
 ;;; kept is wide.
 (define-special "%CLOSURE-NUMBER" (form context)
+  ;; The compiler writes it with a symbol of no package, which a program
+  ;; that is read can't have.
+  (when (symbol-package (first form))
+    (refuse 'malformed-form form
+            "~A is the compiler's own, and can't be written in a program."
+            (first form)))
   (with-parts (closure) ((rest form) form)
     (let* ((node (convert closure))
            (type (prune (node-type node))))
@@ -353,18 +360,28 @@ not in ROOT."
                          (some #'mentions-p thing)))))
        (mentions-p (assembly-forms node))))))
 
+(defun assigns-outside-p (node var)
+  "Whether NODE itself gives VAR a new value, or may: assembly that names
+it is taken to. The step of a loop is none: see STEP-SETQ."
+  (and (or (assembly-p node)
+           (and (assignment-p node)
+                (not (and (consp (node-form node))
+                          (symbolp (first (node-form node)))
+                          (null (symbol-package (first (node-form node))))))))
+       (uses-p node var)))
+
 (defun used-in-p (node var)
   "Whether NODE or anything in it reads VAR or gives it a new value."
   (or (uses-p node var)
       (some (lambda (child) (used-in-p child var)) (all-children node))))
 
-(defun used-after-p (made var root)
+(defun used-after-p (made var root &optional (uses-p #'uses-p))
   "Whether VAR is used, in ROOT, by anything that can run after the node
-MADE has."
+MADE has. USES-P says whether a node uses a variable."
   (let ((done nil))
     (labels ((scan (node)
                (cond ((eq node made) (setf done t))
-                     ((and done (uses-p node var))
+                     ((and done (funcall uses-p node var))
                       (return-from used-after-p t))
                      ((and (conditional-p node) (not done))
                       (scan (conditional-test node))
@@ -428,8 +445,20 @@ it is made, or that another closure captures too."
                    one of them changes it. Each closure has its own copy of ~
                    ~A, so the others would not see the change: a variable ~
                    that closures share is not built yet. Keep the number in ~
-                   a structure that each closure is lent."
+                   a global variable, which every closure reaches by name."
                   name name :about name))
+        ;; The other way round is the same mistake: what is outside gives
+        ;; the variable a new value, which the closure's copy never gets.
+        (when (and (not (captured-changed captured))
+                   (used-after-p node var root #'assigns-outside-p))
+          (refuse 'changed-capture (closure-form closure)
+                  "This LAMBDA, which is kept, uses ~A, and ~A is given a ~
+                   new value after it. The closure has its own copy of ~A ~
+                   from where it was made, so it would not see the new ~
+                   value. Make the closure once ~A has the value it is to ~
+                   use, or keep the number in a global variable, which a ~
+                   closure reaches by name."
+                  name name name name :about name))
         (when (captured-changed captured)
           (let ((again (made-again-p path var)))
             (when (or again (used-after-p node var root))
@@ -440,8 +469,8 @@ it is made, or that another closure captures too."
                        closure, and ~:[~A is used out there afterwards~;the ~
                        loop comes back to make the closure again from ~A as ~
                        it was~]. Give the number back as the function's ~
-                       result, or keep it in a structure that the closure ~
-                       is lent."
+                       result, or keep it in a global variable, which a ~
+                       closure reaches by name."
                       name name again name :about name))))))))
 
 (defun check-closure (closure)

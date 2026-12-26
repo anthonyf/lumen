@@ -48,6 +48,15 @@
   (let ((top (gensym "TOP")))
     `(block nil (tagbody ,top ,@body (go ,top)))))
 
+;;; A loop steps its variables with a SETQ of no package, which a program
+;;; can't write. Common Lisp leaves open whether each time round has a new
+;;; variable, and here a closure made in the loop has the one of its own
+;;; time round: so the step is no new value given after the closure was
+;;; made. See CHECK-CHANGED-CAPTURES.
+(defun step-setq (&rest pairs)
+  "The form that steps a loop's variables: a SETQ of PAIRS."
+  (cons (make-symbol "SETQ") pairs))
+
 (define-macro dotimes ((variable count &optional result) &body body)
   (let ((top (gensym "TOP")) (limit (gensym "LIMIT")))
     (multiple-value-bind (declarations body) (parse-body body)
@@ -59,7 +68,7 @@
               ,top
               (when (< ,variable ,(if (integerp count) count limit))
                 ,@body
-                (setq ,variable (+ ,variable 1))
+                ,(step-setq variable `(+ ,variable 1))
                 (go ,top)))
            ,result)))))
 
@@ -92,12 +101,14 @@
                                    when (and (consp each) (cddr each))
                                      collect (list (first each) (third each)))))
                   (cond ((null steps) nil)
-                        ((null (rest steps)) `((setq ,@(first steps))))
+                        ((null (rest steps)) (list (apply #'step-setq (first steps))))
                         (t (let ((new (mapcar (lambda (step) (declare (ignore step)) (gensym "NEW"))
                                               steps)))
                              `((let ,(mapcar (lambda (name step) (list name (second step)))
                                              new steps)
-                                 (setq ,@(mapcan (lambda (name step) (list (first step) name))
+                                 ,(apply #'step-setq
+                                         (mapcan (lambda (name step)
+                                                   (list (first step) name))
                                                  new steps))))))))
               (go ,top)))
          ,@result))))

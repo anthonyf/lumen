@@ -296,14 +296,26 @@
         (funcall f)
         (funcall f))))
    15)
-  ("a closure captures a number as it is where the LAMBDA is written"
+  ("a closure captures a number given its value before the LAMBDA"
    ((defun k (&key f n)
       (declare (type (function () (unsigned-byte 8)) f))
       (+ n (funcall f)))
     (defun main ()
       (let ((n 1))
-        (k :f (lambda () n) :n (setq n 5)))))
+        (setq n 5)
+        (k :f (lambda () n) :n 1))))
    6)
+  ("a closure lent in a loop has the loop's number of each time round"
+   ((defun app (f)
+      (declare (type (function () (unsigned-byte 8)) f))
+      (funcall f))
+    (defun main ()
+      (let ((sum 0))
+        (dotimes (i 4) (setq sum (+ sum (app (lambda () i)))))
+        (do ((j 10 (+ j 1))) ((= j 12))
+          (setq sum (+ sum (app (lambda () j)))))
+        sum)))
+   27)
   ("a captured number changed where the variable is not used afterwards"
    ((defun keep (f)
       (declare (type (function () (unsigned-byte 8)) f))
@@ -697,4 +709,29 @@
    xo-lisp:malformed-form top "outside the LAMBDA")
   ("what makes a closure, written in a program"
    (%captured 3)
+   xo-lisp:malformed-form nil "the compiler's own"))
+
+;;; The other way round is the same mistake: the closure has copied the
+;;; number, and would not see a value the variable is given afterwards.
+(define-refusal-tests
+  ("a captured number given a new value after the LAMBDA"
+   (let ((k 5))
+     (let ((f (lambda (x) (+ x k))))
+       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+       (setq k 30)
+       (funcall f 1)))
+   xo-lisp:changed-capture k "given a new value after it")
+  ("a captured number given a new value by a later argument"
+   ((defun k (&key f n)
+      (declare (type (function () (unsigned-byte 8)) f))
+      (+ n (funcall f)))
+    (defun main ()
+      (let ((n 1))
+        (k :f (lambda () n) :n (setq n 5)))))
+   xo-lisp:changed-capture n "given a new value after it")
+  ("what the compiler reads a closure's number with can't be written"
+   ((defun which (f)
+      (declare (type (function () (unsigned-byte 8)) f))
+      (%closure-number f))
+    (defun main () (which nil)))
    xo-lisp:malformed-form nil "the compiler's own"))
