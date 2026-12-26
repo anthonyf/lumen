@@ -316,6 +316,8 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
              (t (fail))))
       (:nil
        (cond ((tvar-p type)
+              ;; NIL is no number, whichever of the two is met first.
+              (when (eq :int (tvar-kind type)) (fail))
               (when (null (tvar-kind type)) (setf (tvar-kind type) :nil)))
              ((member type '(:boolean :void)))
              ((and (consp type)
