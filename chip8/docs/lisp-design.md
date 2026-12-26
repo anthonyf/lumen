@@ -1990,6 +1990,13 @@ program's, and it is listed here until it is lifted, with what it is
 refused for and what would lift it. A refusal that is added goes on this
 list, or it is of a program that is wrong.
 
+**Decided.** The situations the checkers of types and of ownership meet
+are kept as a catalogue of small programs, `tests/lisp/catalog.lisp`:
+each is accepted, or refused because it has to be, or refused though it
+need not be, with why. What an entry says Common Lisp gives is checked by
+running it as Common Lisp. A situation that a review finds goes there.
+`(xo-lisp/tests:catalog)` prints it.
+
 A closure copies the numbers it captures, and a copy and the variable can
 come apart. Every program refused with `changed-capture` is right in
 Common Lisp. Where the closure can't outlast the function that made it,
