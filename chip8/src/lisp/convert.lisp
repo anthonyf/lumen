@@ -9,7 +9,12 @@
   (flet ((bad () (refuse 'malformed-form form "~S is not a type." spec)))
     (cond ((null spec) (bad))
           ((symbolp spec)
-           (cond ((named-p spec "BOOLEAN") :boolean)
+           (cond ((gethash spec (program-structs *program*))
+                  ;; A structure of the program's own, by this very name,
+                  ;; comes before a type of the language with that name
+                  ;; in another package.
+                  (list :struct spec))
+                 ((named-p spec "BOOLEAN") :boolean)
                  ((named-p spec "LIST") (list :list (make-tvar)))
                  ((known (program-structs *program*) spec)
                   (list :struct (struct-info-name

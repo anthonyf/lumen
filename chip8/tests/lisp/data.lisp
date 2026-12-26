@@ -125,3 +125,57 @@
         (array-length (cells))
         (+ n (* 100 *calls*)))))
    212))
+
+;;; --- Names of Lisp's own, shadowed ---------------------------------------
+;;;
+;;; A program in a package that shadows a name of Lisp's own has a name of
+;;; its own there, and can call a structure, a function or a variable that.
+;;; The word of the language is still there, by its name in COMMON-LISP.
+
+(defpackage #:xo-lisp/tests/own
+  (:use #:cl)
+  (:shadow #:pop #:list #:first #:if))
+
+(define-run-tests
+  ("a structure called by a shadowed name of Lisp's own"
+   ((defstruct xo-lisp/tests/own::pop (x 3 :type (unsigned-byte 8)))
+    (defun main ()
+      (xo-lisp/tests/own::pop-x (xo-lisp/tests/own::make-pop :x 5))))
+   5)
+  ("a structure called POP, and Lisp's POP beside it"
+   ((defstruct xo-lisp/tests/own::pop (x 3 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((l (list 1 2 3))
+            (p (xo-lisp/tests/own::make-pop :x 5)))
+        (+ (pop l) (pop l) (xo-lisp/tests/own::pop-x p)))))
+   8)
+  ("a structure called LIST, as a type beside Lisp's LIST"
+   ((defstruct xo-lisp/tests/own::list (x 3 :type (unsigned-byte 8)))
+    (defstruct box
+      (items nil :type (list (unsigned-byte 8)))
+      (one (xo-lisp/tests/own::make-list) :type xo-lisp/tests/own::list))
+    (defun main ()
+      (let ((b (make-box :items (list 1 2))))
+        (+ (first (box-items b)) (xo-lisp/tests/own::list-x (box-one b))))))
+   4)
+  ("a function called by a shadowed name, and Lisp's beside it"
+   ((defun xo-lisp/tests/own::pop (n) (+ n 10))
+    (defun xo-lisp/tests/own::first (n) (+ n 20))
+    (defun main ()
+      (let ((l (list 1 2 3)))
+        (+ (pop l) (first l) (xo-lisp/tests/own::pop 1) (xo-lisp/tests/own::first 1)))))
+   35)
+  ("a function called by the shadowed name of a form of the language"
+   ((defun xo-lisp/tests/own::if (a b c) (+ a b c))
+    (defun main () (+ (if (> 2 1) 1 2) (xo-lisp/tests/own::if 1 2 3))))
+   7)
+  ("a variable called by a shadowed name of Lisp's own"
+   ((defvar xo-lisp/tests/own::pop 4)
+    (defun main ()
+      (let ((l (list 1 2)))
+        (+ (pop l) xo-lisp/tests/own::pop))))
+   5)
+  ("a function called by a shadowed name, kept as a value"
+   ((defun xo-lisp/tests/own::pop (n) (declare (type (unsigned-byte 8) n)) (+ n 10))
+    (defun main () (funcall #'xo-lisp/tests/own::pop 1)))
+   11))

@@ -25,10 +25,12 @@ own, nor the keywords, nor none at all."
     ;; is from: so that has to be somewhere a program can put names.
     (unless (program-package-p (symbol-package name))
       (refuse 'malformed-form form
-              "A structure can't be called ~S: ~[that is a name of Lisp's ~
+              "A structure can't be called ~A: ~[that is a name of Lisp's ~
                own~;a keyword is not a name~;it is a name in no package~]. Call ~
                it something else."
-              name
+              ;; Written out, so that a keyword is not taken for one that
+              ;; says something more of the refusal.
+              (prin1-to-string name)
               (cond ((null (symbol-package name)) 2)
                     ((eq (symbol-package name) (find-package '#:keyword)) 1)
                     (t 0))))
