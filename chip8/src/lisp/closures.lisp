@@ -275,9 +275,7 @@ the tags or the blocks that were in scope where a closure was written."
 ;;; from the block. What is asked this of is a closure, so where it is
 ;;; kept is wide.
 (define-special "%CLOSURE-NUMBER" (form context)
-  ;; The compiler writes it with a symbol of no package, which a program
-  ;; that is read can't have.
-  (when (symbol-package (first form))
+  (unless (eq (first form) *closure-number*)
     (refuse 'malformed-form form
             "~A is the compiler's own, and can't be written in a program."
             (first form)))
@@ -362,13 +360,17 @@ not in ROOT."
 
 (defun assigns-outside-p (node var)
   "Whether NODE itself gives VAR a new value, or may: assembly that names
-it is taken to. The step of a loop is none: see STEP-SETQ."
+it is taken to. The step of a DOTIMES is none: see *STEP*."
   (and (or (assembly-p node)
            (and (assignment-p node)
                 (not (and (consp (node-form node))
-                          (symbolp (first (node-form node)))
-                          (null (symbol-package (first (node-form node))))))))
+                          (eq (first (node-form node)) *step*)))))
        (uses-p node var)))
+
+(defun assigned-round-p (path var)
+  "Whether the node that PATH leads to is in what gives VAR a new value:
+the value is worked out first, with the node, and then put in VAR."
+  (some (lambda (node) (assigns-outside-p node var)) (butlast path)))
 
 (defun used-in-p (node var)
   "Whether NODE or anything in it reads VAR or gives it a new value."
@@ -450,7 +452,8 @@ it is made, or that another closure captures too."
         ;; The other way round is the same mistake: what is outside gives
         ;; the variable a new value, which the closure's copy never gets.
         (when (and (not (captured-changed captured))
-                   (used-after-p node var root #'assigns-outside-p))
+                   (or (assigned-round-p path var)
+                       (used-after-p node var root #'assigns-outside-p)))
           (refuse 'changed-capture (closure-form closure)
                   "This LAMBDA, which is kept, uses ~A, and ~A is given a ~
                    new value after it. The closure has its own copy of ~A ~
@@ -461,7 +464,8 @@ it is made, or that another closure captures too."
                   name name name name :about name))
         (when (captured-changed captured)
           (let ((again (made-again-p path var)))
-            (when (or again (used-after-p node var root))
+            (when (or again (assigned-round-p path var)
+                      (used-after-p node var root))
               (refuse 'changed-capture (captured-changed captured)
                       "This changes ~A in a LAMBDA that is kept. The closure ~
                        has its own copy of ~A from where it was made, so ~
