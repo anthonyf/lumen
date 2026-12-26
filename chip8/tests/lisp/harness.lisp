@@ -12,7 +12,7 @@
 (defpackage #:xo-lisp/tests
   (:use #:cl)
   (:import-from #:xo-lisp #:move #:asm #:owned #:mutable)
-  (:export #:run-tests #:record-roms))
+  (:export #:run-tests #:record-roms #:catalog))
 (in-package #:xo-lisp/tests)
 
 ;;; --- Tests, and what they report ----------------------------------------
@@ -424,3 +424,132 @@ that; and if SAYS is, one whose message has that in it."
              collect `(define-test ,name
                         (refused (as-program ',program) ',class
                                  :about ',about :says ,says)))))
+
+;;; --- The catalogue of what the checkers accept and refuse ---------------
+;;;
+;;; Each entry is one situation, as a small program, with what becomes of
+;;; it and why. An entry that is accepted, or refused though it is right,
+;;; says what Common Lisp gives, and that is not taken on trust: the
+;;; program is run here too, as Common Lisp, and must give it.
+
+(defvar *catalog* '()
+  "The entries, last first: (section name program outcome), where OUTCOME
+is the entry's list of keys.")
+
+(defun as-common-lisp (forms)
+  "What MAIN gives when FORMS are run as Common Lisp, in a package of
+their own so that nothing here is defined again. MOVE gives its argument,
+and what is declared of owning is passed over."
+  (let ((package (make-package (gensym "CATALOG") :use '(#:cl)))
+        (ours (find-package '#:xo-lisp/tests)))
+    (unwind-protect
+         (labels ((copy (thing)
+                    (cond ((consp thing) (cons (copy (car thing)) (copy (cdr thing))))
+                          ((and (symbolp thing)
+                                (or (eq (symbol-package thing) ours)
+                                    (member thing '(move owned mutable))))
+                           (intern (symbol-name thing) package))
+                          (t thing))))
+           (let ((*package* package)
+                 (*error-output* (make-broadcast-stream))
+                 (*standard-output* (make-broadcast-stream)))
+             (handler-bind ((warning #'muffle-warning))
+               (eval `(progn
+                        (declaim (declaration ,(intern "OWNED" package)
+                                              ,(intern "MUTABLE" package)))
+                        (defmacro ,(intern "MOVE" package) (thing) thing)
+                        ,@(copy forms)
+                        (,(intern "MAIN" package)))))))
+      (delete-package package))))
+
+(defun catalogued (forms &key (gives nil gives-p) refused about says
+                              (right nil right-p) only-here
+                              (lisp-gives nil mistaken-p)
+                         &allow-other-keys)
+  "Whether FORMS come to what their entry says: see DEFINE-CATALOG."
+  (flet ((same-in-common-lisp (value)
+           (or only-here
+               (let ((theirs (handler-case (as-common-lisp forms)
+                               (error (condition)
+                                 (list :error (princ-to-string condition))))))
+                 (or (eql theirs value)
+                     (return-from catalogued
+                       (values nil (format nil "The entry says Common Lisp ~
+                                                gives ~S, and it gives ~S."
+                                           value theirs))))))))
+    (cond (refused
+           (when right-p (same-in-common-lisp right))
+           (refused forms refused :about about :says says))
+          (gives-p
+           (same-in-common-lisp (if mistaken-p lisp-gives gives))
+           (let ((value (run-program forms)))
+             (values (eql value gives)
+                     (format nil "It gave ~S, and ~S was expected." value gives))))
+          (t (values nil "The entry says neither :GIVES nor :REFUSED.")))))
+
+(defmacro define-catalog (section &body entries)
+  "Each of ENTRIES is (name program . keys), a situation of SECTION.
+PROGRAM is as for DEFINE-RUN-TESTS. The keys say what becomes of it:
+
+  :gives VALUE       it is accepted, and gives VALUE, as Common Lisp does.
+    :lisp-gives V    but Common Lisp gives V: a mistake of the compiler's,
+                     kept here until it is put right, when the entry
+                     fails and is written again.
+  :refused CLASS     it is refused with a condition of CLASS; :about and
+                     :says as for DEFINE-REFUSAL-TESTS. Then one of
+    :unsafe WHY      it has to be: run, it would read or free what is gone.
+    :wrong WHY       it is wrong in Common Lisp too.
+    :right VALUE     it need not be: nothing would go wrong, and Common
+                     Lisp gives VALUE. :lifts says what would accept it.
+  :only-here T       it is not run as Common Lisp, which has no such form.
+
+An entry that says what Common Lisp gives is run as Common Lisp too."
+  `(progn
+     ,@(loop for (name program . keys) in entries
+             do (unless (or (getf keys :gives) (member :gives keys)
+                            (and (getf keys :refused)
+                                 (or (getf keys :unsafe) (getf keys :wrong)
+                                     (member :right keys))))
+                  (error "The entry ~S says neither what it gives nor why ~
+                          it is refused." name))
+             collect `(progn
+                        (setf *catalog*
+                              (cons (list ,section ,name ',program ',keys)
+                                    (remove ,name *catalog*
+                                            :key #'second :test #'string=)))
+                        (define-test ,(format nil "~A: ~A" section name)
+                          (catalogued (as-program ',program)
+                                      ,@(loop for (key value) on keys by #'cddr
+                                              append (list key `',value))))))))
+
+(defun catalog (&optional (stream *standard-output*))
+  "Print the catalogue: each section, and under it what is accepted, what
+has to be refused, and what is refused that need not be."
+  (let ((sections '()))
+    (dolist (entry (reverse *catalog*))
+      (pushnew (first entry) sections :test #'string=))
+    (dolist (section (reverse sections))
+      (format stream "~&~%## ~A~%" section)
+      (loop for (title . test)
+              in (list (cons "Accepted"
+                             (lambda (keys) (and (member :gives keys)
+                                                 (not (member :lisp-gives keys)))))
+                       (cons "Accepted, and wrong: to be put right"
+                             (lambda (keys) (member :lisp-gives keys)))
+                       (cons "Refused, and has to be"
+                             (lambda (keys) (or (getf keys :unsafe) (getf keys :wrong))))
+                       (cons "Refused, and need not be"
+                             (lambda (keys) (member :right keys))))
+            for entries = (remove-if-not
+                           (lambda (entry)
+                             (and (string= section (first entry))
+                                  (funcall test (fourth entry))))
+                           (reverse *catalog*))
+            do (when entries
+                 (format stream "~%**~A**~%~%" title)
+                 (loop for (nil name nil keys) in entries
+                       do (format stream "- ~A~@[: ~A~]~@[ (what would lift it: ~A)~]~%"
+                                  name
+                                  (or (getf keys :unsafe) (getf keys :wrong))
+                                  (getf keys :lifts))))))
+    (values)))
