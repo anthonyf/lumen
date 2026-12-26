@@ -1272,7 +1272,7 @@ ROM is made, and one that can't is none the worse."
                       (choose kept)
                       ;; The number is read from the block once.
                       `(,(make-symbol "LET")
-                        ((,number (,(make-symbol "%CLOSURE-NUMBER")
+                        ((,number (,*closure-number*
                                    ,(var-name which))))
                         ,(choose kept))))))))
 

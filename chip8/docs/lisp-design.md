@@ -1967,9 +1967,10 @@ test is adding a line:
 - **Saying which places were made wide**, for whoever asks.
 - **A variable given a new value in a loop that makes a closure of it.**
   A new value given after the `lambda`, as the definition is read, is
-  refused. One given earlier in a loop's body, the next time round, is
-  not: a closure kept from the time round before goes on with the number
-  it copied, where Common Lisp would see the new one.
+  refused. One given earlier in a loop's body, the next time round, or
+  anywhere else a `go` comes back to, is not: a closure kept from before
+  goes on with the number it copied, where Common Lisp would see the new
+  one.
 - **Going from a refusal found later to its place.** A mistake in an
   earlier definition that only shows once a later one is written is reported
   at the later one, and names the earlier definition and its file, but not
@@ -2101,9 +2102,12 @@ These were settled in the building, and none has been agreed:
   - *A captured number given a new value outside* after the `lambda` is
     refused in the same way, which the design did not ask for: without it
     a closure that only reads would quietly go on with the old number. The
-    step of `dotimes` and of `do` is not counted. Common Lisp leaves open
-    whether each time round has a variable of its own, and here a closure
-    made in the loop has the number of its own time round.
+    step of `dotimes` is not counted. Common Lisp leaves open whether each
+    time round of a `dotimes` has a variable of its own, and here a closure
+    made in the loop has the number of its own time round; where a Common
+    Lisp has one variable for the whole loop, a closure kept past its time
+    round gives another answer there. The variables of a `do` are bound
+    once, so its steps are counted.
   - A closure given to a function where it is written is owned by a
     variable of the compiler's for the call, and freed after it.
   - A closure can be in a list. It can't be in an array, which holds
