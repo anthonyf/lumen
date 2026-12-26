@@ -142,6 +142,15 @@ string before the forms is taken for documentation and dropped."
           (fn-optional fn) (nreverse (fn-optional fn))
           (fn-key fn) (nreverse (fn-key fn)))))
 
+(defun as-given (form)
+  "FORM without what it is held to, for what a function of the language
+reads as it is written: a type, or a size. If it is held to a type, that
+it is of that type is checked first."
+  (cond ((and (consp form) (eq (first form) *held*))
+         (convert form)
+         (third form))
+        (t form)))
+
 (defun at-rest-p (form)
   "Whether FORM is the same whenever it is worked out: a name or a number,
 or the MOVE of a name."
@@ -1344,6 +1353,9 @@ refused unless that is a function."
 
 (define-special-function "COERCE" (form context)
   (with-parts (value type) ((rest form) form)
+    ;; The type is read as written, and is no value to hold to anything.
+    (when (and (consp type) (eq (first type) *held*))
+      (setf type (third type)))
     (unless (and (consp type) (named-p (first type) "QUOTE"))
       (refuse 'malformed-form form "COERCE takes a type that is quoted."))
     (let ((node (convert value))
