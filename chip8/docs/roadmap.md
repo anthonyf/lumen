@@ -249,6 +249,49 @@ thought through:
 - **Tests** of each: a type in a constant, in a variable and through an
   inline function, and each refusal.
 
+## A game that shows the heap
+
+Snake is the one example, and it does use the heap with no word of
+freeing: a segment is made each move and the last is cut off. But it has
+one list of one kind of thing, and nothing in it is handed from one owner
+to another. A second example is wanted where that is the point: the ease
+of making and letting go of things as a game runs, which is what other
+languages for this machine leave to tables of a fixed size kept by hand.
+
+It is to be a small game of surviving, of the kind where the player only
+moves and everything else happens by itself:
+
+- **The player** moves, and does nothing else.
+- **Abilities** fire by themselves, each when its time has come round
+  again. Which ones the player has is shown on or beside the player.
+- **Enemies** come in from off the screen. Some run at the player and some
+  shoot. A dot of a colour for each kind is enough.
+- **Coins** are left where an enemy is killed, and are picked up by
+  walking over them.
+- **Levels.** At so many coins the game stops and offers three things to
+  choose one of: a new ability, or one the player has made stronger.
+
+What it should show of the language: enemies, shots and coins are each a
+list of structures that grows and shrinks all the time; an enemy that is
+killed is taken out of the middle of its list and a coin is made in its
+place; a shot is made by one thing and ends in another; and none of it is
+freed by hand. Where the checker refuses a first try at any of this, the
+try and the message belong in the comments.
+
+What is to be thought through:
+
+- **Room.** Code has to fit below 4K. The game is to be built a piece at
+  a time, moving and enemies and one ability first, with the size looked
+  at after each, and the levels last if there is room.
+- **How many things at once.** Every sprite is drawn by turning pixels
+  over, so many things moving flicker and take time. The number of
+  enemies and shots at once needs a limit, found by trying.
+- **Taking one out of the middle of a list**, and going on along the
+  list, is the shape the checker is strictest about. If it can't be
+  written plainly, that is something to fix in the language first.
+- **What the language lacks for it** is to be found by writing it, and
+  each lack made a change of its own.
+
 ## A repository of its own
 
 XO-Lisp and the emulator are in Lumen's repository, under `chip8/`, and
