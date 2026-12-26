@@ -225,9 +225,10 @@ MAIN goes round."
                    `(k ,@(loop for name in order
                                collect (cdr (assoc name arguments))))))
          (keep (one-of '(55 30 10)))
-         (reads (remove-if-not (lambda (read) (declare (ignore read)) (chance keep))
-                               (append (when *outside-p* *reads-outside*)
-                                       *reads-inside*)))
+         ;; One at a time and in order: which is kept is by chance.
+         (reads (loop for read in (append (when *outside-p* *reads-outside*)
+                                          *reads-inside*)
+                      when (chance keep) collect read))
          (p-from (if (and *outside-p* (chance 40))
                      (one-of '(*g* (cdr *g*) (bag-items bg)))
                      (one-of '(xs (cdr xs) ys xs (cdr (cdr xs))))))
@@ -306,28 +307,32 @@ stopped in a way that neither is meant to."
 (defun check (number)
   "What became of program NUMBER: :RAN, :REFUSED, :UNKNOWN if it ran and
 what it should give can't be worked out, or :BROKE, :WRONG or :LEAKED, with
-what to say of it."
+what to say of it. It is run going round once and going round three times,
+and each has to give what it gives as Common Lisp."
   (let ((forms (program number))
         (xo-lisp/tests::*test* nil))
-    (multiple-value-bind (value used) (run forms 1)
-      (case value
-        (:refused :refused)
-        (:broke (values :broke used))
-        (t (let ((expected (expected (subst 1 'rounds forms))))
-             (multiple-value-bind (again more) (run forms 3)
-               (cond ((eq again :refused) :refused)
-                     ((eq again :broke) (values :broke more))
-                     ((eq expected :unknown) :unknown)
-                     ((/= value expected)
-                      (values :wrong (format nil "It gave ~D, and as Common ~
-                                                  Lisp it gives ~D."
-                                             value expected)))
-                     ((/= used more)
-                      (values :leaked (format nil "It used ~D bytes of heap ~
-                                                   going round once, and ~D ~
-                                                   going round three times."
-                                              used more)))
-                     (t :ran)))))))))
+    (multiple-value-bind (once used) (run forms 1)
+      (multiple-value-bind (thrice more) (if (numberp once) (run forms 3) once)
+        (flet ((wrong (value rounds)
+                 (let ((expected (expected (subst rounds 'rounds forms))))
+                   (and (numberp expected)
+                        (/= value expected)
+                        (format nil "Going round ~D time~:P it gave ~D, and ~
+                                     as Common Lisp it gives ~D."
+                                rounds value expected)))))
+          (cond ((or (eq once :refused) (eq thrice :refused)) :refused)
+                ((eq once :broke) (values :broke used))
+                ((eq thrice :broke) (values :broke more))
+                ((wrong once 1) (values :wrong (wrong once 1)))
+                ((wrong thrice 3) (values :wrong (wrong thrice 3)))
+                ;; A leak shows whether or not the value could be judged.
+                ((/= used more)
+                 (values :leaked (format nil "It used ~D bytes of heap going ~
+                                              round once, and ~D going round ~
+                                              three times."
+                                         used more)))
+                ((eq (expected (subst 1 'rounds forms)) :unknown) :unknown)
+                (t :ran)))))))
 
 (defun fuzz (&key (from 0) (count 2000))
   "Make COUNT programs, from number FROM, and say what became of them. True
