@@ -4,6 +4,54 @@ What is wanted of the language and has not been started. What the compiler
 does today, and what of the design it leaves out, is at the end of
 [lisp-design.md](lisp-design.md), under "What exists".
 
+## Nothing undefined when a program runs
+
+The aim: a program the compiler takes can go wrong as it runs in one way
+only, by running out of memory, and that stops it where it is. Everything
+else is either refused when the program is compiled, or has one meaning
+that the language gives it. No program can write over itself, read what
+was freed, or be left running as something its source doesn't say.
+
+Much of this holds already. What is freed can't be read again, which is
+what the ownership check is for. Arithmetic wraps within its type. The
+stack of return addresses can't overflow, since a function may call
+itself only where that is a jump. What is left:
+
+- **An index outside its array.** Nothing checks one today, so `aref` and
+  its `setf` reach whatever lies past the array: a wrong index can change
+  any byte of the program. This is the largest gap. To be decided is what
+  such an index does:
+  - *Stop the program*, as running out of memory does. It says the most
+    to someone looking for the mistake, and costs a comparison and a jump
+    at each use.
+  - *Wrap the index* into the array. For a size that is a power of two it
+    is one instruction, and nothing stops; but the mistake goes unseen.
+  - *Hold it at the last element.* Dearer than wrapping, and no clearer.
+- **A check left out where it isn't needed.** Whichever is chosen, the
+  compiler drops it where it can see the index is inside: a constant
+  index, a `dotimes` up to the array's own length, an index of a type too
+  small to pass the end. A program written with care should pay little.
+- **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
+  write the machine's address 0 today. Reading has to give something
+  that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
+  Lisp), and writing has to be refused where the compiler can see it and
+  to stop or do nothing where it can't.
+- **Dividing by nought.** It gives 0 today, by chance and not by rule.
+  Either that is said to be what it gives, or it stops the program.
+- **What the checker still misses.** A function that moves or frees a
+  global variable while its caller borrows from it. Until that is closed a
+  program can still read what was freed.
+- **`asm`.** A form in assembly can do anything, and is outside the aim: a
+  program that has none is what the promise is made to.
+- **How a program stops.** One place it goes to, as for running out of
+  memory, which leaves in a register what went wrong, so that the
+  emulator and a test can say which it was.
+- **Tests** of each: an index one past the end, and far past it, read and
+  written; the same where the check is left out; `car` and `setf` of `car`
+  of `nil`; a division by nought. The programs made at random
+  (`chip8/lisp/fuzz`) are the check on the whole: one that runs has to
+  give what it gives as Common Lisp.
+
 ## Maps
 
 A map from keys to values, as a hash table is in Common Lisp. The language
