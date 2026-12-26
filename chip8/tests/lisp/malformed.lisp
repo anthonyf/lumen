@@ -16,6 +16,9 @@
   ("a structure named by a keyword"
    ((defstruct :thing (x 0 :type (unsigned-byte 8))) (defun main () 0))
    xo-lisp:malformed-form)
+  ("a structure named by a keyword that a refusal knows"
+   ((defstruct :about (x 0 :type (unsigned-byte 8))) (defun main () 0))
+   xo-lisp:malformed-form nil "can't be called :ABOUT")
   ("a structure named by a name in no package"
    ((defstruct #:thing (x 0 :type (unsigned-byte 8))) (defun main () 0))
    xo-lisp:malformed-form)
