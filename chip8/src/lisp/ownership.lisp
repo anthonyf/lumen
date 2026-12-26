@@ -481,6 +481,11 @@ or from a place where the state was MOVED and SURELY."
                        Do it after the LET of ~A has ended."
                       (var-name var) what (var-name borrower) (var-name borrower)
                       :borrower (var-name borrower) :about (var-name var)))
+            ((get (var-name borrower) 'passed-on)
+             (refuse 'borrow-conflict form
+                     "~A can't be ~A by this argument: another argument of ~
+                      the same call borrows from it."
+                     (var-name var) what :about (var-name var)))
             (t
               (refuse 'borrow-conflict form
                       "~A can't be ~A here, while the value of a block round ~
@@ -679,13 +684,21 @@ function."
                           nothing."
                          (var-name var) (var-name var) (var-name var)
                          :about (var-name var))
-                 (refuse 'borrow-outlives (node-form node)
-                         "This is borrowed~@[ from ~A~], and here it would be ~
-                          kept for longer than the borrow lasts. Only ~
-                          something owned can be kept: a new value, or a ~
-                          variable that is moved."
-                         (let ((root (first (rest kind))))
-                           (and (var-p root) (var-name root)))))))
+                 (let ((root (first (rest kind))))
+                   (if (and (var-p root) (not (symbol-package (var-name root))))
+                       ;; A variable the compiler made, to own what an
+                       ;; argument made, has no name to show.
+                       (refuse 'borrow-outlives (node-form node)
+                               "This is part of what something made here ~
+                                owns, which is freed where this ends, so it ~
+                                can't be the value. Bind what is made to a ~
+                                variable that lasts as long as this is used.")
+                       (refuse 'borrow-outlives (node-form node)
+                               "This is borrowed~@[ from ~A~], and here it ~
+                                would be kept for longer than the borrow ~
+                                lasts. Only something owned can be kept: a ~
+                                new value, or a variable that is moved."
+                               (and (var-p root) (var-name root))))))))
          node))
       (:effect
        (if (eq :fresh (kind-of node))
@@ -1028,12 +1041,22 @@ can't be told whether it was worked out before or after something else."
                                         (primitive-info (primitive-name each)))))))
                    node)))
 
+(defun apart-p (node)
+  "Whether NODE reads nothing that could have been changed: it is quiet and
+names no variable."
+  (and (quiet-p node)
+       (not (contains-p #'reference-p node))))
+
 (defun made-early-p (arguments modes)
   "Whether one of ARGUMENTS makes something that is only lent, and so gets
 a variable of its own bound round the call, where it is worked out before
-the arguments written ahead of it, and it can be told: it is not quiet, or
-one of those ahead of it jumps out, which would leave what it made."
-  (loop for (argument . nil) on arguments
+the arguments written ahead of it, and it can be told. It can if one ahead
+of it is not quiet, unless what is made reads nothing: that one may change
+what this reads, or jump out and leave what this made. And it can if this
+is not quiet itself, and something ahead of it is more than written out:
+giving a variable up is not quiet, since it empties what one ahead of it
+may read."
+  (loop for argument in arguments
         for mode in modes
         for before = '() then (cons previous before)
         for previous = argument
@@ -1043,11 +1066,13 @@ one of those ahead of it jumps out, which would leave what it made."
                      (not (literal-p argument))
                      (not (address-p argument))
                      (not (reference-p argument))
-                     (if (or (moved-p argument) (quiet-p argument))
-                         (some #'jumps-out-p before)
-                         (notevery (lambda (each)
-                                     (or (literal-p each) (address-p each)))
-                                   before)))))
+                     (or (and (notevery #'quiet-p before)
+                              (or (some #'jumps-out-p before)
+                                  (not (apart-p argument))))
+                         (and (not (quiet-p argument))
+                              (notevery (lambda (each)
+                                          (or (literal-p each) (address-p each)))
+                                        before))))))
 
 (defun guard-arguments (arguments modes)
   "The arguments to use for ARGUMENTS, and the variables to bind round what
