@@ -448,9 +448,11 @@ goes, and NIL comes back if there is no MAIN yet."
                   in (reverse (program-rebound *program*))
                 do (guarded
                      (let ((*definition* definition) (*place* place))
-                       (check-rebound var form)
-                       (when nil-p
-                         (check-not-nil var (make-nil-tvar) form)))))
+                       ;; A LET has one of these for the global, and
+                       ;; another if what it gives may be NIL.
+                       (if nil-p
+                           (check-not-nil var (make-nil-tvar) form)
+                           (check-rebound var form)))))
           (let ((left (let ((nothing (coming-to-nothing converted)))
                         (if (or *refusals* (null start))
                             nothing
