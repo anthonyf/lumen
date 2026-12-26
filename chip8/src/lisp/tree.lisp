@@ -225,6 +225,11 @@ a function: (name target vars tags blocks function-values inlining types
 closure). TARGET is the name of a function or a LAMBDA form, and the rest
 is what was in scope where it was written.")
 
+(defvar *left-out-of* nil
+  "What the value being converted is left out of, if it is such a value:
+the function whose parameter has it, or the name of the structure whose
+field does.")
+
 (defvar *closure* nil
   "The CLOSURE of the LAMBDA whose body is being converted, if it is one
 that is kept: what it uses of the function round it, it captures.")

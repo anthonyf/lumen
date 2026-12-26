@@ -1479,6 +1479,14 @@
     (defstruct point (x (+ *g* 1) :type (unsigned-byte 8)))
     (defun main () (let ((x 100)) (+ x (point-x (make-point))))))
    108)
+  ("a closure in a value for a parameter left out, with a variable of its own"
+   ((defun app (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 1))
+    (defun more (n &optional (b (let ((n 5)) (app (lambda (x) (+ x n))))))
+      (+ n b))
+    (defun main () (more 3)))
+   9)
   ("a call for a parameter left out, by name"
    ((defun five () 5)
     (defun k (&key (a (five)) (b 1)) (+ a b))
@@ -1530,7 +1538,24 @@
   ("a value for a field left out, that uses a variable of the caller"
    ((defstruct point (x zz :type (unsigned-byte 8)))
     (defun main () (let ((zz 3)) (point-x (make-point)))))
-   xo-lisp:unknown-name zz "where MAKE-POINT is written")
+   xo-lisp:unknown-name zz "where the structure POINT is written")
+  ("a closure in a value for a parameter left out, that names another"
+   ((defun app (f)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 1))
+    (defun more (n &optional (b (app (lambda (x) (+ x n))))) (+ n b))
+    (defun main () (more 3)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("assembly in a value for a parameter left out, that names another"
+   ((defun more (n &optional (b (progn (asm (ld v0 n)) 1))) (+ n b))
+    (defun main () (more 4)))
+   xo-lisp:not-built n "another parameter of MORE")
+  ("a mistake in a function called from a value that binds the same name"
+   ((declaim (inline helper))
+    (defun helper () (+ a 1))
+    (defun more (a &optional (b (let ((a 2)) (+ a (helper))))) (+ a b))
+    (defun main () (more 3)))
+   xo-lisp:unknown-name nil "There is no variable A.")
   ("what the compiler writes for a parameter left out can't be written"
    (%left-out 1 2 3)
    xo-lisp:malformed-form nil "the compiler's own"))

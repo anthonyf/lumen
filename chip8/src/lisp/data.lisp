@@ -86,8 +86,7 @@ own, nor the keywords, nor none at all."
                                              ;; As for a parameter left
                                              ;; out: it is of where the
                                              ;; structure is written.
-                                             (left-out (first whole)
-                                                       init))))))))))
+                                             (left-out name init))))))))))
         (dolist (field (struct-info-fields info))
           (let ((reader (name-of "~A-~A" name (first field)))
                 (field-name (first field)))
