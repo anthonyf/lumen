@@ -1900,6 +1900,18 @@ test is adding a line:
   a function, or in a field of a structure, and called with `funcall`. A
   field of the type `(function (shape) (unsigned-byte 8))` in the structure
   `shape` holds a function to call with the structure itself.
+- **Closures that capture numbers**, the first of the three steps under
+  "Closures". A `lambda` that is kept, in a variable, a field, a global
+  variable or a list, given to a function that is not inline, or given
+  back, is a function of its own. If it uses a variable of where it was
+  written, the number or boolean in that variable is copied into a block
+  on the heap when the `lambda` is come to, and the value is a pointer to
+  the block. It is owned, lent, moved and freed as a list is, and called
+  with `funcall`. `setq` on what was captured changes the closure's copy,
+  and is refused with `changed-capture` where the variable is used outside
+  afterwards. A `lambda` that captures nothing is a plain function, as
+  `#'name` is, and takes no memory. An inline function that passes on a
+  `lambda` it was given makes a closure of it there.
 - The heap: a free list for each size, the pointer that moves up, and the
   halt when memory runs out, which draws the size that was wanted.
 - Cons cells and lists, structures, arrays of numbers, quoted lists of
@@ -1929,10 +1941,33 @@ test is adding a line:
 
 - **Code kept in high memory and copied down.** A program whose code passes
   4K is refused. Data can lie anywhere.
-- **A `lambda` kept as a value**, and so closures that are stored or
-  returned. A `lambda` can only be given to an inline function. Nor can a
-  function kept as a value be one that takes `&optional` or `&key`, or that
-  keeps what it is given with `owned`.
+- **The rest of closures.** Each of these is refused, and the message
+  says so:
+  - A closure that captures a list, a structure, an array or a function:
+    the second step. Numbers, booleans and sprites are captured.
+  - A plain function, `#'name` or a `lambda` that captures nothing, in a
+    place that a closure can come to: the third step. It is found once the
+    types of the whole program are worked out, so it is refused wherever
+    the two meet: in a variable, a field, the two branches of an `if`, or
+    two calls of one function.
+  - A variable that two closures capture and one of them changes, and a
+    closure that changes its copy in a loop that makes the closure again.
+  - A closure that uses a variable of a `lambda` that is kept and is
+    further out than the one it is written in. Binding the variable in the
+    `lambda` between them is taken.
+  - A closure that uses a function its inline function was given, a
+    captured variable named in an `asm`, and a `return-from` or `go` out
+    of a `lambda` that is kept.
+  - A function kept as a value that takes `&optional` or `&key`, or that
+    keeps what it is given with `owned`, as before.
+- **A closure whose environment is in fixed memory.** A closure that is
+  only lent to a call is made on the heap and freed after the call, like
+  any other.
+- **Saying which places were made wide**, for whoever asks.
+- **A variable that is given a new value outside after a closure copied
+  it** is not refused when the closure only reads it: the closure goes on
+  with the number it copied, where Common Lisp would see the new one. Only
+  a closure that changes its copy is checked.
 - **Going from a refusal found later to its place.** A mistake in an
   earlier definition that only shows once a later one is written is reported
   at the later one, and names the earlier definition and its file, but not
@@ -2026,6 +2061,47 @@ These were settled in the building, and none has been agreed:
     then a call through a value of that type may change it.
   - A variable that holds no function is NIL. Calling it is not checked: it
     calls the function of its type that was kept last.
+- **How closures were built**, where the design left it open:
+  - *The block.* One byte that says which function, with the number a
+    plain function has as a value, and then what was captured, in the
+    order the `lambda` first uses it: a byte for a number of 8 bits or a
+    boolean, two for a number of 16 bits or a sprite.
+  - *How wide a place is.* A type of function has a fourth part that the
+    program never writes and no message shows, which says whether it is a
+    pointer. Each time a type is written it starts unknown, two types that
+    are unified share it, and a `lambda` that captures something makes
+    its own wide. What is still unknown when the types are settled is
+    narrow. So the fields of a structure are laid out when the ROM is
+    made, not when `defstruct` is read. A program with no closure is
+    compiled to the bytes it was.
+  - *The call.* A call through a value is written to the function that
+    picks among plain functions, as before. When every definition is
+    converted, each call whose type turned out wide is turned to a second
+    function for the type, which reads the byte from the block, and calls
+    the `lambda` it names with the pointer as its first argument. A
+    function that picks and that no call is left for is not written.
+  - *Freeing.* The closures of one type are all as big as the biggest of
+    them, as the arrays of one type are of one size, so that a closure is
+    freed by its type alone and no size is kept in the block. A small
+    closure of a type that has a big one wastes the difference.
+  - *What is captured* is found as the body of the `lambda` is converted:
+    a name that is no variable of the `lambda` and is one of where it was
+    written. The body is converted where the `lambda` is come to, as a
+    function of its own, so a `lambda` is kept wherever it is not put in
+    place: as an argument of `funcall` or of an inline function that only
+    calls it.
+  - *The check of a captured number that is changed* looks, from the
+    `lambda`, at what is worked out after it in the definition, to the end
+    of the form that binds the variable: any use of the variable there, a
+    reading or a new value, is refused. The two branches of an `if` are
+    told apart. Where a loop comes back to the `lambda` and the variable
+    was bound outside the loop, it is refused too.
+  - A closure given to a function where it is written is owned by a
+    variable of the compiler's for the call, and freed after it.
+  - A closure can be in a list. It can't be in an array, which holds
+    numbers.
+  - A variable that holds no closure is NIL, and calling it is not
+    checked, as with a plain function.
 - **What an inline function declares of a function it is given holds for
   each call of it.** The function is put in place of the `funcall`, so
   there is nothing to check but the call: its arguments are held to the

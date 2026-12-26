@@ -70,6 +70,8 @@ be, further on.")
    (borrower conflict-borrower))
   (move-missing "An owned parameter is given a value without MOVE.")
   (borrow-outlives "A borrow would outlast what it borrows.")
+  (changed-capture "A closure changes its own copy of a variable that is
+used outside it afterwards.")
   (recursion "A function could be entered while it waits."
    (calls recursion-loop))
   (calls-too-deep "The longest chain of calls is more than the machine holds."

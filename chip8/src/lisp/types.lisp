@@ -11,14 +11,23 @@
 ;;;;   (:ARRAY element size)    an array, by pointer
 ;;;;   (:SPRITE rows planes)    the address of a sprite's bytes
 ;;;;   (:SOUND pitch)           the address of a sound's bytes
-;;;;   (:FUNCTION (argument ...) result)
+;;;;   (:FUNCTION (argument ...) result width)
 ;;;;   a TVAR
+;;;;
+;;;; The WIDTH of a function's type is not written. A function kept as a
+;;;; value is a byte, unless it is a closure, which is a pointer to a block.
+;;;; So a place that holds a function is narrow or wide, and the width says
+;;;; which: a TVAR of the kind :WIDTH, which turns out to be :WIDE if a
+;;;; closure can come to the place, and is narrow if it never does. Two
+;;;; places that one value can be in have the same width, as they have the
+;;;; same type. A type the compiler makes only to compare with has none.
 (in-package #:xo-lisp)
 
 (defstruct (tvar (:constructor %make-tvar))
   link        ; what it has turned out to be, another type
   kind        ; NIL: anything. :INT: some integer. :NIL: the constant NIL.
               ; :GIVES: what a function that is kept as a value gives back.
+              ; :WIDTH: how wide a place that holds a function is.
   (low 0)     ; for :INT, the least and the greatest it has to hold
   (high 0)
   gives)      ; for :GIVES, what each function it may be gives back itself
@@ -27,6 +36,7 @@
 (defun make-integer-tvar (&optional (low 0) (high low))
   (%make-tvar :kind :int :low low :high high))
 (defun make-nil-tvar () (%make-tvar :kind :nil))
+(defun make-width () (%make-tvar :kind :width))
 
 ;;; What a function gives back, where it is kept as a value, is one of two
 ;;; things: what the function gives back, or nothing, if it is kept where a
@@ -66,12 +76,61 @@ they have to give the same."
     (:u16 2 0 65535 (unsigned-byte 16))
     (:s16 2 -32768 32767 (signed-byte 16))))
 
+(defun wide-type-p (type)
+  "Whether TYPE is of a function in a wide place: a pointer to a closure."
+  (let ((type (prune type)))
+    (and (consp type) (eq (first type) :function)
+         (eq (prune (fourth type)) :wide))))
+
+(defun make-wide (type)
+  "Make TYPE, of a function, that of a function in a wide place."
+  (let ((width (prune (fourth type))))
+    (when (tvar-p width) (setf (tvar-link width) :wide))))
+
+(defun unify-widths (a b)
+  "Make A and B, types of functions, as wide as each other. One that has
+no width was made to compare with, and is as wide as whatever it meets."
+  (let ((mine (prune (fourth a))) (theirs (prune (fourth b))))
+    (cond ((or (null mine) (null theirs) (eq mine theirs)))
+          ((tvar-p mine) (setf (tvar-link mine) theirs))
+          ((tvar-p theirs) (setf (tvar-link theirs) mine)))))
+
+(defun with-own-widths (type)
+  "TYPE, with a width of its own for each function in it. What is declared
+of several variables at once says they are of one type, and not that they
+are as wide as each other: only a value that goes from one to the other
+says that."
+  (let ((pruned (prune type)))
+    (if (consp pruned)
+        (case (first pruned)
+          (:function (list :function (mapcar #'with-own-widths (second pruned))
+                           (with-own-widths (third pruned)) (make-width)))
+          (:list (list :list (with-own-widths (second pruned))))
+          (:array (list :array (with-own-widths (second pruned))
+                        (third pruned)))
+          (t type))
+        type)))
+
+(defun same-type-p (a b)
+  "Whether A and B, types with nothing unknown in them, are the same but
+for how wide the functions in them are."
+  (cond ((not (and (consp a) (consp b))) (equal a b))
+        ((and (eq (first a) :function) (eq (first b) :function))
+         (and (= (length (second a)) (length (second b)))
+              (every #'same-type-p (second a) (second b))
+              (same-type-p (third a) (third b))))
+        (t (and (same-type-p (car a) (car b))
+                (same-type-p (cdr a) (cdr b))))))
+
 (defun integer-type-p (type) (and (assoc (prune type) *integers*) t))
 (defun signed-type-p (type) (and (member (prune type) '(:s8 :s16)) t))
 
 (defun resolve (type)
   "TYPE with nothing unknown left in it. What was never settled becomes the
-least that will do: a byte for a number, a boolean for NIL."
+least that will do: a byte for a number, a boolean for NIL. How wide a
+function is, is not settled by asking: it is written :WIDE if it is known
+to be, and left out if not, which is right once the whole program has been
+looked at."
   (let ((type (prune type)))
     (cond ((tvar-p type)
            (setf (tvar-link type)
@@ -88,8 +147,9 @@ least that will do: a byte for a number, a boolean for NIL."
            (case (first type)
              (:list (list :list (resolve (second type))))
              (:array (list :array (resolve (second type)) (third type)))
-             (:function (list :function (mapcar #'resolve (second type))
-                              (resolve (third type))))
+             (:function (list* :function (mapcar #'resolve (second type))
+                               (resolve (third type))
+                               (and (wide-type-p type) '(:wide))))
              (t type)))
           (t type))))
 
@@ -98,8 +158,10 @@ least that will do: a byte for a number, a boolean for NIL."
   (let ((type (resolve type)))
     (cond ((eq type :void) 0)
           ((member type '(:u8 :s8 :boolean)) 1)
-          ;; A function kept as a value is a number that says which.
-          ((and (consp type) (eq (first type) :function)) 1)
+          ;; A function kept as a value is a number that says which, or
+          ;; a pointer to a closure.
+          ((and (consp type) (eq (first type) :function))
+           (if (fourth type) 2 1))
           (t 2))))
 
 (defun settled-type (type &optional as-given-p)
@@ -121,8 +183,9 @@ yet be kept as one that gives nothing counts as giving what it gives."
                 (let ((takes (mapcar (lambda (each) (settled-type each as-given-p))
                                      (second type)))
                       (gives (settled-type (third type) as-given-p)))
+                  ;; How wide it is goes with it, known or not.
                   (and (every #'identity takes) gives
-                       (list :function takes gives)))))))))
+                       (list* :function takes gives (cdddr type))))))))))
 
 (defun pointer-type-p (type)
   (let ((type (prune type)))
@@ -206,7 +269,8 @@ function that takes or gives a function of its own type. It has no end."
               (unless (= (length (second a)) (length (second b)))
                 (type-clash form a b))
               (mapc (lambda (x y) (unify x y form)) (second a) (second b))
-              (unify (third a) (third b) form))))
+              (unify (third a) (third b) form)
+              (unify-widths a b))))
           (t (type-clash form a b)))))
 
 (defun bind-gives (variable type form found-p)
