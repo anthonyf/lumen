@@ -219,6 +219,24 @@ build it:
   in a field of a structure called with that structure, one that owns a
   list and frees it, and each refusal with its message.
 
+## Types that have others within them
+
+**Wanted.** Every type is its own so far: a number, a list of some type,
+a structure, a function, true or false. NIL is let into several of them
+by a rule of its own, and nothing can be "a number or NIL".
+
+A hierarchy of types, as Common Lisp has: `nil` is a list, so that
+`(typep nil 'list)` is true; a number is an integer of some width, and
+all of them are numbers; a structure can include another (`:include`)
+and be given where the other is wanted. With it a place can hold "a
+number or NIL", which is what `(when c 5)`, a parameter left out, and a
+`dolist` that a `return` leaves all are in Common Lisp, and which is
+refused so far.
+
+Not designed. What it costs at run time is the question: NIL and 0 are
+the same byte, so a number or NIL needs something more to tell them
+apart, or numbers that can be NIL are kept in two bytes.
+
 ## Types as values
 
 A type kept in a variable or given to a function, as it can be in Common

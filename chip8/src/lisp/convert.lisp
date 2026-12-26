@@ -889,6 +889,45 @@ the context :EFFECT nothing comes of what its body gives."
 (define-special "PROGN" (form context)
   (convert-body (rest form) context form))
 
+(defun either-value-p (node &optional (seen (list nil)))
+  "Whether the value of NODE comes from an IF that is a number down one
+arm and NIL down the other, here or in a function that NODE's value is
+the value of. SEEN holds the functions looked into."
+  (typecase node
+    (conditional (or (and (member node (program-either *program*)) t)
+                     (either-value-p (conditional-then node) seen)
+                     (either-value-p (conditional-else node) seen)))
+    (series (let ((forms (series-forms node)))
+              (and forms (either-value-p (first (last forms)) seen))))
+    (binding (either-value-p (binding-body node) seen))
+    (call (let* ((fn (call-fn node))
+                 (body (fn-body fn)))
+            (unless (member fn (rest seen))
+              (push fn (rest seen))
+              (and body (either-value-p body seen)))))))
+
+(defun check-main-value (main)
+  "Refuse MAIN, the function the program begins in, if what it gives is a
+number down one path and NIL down another: nothing here can hold both,
+and the program would end with neither."
+  (when (and (fn-body main) (either-value-p (fn-body main)))
+    (refuse 'type-mismatch (fn-name main)
+            "~A gives a number down one path and NIL down another, and ~
+             what a program ends with can't be either yet. End it with a ~
+             form that is always a number, as (if ... 5 0) is."
+            (fn-name main) :about (fn-name main))))
+
+(defun nil-type-p (type)
+  "Whether TYPE is that of NIL and nothing else so far."
+  (let ((type (prune type)))
+    (and (tvar-p type) (eq :nil (tvar-kind type)))))
+
+(defun number-type-p (type)
+  (let ((type (prune type)))
+    (if (tvar-p type)
+        (eq :int (tvar-kind type))
+        (and (assoc type *integers*) t))))
+
 (define-special "IF" (form context)
   (unless (<= 2 (length (rest form)) 3)
     (refuse 'malformed-form form "IF takes a test, a form, and perhaps another."))
@@ -899,6 +938,20 @@ the context :EFFECT nothing comes of what its body gives."
       (cond ((eq context :effect)
              (make-conditional :test test :then then :else else :form form
                                :type :void))
+            ;; A number down one arm and NIL down the other is neither a
+            ;; number nor NIL, and NIL is no number: it can be worked out
+            ;; for what it does, as the last form of a function often is,
+            ;; and not used.
+            ((flet ((none-p (a b)
+                      (and (or (nil-type-p (node-type a))
+                               (eq :void (prune (node-type a))))
+                           (or (number-type-p (node-type b))
+                               (eq :void (prune (node-type b)))))))
+               (or (none-p then else) (none-p else then)))
+             (let ((node (make-conditional :test test :then then :else else
+                                           :form form :type :void)))
+               (push node (program-either *program*))
+               node))
             (t (unify (node-type then) (node-type else) form)
                (make-conditional :test test :then then :else else :form form
                                  :type (node-type then)))))))
@@ -956,16 +1009,37 @@ gives."
 
 (defun tag-p (thing) (or (integerp thing) (and thing (symbolp thing))))
 
+(defun leaves-p (node)
+  "Whether NODE surely goes elsewhere, by GO or RETURN-FROM, and so has
+no value of its own."
+  (typecase node
+    (jump t)
+    (series (let ((forms (series-forms node)))
+              (and forms (leaves-p (first (last forms))))))
+    (conditional (and (leaves-p (conditional-then node))
+                      (leaves-p (conditional-else node))))
+    (binding (leaves-p (binding-body node)))
+    (tags (let ((last (first (last (tags-items node)))))
+            (and (node-p last) (leaves-p last))))))
+
 (define-special "TAGBODY" (form context)
   (let* ((new (loop for item in (rest form)
                     when (tag-p item)
                       collect (cons item (make-label "TAG"))))
-         (*tags* (append new *tags*)))
-    (make-tags :form form :type (make-nil-tvar)
-               :items (loop for item in (rest form)
-                            collect (if (tag-p item)
-                                        (cdr (assoc item new))
-                                        (convert item :effect))))))
+         (*tags* (append new *tags*))
+         (items (loop for item in (rest form)
+                      collect (if (tag-p item)
+                                  (cdr (assoc item new))
+                                  (convert item :effect))))
+         (last (first (last items))))
+    ;; One that ends by going elsewhere never comes to its end, and so
+    ;; is never NIL: a loop that is only left by RETURN has the type of
+    ;; what is returned.
+    (make-tags :form form
+               :type (if (and (node-p last) (leaves-p last))
+                         (make-tvar)
+                         (make-nil-tvar))
+               :items items)))
 
 (define-special "GO" (form context)
   (with-parts (tag) ((rest form) form)
@@ -1057,9 +1131,11 @@ function it is put in place in do not."
                    (convert-body forms context form))))
       (cond ((not (fourth record)) body)
             (t
-             (setf (var-init var) (nil-node form)
+;; Something for the variable to start with, of whatever
+             ;; type the block's value turns out to be: it is always
+             ;; given that value before it is read.
+             (setf (var-init var) (constant 0 (var-type var) form)
                    (var-assigned-p var) t)
-             (unify (var-type var) (node-type (var-init var)) form)
              (let ((value-p (not (eq context :effect))))
                (when value-p (unify (var-type var) (node-type body) form))
                (make-binding

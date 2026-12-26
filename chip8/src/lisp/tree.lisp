@@ -34,6 +34,8 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
+  (either '())                                ; each IF that is a number down
+                                              ; one arm and NIL down the other
   (read-first '())                            ; (binding VAR VAR nodes): see
                                               ; READ-AS-WRITTEN
   (planes-p nil)                              ; whether the second plane is drawn in
