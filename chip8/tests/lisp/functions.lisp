@@ -1653,6 +1653,38 @@
     (defun mk () (lambda (*g*) (+ *g* 1)))
     (defun main () (funcall (mk) 1)))
    xo-lisp:not-built *g*)
+  ("a parameter of a LAMBDA given to a function of the library, with the name of a global"
+   ((defvar *g* 1)
+    (defvar *s* 0)
+    (defun rd () *g*)
+    (defun main () (mapc (lambda (*g*) (setq *s* (+ *s* (rd)))) (list 5 6)) *s*))
+   xo-lisp:not-built *g* "a parameter can't have its name")
+  ("the same, through an inline function of the program"
+   ((defvar *g* 1)
+    (defvar *s* 0)
+    (defun rd () *g*)
+    (declaim (inline each-of))
+    (defun each-of (f xs) (mapc f xs))
+    (defun main () (each-of (lambda (*g*) (setq *s* (+ *s* (rd)))) (list 5 6)) *s*))
+   xo-lisp:not-built *g*)
+  ("a LET of a global in a value for a parameter left out, where the library makes the call"
+   ((defvar *g* 1)
+    (defvar *s* 0)
+    (defun rd () *g*)
+    (defun f (a &optional (b (let ((*g* 3)) (rd)))) (setq *s* (+ *s* a b)))
+    (defun main () (mapc #'f (list 5 6)) *s*))
+   xo-lisp:not-built *g*)
+  ("a LET of a global variable whose name is in no package"
+   ((defvar #1=#:g 1)
+    (defun rd () #1#)
+    (defun main () (let ((#1# 3)) (rd))))
+   xo-lisp:not-built)
+  ("a parameter of an inline function that nothing calls, with the name of a global"
+   ((defvar *g* 10)
+    (declaim (inline dead))
+    (defun dead (*g*) *g*)
+    (defun main () *g*))
+   xo-lisp:not-built *g*)
   ("a LET of a global variable in a LAMBDA given to a function of the library"
    ((defvar *g* 10)
     (defun main ()
@@ -1661,16 +1693,16 @@
 
 (define-run-tests
   ("a variable of the library is its own, whatever the program names"
-   ((defvar item 1)
+   ((defvar xo-lisp::item 1)
     (defvar count 2)
-    (defvar result 3)
-    (defvar each 4)
-    (defvar initial 5)
+    (defvar xo-lisp::result 3)
+    (defvar xo-lisp::each 4)
+    (defvar xo-lisp::initial 5)
     (defun main ()
       (+ (length (mapcar (lambda (x) (+ x 1)) (list 1 2)))
          (reduce (lambda (a b) (+ a b)) (list 1 2 1) 0)
          (count-if (lambda (x) (= x 2)) (list 2 2 3))
-         item count result each initial)))
+         xo-lisp::item count xo-lisp::result xo-lisp::each xo-lisp::initial)))
    23)
   ("a global variable given a value by SETQ, and its old one put back"
    ((defvar *g* 10)
@@ -1680,3 +1712,13 @@
         (setq *g* 3)
         (let ((v (rd))) (setq *g* old) (+ v (rd))))))
    13))
+
+(define-test "an inline function with a parameter named as a global is refused once, however often it is called"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *g* 10)
+                     (declaim (inline f))
+                     (defun f (*g*) *g*)
+                     (defun a () (f 1))
+                     (defun main () (+ (a) (f 2)))))))
+    (values (= 1 (length refusals))
+            (format nil "~{~A~^; ~}" refusals))))

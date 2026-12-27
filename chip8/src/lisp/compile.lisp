@@ -410,6 +410,8 @@ goes, and NIL comes back if there is no MAIN yet."
         (guarded (refuse 'unknown-name nil
                          "There is no function ~A for the program to begin in."
                          main)))
+      (dolist (fn functions)
+        (guarded (check-parameters-not-global fn)))
       ;; Everything the program wrote is converted, so that a mistake in it
       ;; is found whether or not it is called.
       (dolist (fn written)

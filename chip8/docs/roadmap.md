@@ -279,7 +279,7 @@ the variable a value with `setq`, and puts the old one back, or has the
 function that reads it take the value.
 
 Two ways on from here were weighed, and neither is closed off, since no
-program that is accepted today binds a global variable:
+program that is accepted comes to a form that binds a global variable:
 
 - **Binding as Common Lisp does, perhaps later.** The `let` gives the
   global the value, runs its forms, and puts the old value back. This was
