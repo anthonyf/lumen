@@ -2524,7 +2524,7 @@ These were settled in the building, and none has been agreed:
   refused as reading it after `(move *g*)` is, until something new is
   put in it. A function that reads a global variable before putting
   anything in it, itself or in something it calls, can't be called
-  while the variable is moved. So a variable that was moved is never
+  while the variable is moved. So a variable that was moved is not
   read, by the function that moved it or by any other, and a program
   gives what it gives as Common Lisp, where `(move x)` is only `x`. A
   function that puts something in a global variable on every way
@@ -2535,7 +2535,11 @@ These were settled in the building, and none has been agreed:
   it needs nothing of its caller. A function kept as a value counts as
   every function it might be. A function that ends by calling itself
   can't have moved a global variable that it reads the next time
-  round, as a loop can't.
+  round, as a loop can't; it fills what it fills on every way through
+  it that ends without that call. Functions that end by calling each
+  other leave moved what any of them does, and are not known to fill
+  anything. A label of a `tagbody` that is only come to from below it
+  is not looked at yet: see the roadmap.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.
