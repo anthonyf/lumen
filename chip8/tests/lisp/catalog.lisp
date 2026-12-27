@@ -161,6 +161,60 @@
    :refused xo-lisp:used-after-move :about xs
    :differs "XS holds nothing once the loop is done, and Common Lisp still has the list."
    :lisp-gives 1)
+  ("a TAGBODY with the same tag twice"
+   ((defun main () (let ((i 0)) (tagbody again (setq i (+ i 1)) again (when (< i 3) (go again))) i)))
+   :refused xo-lisp:malformed-form
+   :wrong "A GO could mean either place.")
+  ("a list moved before a loop whose first label is only come to from below"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (i 0) (s 0))
+        (setq s (keep (move xs)))
+        (tagbody (go b) a (setq s (+ s 1)) b (when (< i 3) (setq i (+ i 1)) (go a)))
+        s)))
+   :gives 4)
+  ("a list moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (i 0) (s 0))
+        (tagbody (go test)
+         body (setq s (+ s (keep (move xs))))
+         test (when (< i 3) (setq i (+ i 1)) (go body)))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "The second time round XS holds nothing, and KEEP would read the first of nothing."
+   :lisp-gives 3)
+  ("a list filled and moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (i 0) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (tagbody (go test)
+         body (setq xs (list i 9)) (setq s (+ s (keep (move xs))))
+         test (when (< i 3) (setq i (+ i 1)) (go body)))
+        s)))
+   :gives 6)
+  ("a global variable moved out of by a function called after a label that is only come to from below"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (let ((r 0))
+        (setq *g* (list 1 2))
+        (tagbody (go start) body (stash) (go end) start (go body) end)
+        (+ r (car *g*)))))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "STASH leaves the variable empty, and its first would be NIL."
+   :lisp-gives 1)
+  ("a list moved in a loop, and given anew the next time round only if it is empty"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (dotimes (i 3) (when (null xs) (setq xs (list i))) (setq s (+ s (keep (move xs)))))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "XS holds nothing each time round, where Common Lisp still has the first list."
+   :lisp-gives 0)
   ("a list moved in a loop inside another, and given anew at the top of the outer one"
    ((defvar *kept* nil)
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
@@ -461,6 +515,52 @@
    :refused xo-lisp:used-after-move :about *g*
    :differs "B may leave the variable empty, since A does."
    :lisp-gives 1 :lifts "a global variable that still holds what was moved out of it, with something kept as the program runs to say which owns")
+  ("three functions that end by calling each other in a ring, one of which moves out of a global variable"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun c (n) (if (= n 0) (progn (setq *k* (move *g*)) 0) (b (- n 1))))
+    (defun b (n) (if (= n 1) (a 0) (if (= n 2) (c 0) 0)))
+    (defun a (n) (if (= n 7) (b 2) 0))
+    (defun main () (setq *g* (list 5 6)) (c 9) (setq *g* (list 1 2)) (a 7) (car *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "A may leave the variable empty, since B calls C, which does."
+   :lisp-gives 1 :lifts "a global variable that still holds what was moved out of it, with something kept as the program runs to say which owns")
+  ("a function that fills a global variable and ends by calling one of a ring that may move out of it"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun c (n) (if (= n 0) (progn (setq *k* (move *g*)) 0) (if (= n 5) (b 4) (x 0))))
+    (defun b (n) (if (= n 1) (a 0) (if (= n 2) (c 0) 0)))
+    (defun a (n) (if (= n 7) (b 2) 0))
+    (defun x (n) (setq *g* (list 8 8)) (a 7))
+    (defun main ()
+      (setq *g* (list 5 6)) (c 5) (setq *g* (list 1 2)) (setq *k* (move *g*)) (x 0) (car *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :right 8 :lifts "a check that follows what a number is known to be")
+  ("a function that ends by calling itself, and fills a global variable on the way that does not"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun reset (n) (if (= n 0) (progn (setq *g* (list 9)) 0) (reset (- n 1))))
+    (defun fresh () (reset 2) (car *g*))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (fresh)))
+   :gives 9)
+  ("a function that ends by calling itself, and fills a global variable on only one of the ways that do not"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun reset (n)
+      (if (= n 0) (progn (setq *g* (list 9)) 0) (if (= n 9) 1 (reset (- n 1)))))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (reset 9) (car *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "RESET gives 1 when it is given 9, and has filled nothing."
+   :lisp-gives 3 :lifts "a global variable that still holds what was moved out of it, with something kept as the program runs to say which owns")
+  ("two functions that end by calling each other, each of which fills a global variable on the way that does not"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun a (n) (if (= n 0) (progn (setq *g* (list 9)) 0) (b (- n 1))))
+    (defun b (n) (if (= n 0) (progn (setq *g* (list 7)) 0) (a (- n 1))))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (a 1) (car *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :right 7 :lifts "what a function fills being worked out for functions that end by calling each other, as it is for one that ends by calling itself")
+  ("a function called that fills a global variable and reads it, each only if it is given 1"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun fresh (n) (when (= n 1) (setq *g* (list 9))) (if (= n 1) (car *g*) 0))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (fresh 1)))
+   :refused xo-lisp:used-after-move :about *g*
+   :right 9 :lifts "a check that follows what a number is known to be")
   ("a function that moves out of a global variable, called in a loop"
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)
