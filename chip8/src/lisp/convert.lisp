@@ -1255,11 +1255,25 @@ two bytes or NIL can't be held yet."
               (make-conditional :test test :then then :else else :form form
                                 :type :void)
               ;; What the IF gives is a place that each arm gives to.
-              (let ((type (make-tvar))
-                    (null (make-nvar)))
+              (let* ((type (make-tvar))
+                     (null (make-nvar))
+                     ;; The first arm first, so that the second is told
+                     ;; of what it has to be.
+                     (then (flow then type null form))
+                     ;; Whether the other arm may give NIL, which is
+                     ;; nothing to the IF if its test is never false: a
+                     ;; number is not. That is known once the whole
+                     ;; program has been read: see SETTLE-TESTED.
+                     (other (make-nvar))
+                     (else (flow else type other form)))
+                ;; Given to the IF's own place, where it is given at all.
+                (when (and (primitive-p else)
+                           (string= "%FLOW" (primitive-name else)))
+                  (setf (primitive-data else) null))
+                (push (list test other null) (program-tested *program*))
                 (make-conditional :test test
-                                  :then (flow then type null form)
-                                  :else (flow else type null form)
+                                  :then then
+                                  :else else
                                   :form form :type type :null null))))))))
 
 (define-special "LET" (form context)
