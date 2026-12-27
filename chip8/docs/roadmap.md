@@ -93,7 +93,8 @@ Still to do, of the number or NIL:
 - a number or NIL captured by a closure, held in a list or an array, and
   taken or given by a function that is kept as a value;
 - a number or NIL compared with a number;
-- an `if` whose test is `t` or `nil`, which runs one arm only, and an
+- an `if` whose test is `t` or `nil`, or a form that is known where the
+  program is compiled, as `(> 2 1)`, which runs one arm only, and an
   `and` that is only tested, which holds nothing;
 - a function that is only ever called for what it does, not made to give
   a number or NIL that nobody looks at.
