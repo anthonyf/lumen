@@ -405,8 +405,15 @@ holds, from -32768 to 65535, and one outside that is refused, in a form
 and in a quoted list alike. So is a `defconstant` that comes to such a
 number, though the numbers it is worked out from may be any. It used to
 be cut down to its low 16 bits, so that `(= k 65541)` held for a `k` of 5.
-What a program works out as it runs wraps, and so does what the compiler
-works out ahead for it, as `(+ 65535 6)`; what it writes is what it means.
+What a program works out as it runs wraps. What the compiler works out
+ahead for it, as `(+ 65535 6)`, wraps where it stands alone, and is
+refused where it meets another number that no type holds with it, which
+any number does with 65541. What a program writes is what it means.
+
+**Open.** That is not one rule. `(- (+ 65535 6) 6)` is 65535 in Common
+Lisp and was 65535 here until it was refused, and `(+ 65535 6)` alone is
+5 here and 65541 there. It belongs with the question of whether a sum
+past its type should stop the program: see the roadmap.
 
 **Decided.** Numbers that are met in one place have to be ones that one
 type holds: two values of one variable, two items of one list, the two
@@ -421,23 +428,28 @@ Common Lisp: `+ - * / floor ceiling truncate round mod rem ash logand
 logior logxor lognot logandc1 logandc2 min max 1+ 1- abs signum expt gcd
 lcm isqrt integer-length logcount`. It is not run as Common Lisp, which
 could do anything, and take for ever doing it. On the way it may come to
-a fraction, or to more than a number of the program can be, but not to
-more than 128 bits, and not by a shift up or a power of more than 64. The
-body of a `defmacro` is run as Common Lisp, since that is what a macro is.
+a fraction, or to more than a number of the program can be, but nothing
+on the way, a number written among them, may be past 128 bits, nor a
+shift up or a power be of more than 64. What it comes to is a whole
+number. The body of a `defmacro` is run as Common Lisp, since that is what
+a macro is.
 
 **Decided.** The compiler is to give a ROM or refuse, whatever it is
-given, and not stop with an error of Lisp's own. Refused, each with its
-own message: a form that holds itself; a definition of more than 30,000
-conses; one nested thousands deep, which is as deep as the stack of the
-Lisp it runs in goes; a macro or an inline function put in place more
-than 200,000 times, as one that makes two of itself is; a type written
-with itself; a file that can't be read. The tests hold it to that by
-damaging programs that are right: see `tests/lisp/damage.lisp`.
+given, and not stop with an error of Lisp's own. Refused: a definition
+that holds itself, or is of more than 30,000 conses; one nested thousands
+deep, which is as deep as the stack of the Lisp it runs in goes; a macro,
+an inline function or a type put in place more than 200,000 times, as
+one that makes two of itself is; a type written with itself; a file that
+can't be read. The first two stop the rest of the program being looked
+at. The tests hold the compiler to this by damaging programs that are
+right: see `tests/lisp/damage.lisp`.
 
 What it is not held to: the body of a `defmacro` is Common Lisp that the
 program wrote, and can loop for ever or do anything else to the
-compiler; and a program can be made that is inside every limit above and
-still takes a minute to refuse.
+compiler; a file of hundreds of megabytes, or a number of millions of
+digits, is read by Lisp's reader before the compiler sees it; and a
+program can be made that is inside every limit above and still takes
+some seconds to refuse.
 
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.
