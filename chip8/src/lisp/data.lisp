@@ -289,6 +289,9 @@ where %POINT last pointed."
       ;; Fill it, counting the elements down in V0:V1. Where the block is
       ;; stays in the instruction that points at it.
       (let ((registers (fetch initial size :copy t)))
+        ;; Reading a variable that is kept in memory points I at it, and
+        ;; the array is filled through I: so I is put back at the block.
+        (repoint)
         (load-constant (third type) 2)
         (emit-label loop)
         (emit 'save (v (first registers)) (v (first (last registers))))
