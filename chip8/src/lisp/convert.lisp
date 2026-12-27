@@ -160,6 +160,41 @@ NIL: that is looked at when the whole program has been converted."
 
 ;;; --- Parameters ---------------------------------------------------------
 
+;;; A global variable is one that DEFVAR defined, and in Common Lisp a LET
+;;; of its name, or a parameter with it, gives the variable itself a new
+;;; value for as long as the forms run: every function called from them
+;;; reads that value. That is not built, so a program that binds one is
+;;; refused: a variable of the function alone would give another answer.
+
+(defun library-code-p ()
+  "Whether what is being converted came with the language: a variable of
+it is its own, whatever the program names."
+  (or (and *inlining* (fn-library-p (first *inlining*)))
+      (and (null *inlining*) *fn* (fn-library-p *fn*))))
+
+(defun check-not-global (name form what)
+  "Refuse FORM, which binds NAME as WHAT says, if NAME is a global
+variable."
+  (when (and name (symbolp name) (symbol-package name)
+             (gethash name (program-globals *program*)))
+    (refuse 'not-built form
+            "~A is a global variable, and ~A can't have its name yet: in ~
+             Common Lisp the global variable itself would have the new ~
+             value for as long as these forms run, in every function they ~
+             call. Give the variable here another name, or give ~A the ~
+             value with SETQ and put the old one back afterwards."
+            name what name :about name)))
+
+(defun check-parameters-not-global (fn)
+  "Refuse FN, a function of the program, if a parameter of it has the name
+of a global variable. That is known once the whole program is read."
+  (unless (fn-library-p fn)
+    (let ((*definition* (fn-name fn))
+          (*place* (fn-place fn)))
+      (dolist (parameter (fn-parameters fn))
+        (check-not-global (var-name parameter) (fn-lambda-list fn)
+                          "a parameter")))))
+
 (defun parse-lambda-list (fn form)
   "Make FN's parameters from its lambda list."
   (let ((state :required))
@@ -527,6 +562,8 @@ once. It takes none that can be left out or are given by name."
                             (not (keywordp parameter))))
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
+                 ((and (not (library-code-p))
+                       (check-not-global parameter form "a parameter")))
                  ((member (symbol-name parameter)
                           '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
                             "&ALLOW-OTHER-KEYS" "&WHOLE" "&ENVIRONMENT")
@@ -785,6 +822,7 @@ parameter NAME it is given to is declared to have."
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
 the function in place."
+  (check-parameters-not-global fn)
   (let* ((types '())
          (functions (loop for parameter in (fn-parameters fn)
                           for argument in arguments
@@ -872,6 +910,7 @@ the function in place."
 the context :EFFECT nothing comes of what its body gives."
   (unless (fn-converted-p fn)
     (setf (fn-converted-p fn) t)
+    (check-parameters-not-global fn)
     (let ((*fn* fn)
           (*definition* (fn-name fn))
           (*place* (fn-place fn))
@@ -1279,6 +1318,10 @@ two bytes or NIL can't be held yet."
 (define-special "LET" (form context)
   (unless (and (rest form) (proper-list-p (second form)))
     (refuse 'malformed-form form "LET takes a list of variables, then forms."))
+  (unless (library-code-p)
+    (dolist (item (second form))
+      (check-not-global (if (consp item) (first item) item) form
+                        "a variable of a LET, or of a loop,")))
   (multiple-value-bind (declarations body) (parse-body (cddr form))
     (let ((vars (loop for item in (second form)
                       collect (with-parts (name &optional init &rest more)

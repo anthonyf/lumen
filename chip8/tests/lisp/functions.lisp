@@ -125,14 +125,14 @@
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 4))))
    16)
-  ("a global of the same name doesn't hide the function an inline function was given"
+  ("a function given to an inline function, beside a global that holds one"
    ((defun square (n) (declare (type (unsigned-byte 8) n)) (* n n))
     (defun next (n) (declare (type (unsigned-byte 8) n)) (+ n 1))
     (defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f n))
-    (defvar f #'next)
-    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+    (defvar g #'next)
+    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
     (declaim (inline twice))
     (defun twice (f n) (call-it f n))
     (defun main () (twice #'square 3)))
@@ -1487,11 +1487,11 @@
       (+ n b))
     (defun main () (more 3)))
    9)
-  ("a value for a parameter left out names a global, not the parameter"
-   ((defvar *w* 4)
-    (defvar c 4)
-    (defun wide (a &optional (*w* *w*)) (+ a *w*))
-    (defun later (a &optional (b c) (c 2)) (+ a b c))
+  ("a value for a parameter left out calls what has a parameter's name"
+   ((defun c () 4)
+    (defmacro w () 4)
+    (defun wide (a &optional (w (w))) (+ a w))
+    (defun later (a &optional (b (c)) (c 2)) (+ a b c))
     (defun main () (+ (wide 3) (wide 3 1) (later 3))))
    20)
   ("a call for a parameter left out, by name"
@@ -1524,14 +1524,12 @@
    ((defun more (a &optional (b (return-from out 9))) (+ a b))
     (defun main () (block out (more 3))))
    xo-lisp:unknown-name)
-  ("a value for a parameter left out, that names one a global is named as"
-   ((defvar n 5)
-    (defun more (n &optional (b n)) (+ n b))
+  ("a value for a parameter left out, that names another parameter"
+   ((defun more (n &optional (b n)) (+ n b))
     (defun main () (more 3)))
    xo-lisp:not-built n "another parameter of MORE")
   ("a LAMBDA for a parameter left out, that names another parameter"
-   ((defvar n 5)
-    (defun more (n &optional (f (lambda (x) (+ x n))))
+   ((defun more (n &optional (f (lambda (x) (+ x n))))
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f n))
     (defun main () (more 3)))
@@ -1564,15 +1562,13 @@
     (defun main () (more 3)))
    xo-lisp:unknown-name nil "There is no variable A.")
   ("a LAMBDA given to an inline function in a value left out, the same"
-   ((defvar n 5)
-    (declaim (inline app))
+   ((declaim (inline app))
     (defun app (f) (funcall f 1))
     (defun more (n &optional (b (app (lambda (x) (+ x n))))) (+ n b))
     (defun main () (more 3)))
    xo-lisp:not-built n "another parameter of MORE")
   ("a LAMBDA given to a function of the library in a value left out"
-   ((defvar n 2)
-    (defun more (n &optional (b (count-if (lambda (x) (= x n))
+   ((defun more (n &optional (b (count-if (lambda (x) (= x n))
                                           (list 1 2 3 3))))
       (+ n b))
     (defun main () (more 3)))
@@ -1593,3 +1589,94 @@
   ("what the compiler writes for a parameter left out can't be written"
    (%left-out 1 2 3)
    xo-lisp:malformed-form nil "the compiler's own"))
+
+;;; --- A global variable can't be bound ---------------------------------------
+
+(define-refusal-tests
+  ("a LET of a global variable"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (+ (let ((*g* 3)) (rd)) (rd))))
+   xo-lisp:not-built *g* "is a global variable")
+  ("a LET of a global variable defined after it"
+   ((defun rd () *g*)
+    (defun main () (+ (let ((*g* 3)) (rd)) (rd)))
+    (defvar *g* 10))
+   xo-lisp:not-built *g* "is a global variable")
+  ("a LET of a global variable that gives it no value"
+   ((defvar *g* 10)
+    (defun main () (let (*g*) (if *g* 1 2))))
+   xo-lisp:not-built *g*)
+  ("a LET* of a global variable"
+   ((defvar *g* 10)
+    (defun main () (let* ((a 1) (*g* a)) *g*)))
+   xo-lisp:not-built *g*)
+  ("a DOTIMES that counts in a global variable"
+   ((defvar *g* 10)
+    (defun main () (let ((r 0)) (dotimes (*g* 3) (incf r)) r)))
+   xo-lisp:not-built *g*)
+  ("a DOLIST that goes along a list with a global variable"
+   ((defvar *g* 10)
+    (defun main () (let ((r 0)) (dolist (*g* (list 1 2)) (incf r *g*)) r)))
+   xo-lisp:not-built *g*)
+  ("a DO that steps a global variable"
+   ((defvar *g* 10)
+    (defun main () (do ((*g* 0 (+ *g* 1))) ((= *g* 3) *g*))))
+   xo-lisp:not-built *g*)
+  ("a parameter with the name of a global variable"
+   ((defvar *g* 10)
+    (defun f (*g*) *g*)
+    (defun main () (f 1)))
+   xo-lisp:not-built *g* "a parameter can't have its name")
+  ("a parameter with the name of a global variable defined after it"
+   ((defun f (*g*) *g*)
+    (defun main () (f 1))
+    (defvar *g* 10))
+   xo-lisp:not-built *g* "a parameter can't have its name")
+  ("a parameter given by name, with the name of a global variable"
+   ((defvar *g* 10)
+    (defun f (&key (*g* 2)) *g*)
+    (defun main () (f)))
+   xo-lisp:not-built *g*)
+  ("a parameter of an inline function, with the name of a global variable"
+   ((defvar *g* 10)
+    (declaim (inline f))
+    (defun f (*g*) *g*)
+    (defun main () (f 1)))
+   xo-lisp:not-built *g*)
+  ("a parameter of a LAMBDA, with the name of a global variable"
+   ((defvar *g* 10)
+    (defun main () (funcall (lambda (*g*) *g*) 1)))
+   xo-lisp:not-built *g*)
+  ("a parameter of a LAMBDA that is kept, with the name of a global variable"
+   ((defvar *g* 10)
+    (defun mk () (lambda (*g*) (+ *g* 1)))
+    (defun main () (funcall (mk) 1)))
+   xo-lisp:not-built *g*)
+  ("a LET of a global variable in a LAMBDA given to a function of the library"
+   ((defvar *g* 10)
+    (defun main ()
+      (let ((r 0)) (mapc (lambda (x) (let ((*g* x)) (incf r *g*))) (list 1 2)) r)))
+   xo-lisp:not-built *g*))
+
+(define-run-tests
+  ("a variable of the library is its own, whatever the program names"
+   ((defvar item 1)
+    (defvar count 2)
+    (defvar result 3)
+    (defvar each 4)
+    (defvar initial 5)
+    (defun main ()
+      (+ (length (mapcar (lambda (x) (+ x 1)) (list 1 2)))
+         (reduce (lambda (a b) (+ a b)) (list 1 2 1) 0)
+         (count-if (lambda (x) (= x 2)) (list 2 2 3))
+         item count result each initial)))
+   23)
+  ("a global variable given a value by SETQ, and its old one put back"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main ()
+      (let ((old *g*))
+        (setq *g* 3)
+        (let ((v (rd))) (setq *g* old) (+ v (rd))))))
+   13))

@@ -267,6 +267,35 @@ build it:
   in a field of a structure called with that structure, one that owns a
   list and frees it, and each refusal with its message.
 
+## A global variable that is bound
+
+**Decided, for now.** A `let`, a loop or a parameter that binds the name
+of a global variable is refused. Common Lisp gives the global variable
+itself the new value for as long as the forms run, which every function
+called from them sees, and the language can't do that yet. Refusing it
+keeps what holds of every program that is accepted: it gives what it
+gives in Common Lisp, so it can be checked against one. A program gives
+the variable a value with `setq`, and puts the old one back, or has the
+function that reads it take the value.
+
+Two ways on from here were weighed, and neither is closed off, since no
+program that is accepted today binds a global variable:
+
+- **Binding as Common Lisp does, perhaps later.** The `let` gives the
+  global the value, runs its forms, and puts the old value back. This was
+  built once, and is kept as a pull request that is not merged. It left
+  refusals of its own that would have to go first: leaving such a `let`
+  early; a global that holds a list, a structure, an array or a closure;
+  a function that calls itself as the last form of the `let`; and a
+  global given NIL anywhere, which is then a number or NIL in every
+  `let` of it. It is not needed by a game of the size the machine holds.
+- **The top level as one scope, set aside.** A `defvar` would be a
+  variable of one scope round the whole program, and a `let` of its name
+  only another variable that hides it. That is simple, and is how the
+  variable is laid out already. But a program that binds one would then
+  mean one thing here and another in Common Lisp, and the checks against
+  Common Lisp would have to leave such programs out.
+
 ## Types as values
 
 A type kept in a variable or given to a function, as it can be in Common
