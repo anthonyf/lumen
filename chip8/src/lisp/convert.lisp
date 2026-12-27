@@ -166,18 +166,18 @@ NIL: that is looked at when the whole program has been converted."
 ;;; reads that value. That is not built, so a program that binds one is
 ;;; refused: a variable of the function alone would give another answer.
 
-(defvar *written-in* :here
-  "Whose the form being converted is, where that is not whose it is
-converted in: T for what came with the language, NIL for the program's. A
-value for a parameter left out is converted where the call is, which may
-be in the library, and is the program's all the same.")
+(defvar *library-code* nil
+  "Whether the form being converted came with the language. It goes with
+the form and not with where it is converted: a LAMBDA of the program is
+put in place in a function of the library, and a value for a parameter
+left out is converted where the call is, and each is the program's all
+the same. So it is set where a function's own forms begin, and kept with
+a function that is given on, as what is in scope there is. See CAPTURE.")
 
 (defun library-code-p ()
   "Whether what is being converted came with the language: a variable of
 it is its own, whatever the program names."
-  (cond ((not (eq *written-in* :here)) *written-in*)
-        (*inlining* (fn-library-p (first *inlining*)))
-        (t (and *fn* (fn-library-p *fn*)))))
+  *library-code*)
 
 (defun check-not-global (name form what)
   "Refuse FORM, which binds NAME as WHAT says, if NAME is a global
@@ -620,7 +620,7 @@ once. It takes none that can be left out or are given by name."
                              (convert (list 'function given))
                              (destructuring-bind
                                  (vars tags blocks functions inlining types
-                                  closure left-out)
+                                  closure left-out library)
                                  (cddr (assoc name *function-values*))
                                (let ((*vars* vars)
                                      (*tags* tags)
@@ -628,7 +628,7 @@ once. It takes none that can be left out or are given by name."
                                      (*function-values* functions)
                                      (*function-types* types)
                                      (*inlining* inlining)
-                                     (*written-in* :here)
+                                     (*library-code* library)
                                      (*closure* closure)
                                      (*left-out-of* left-out))
                                  (keep-lambda given))))))
@@ -739,15 +739,31 @@ that was given one."
       (and (symbolp form) (not (assoc form *vars*))
            (assoc form *function-values*) t)))
 
+(defun left-out-of (function)
+  "The function that FUNCTION, a LAMBDA, is written in as the value of a
+parameter left out, and whether it is such a value. See LEFT-OUT."
+  (let ((body (and (proper-list-p function) (first (last function)))))
+    (if (and (consp body) (eq (first body) *left-out*))
+        (values (second body) t)
+        (values nil nil))))
+
 (defun capture (form)
   "The function FORM, with what is in scope where it is written."
   (cond
     ((symbolp form) (rest (assoc form *function-values*)))
     ((eq (first form) *held*) (capture (third form)))
     (t
-      (list (if (named-p (first form) "FUNCTION") (second form) form)
-            *vars* *tags* *blocks* *function-values* *inlining*
-            *function-types* *closure* *left-out-of*))))
+     (let ((function (if (named-p (first form) "FUNCTION") (second form) form)))
+       (multiple-value-bind (fn left-out-p) (left-out-of function)
+         (list function
+               *vars* *tags* *blocks* *function-values* *inlining*
+               *function-types* *closure* *left-out-of*
+               ;; A LAMBDA that is the value of a parameter left out is
+               ;; given here, where the call is, and is of the function
+               ;; that has the parameter.
+               (if left-out-p
+                   (and (fn-p fn) (fn-library-p fn))
+                   *library-code*)))))))
 
 (defun undeclare (declaration names)
   "DECLARATION as it applies where an inline function is put in place: with
@@ -896,7 +912,7 @@ the function in place."
                       (*function-values* functions)
                       (*function-types* types)
                       (*inlining* (cons fn *inlining*))
-                      (*written-in* :here)
+                      (*library-code* (fn-library-p fn))
                       ;; A value for a parameter left out, which this may
                       ;; be put in place for, is not what is written here.
                       (*left-out-of* nil)
@@ -925,7 +941,7 @@ the context :EFFECT nothing comes of what its body gives."
                           (fn-parameters fn)))
           (*outside* '())
           (*tags* '()) (*blocks* '()) (*inlining* (list fn))
-          (*written-in* :here)
+          (*library-code* (fn-library-p fn))
           (*narrowed* '()))
       (let ((body (convert-block (block-name fn) (fn-source fn)
                                  (if (eq context :effect) :effect :any)
@@ -1910,7 +1926,7 @@ refused unless that is a function."
     (if (not (function-form-p function))
         (call-value function arguments form context)
         (destructuring-bind (target vars tags blocks functions inlining types
-                             closure left-out)
+                             closure left-out library)
             (capture function)
       (let ((declared (cond ((symbolp function)
                              (cdr (assoc function *function-types*)))
@@ -1989,7 +2005,7 @@ refused unless that is a function."
                                    (oblige init (node-form init)))))))
                 ;; The LAMBDA is of where it was written, which may be
                 ;; the program though it is put in place in the library.
-                (let ((*inlining* inlining) (*written-in* :here))
+                (let ((*library-code* library))
                   (unless (library-code-p)
                     (dolist (var new)
                       (check-not-global (var-name var) target "a parameter"))))
@@ -2005,7 +2021,7 @@ refused unless that is a function."
                                   (*function-values* functions)
                                   (*function-types* types)
                                   (*inlining* inlining)
-                                  (*written-in* :here)
+                                  (*library-code* library)
                                   (*closure* closure)
                                   (*left-out-of* left-out))
                               ;; What it is declared to give, it has to
@@ -2078,7 +2094,7 @@ refused unless that is a function."
           (*closure* nil)
           (*left-out-of* (cons fn before))
           ;; The value is of the function that has the parameter.
-          (*written-in* (and (fn-p fn) (fn-library-p fn))))
+          (*library-code* (and (fn-p fn) (fn-library-p fn))))
       (convert default context))))
 
 (defun check-not-left-out (name)

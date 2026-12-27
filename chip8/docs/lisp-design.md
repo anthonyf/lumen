@@ -2149,8 +2149,11 @@ place:
   caller's variables, and gave a wrong answer where one had the name.
 - A `let`, a `let*`, a `dotimes`, a `dolist` or a `do` that binds a
   variable with the name of a global variable, one that `defvar` or
-  `defparameter` defined, wherever in the program that is; and a parameter, of a
-  function or of a `lambda`, with such a name. In Common Lisp the global
+  `defparameter` defined, before it or after; and a parameter, of a
+  function or of a `lambda`, with such a name. That holds for every form
+  the compiler comes to, and so for every one that can run: a form that
+  is dropped before then, such as a clause of a `cond` after one of `t`,
+  or the value of a parameter that no call leaves out, is not looked at. In Common Lisp the global
   variable itself has the new value for as long as the forms run, in
   every function they call, and has its old one again afterwards. It
   used to be a variable of the function alone, which the functions it
