@@ -346,17 +346,21 @@ or in VE, for the stop to show."
 
 (defun gen-element-address (array index)
   "Point I at the element of ARRAY numbered INDEX, which is simple. An
-index outside the array stops the program, or is refused if it is known
-now."
+index outside the array stops the program. One that is known now and
+outside it stops the program too, and is not refused: the form may be
+one that a test keeps the program from, which the compiler can't always
+see, as where a function that looks at its index first is put in place
+with an index written out."
   (let* ((type (resolve (node-type array)))
          (size (type-size (second type)))
          (length (third type)))
     (multiple-value-bind (value known) (constant-value index)
       (when (and known (not (< -1 value length)))
-        (refuse 'out-of-bounds (node-form index)
-                "~D is outside the array, which has ~D element~:P, numbered ~
-                 from 0~[~; alone~:;~:* to ~D~]."
-                value length (- length 1))))
+        (gen-effect array)
+        (use-routine "%STOP")
+        (load-constant (ldb (byte 16 0) value) 2 +vd+)
+        (emit 'jp '%out-of-bounds)
+        (return-from gen-element-address)))
     (gen array)
     (multiple-value-bind (value known) (constant-value index)
       (cond (known

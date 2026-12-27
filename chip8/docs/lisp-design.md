@@ -1594,12 +1594,16 @@ stops, which draws a 2 and the index. Nothing past the array is read or
 written.
 
 - **An index that is known when the program is compiled is not checked
-  as it runs.** One inside the array needs no check, and one outside it
-  is refused.
+  as it runs.** One inside the array needs no check. One outside it
+  stops the program where it is come to, and is not refused: the form
+  may be one that a test keeps the program from, as where a function
+  that looks at its index first is put in place with an index written
+  out, and the compiler can't always see that.
 - **Nor is one of a type that can't pass the end**: a number of 8 bits
   into an array of 256 elements or more.
-- **Any other index costs a comparison and a jump**, four instructions for an
-  index of 8 bits, each time it is used. Leaving the check out where the
+- **Any other index costs a comparison and a jump** each time it is used: four
+  or five instructions for an index of 8 bits, and from six to twelve
+  for one of 16. Leaving the check out where the
   compiler can see the index is inside, as in a `dotimes` up to the
   array's own length, is on the roadmap.
 
@@ -1614,8 +1618,9 @@ that was to be divided. It used to give 0 for numbers of 8 bits and
 - **The check is in the routine that divides**, once for each width, and
   not at each division.
 - **A division by a number known to be nought when the program is
-  compiled is refused**, where the compiler comes to it: one in a branch
-  that a test known when compiled leaves out is not looked at.
+  compiled stops the program** where it is come to, and is not refused,
+  as an index known to be outside its array is not: a test may keep the
+  program from it.
 - **It is made wherever it is written**, whether or not what it gives is
   wanted, as reading an element of an array is.
 
@@ -2405,4 +2410,5 @@ These were settled in the building, and none has been agreed:
   it can in Common Lisp: `(defun f (a &optional (b (+ a 1))) ...)` is
   refused.
 
-Nothing checks that an index is inside its array.
+An index outside its array stops the program: see "An index outside its
+array".
