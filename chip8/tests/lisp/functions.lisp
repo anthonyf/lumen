@@ -845,9 +845,8 @@
          (refusals (progn
                      (setf (cdr (last form)) form)
                      (xo-lisp:check-program (list (list 'defun 'main '() form))))))
-    ;; The definition is refused, and so the program has no MAIN, which
-    ;; is said too.
-    (values (and refusals (typep (first refusals) 'xo-lisp:malformed-form))
+    (values (and refusals (every (lambda (refusal) (typep refusal 'xo-lisp:malformed-form))
+                                 refusals))
             (let ((*print-circle* t)) (format nil "~{~A~^; ~}" refusals)))))
 
 (define-test "what is said to be a function, though the compiler has it otherwise, is one it has"
