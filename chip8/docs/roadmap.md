@@ -65,7 +65,9 @@ itself only where that is a jump. What is left:
   `go` after it comes back to it. Nothing there was checked: a variable
   moved there was read after as NIL, and the compiler stopped with an
   error of its own if a variable was moved before. It is checked now,
-  as the body of a loop is.
+  as the body of a loop is. Left: a loop the program never comes to,
+  as one after a `return-from`, is checked too, and refused for what
+  would be wrong in it.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.
