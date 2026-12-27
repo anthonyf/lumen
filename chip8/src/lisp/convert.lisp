@@ -15,7 +15,43 @@ a function.")
       (let ((*within-type* t)) (parse-type-1 spec form))
       (parse-type-1 spec form)))
 
+(defvar *expanded* nil
+  "A list of how many macros and inline functions have been put in place
+in this program, or NIL outside one.")
+
+(defun count-expansion (form)
+  "One more macro or inline function put in place, for FORM. One that
+makes two of itself comes to more than can be counted long before it is
+deep."
+  (when *expanded*
+    (incf (first *expanded*))
+    (when (too-much-expanded-p)
+      (refuse 'malformed-form nil
+              "Macros, inline functions and types are put in place more ~
+               than 200,000 times in this program, ~A the last of them: ~
+               one makes more of itself each time, or the program is far ~
+               too big. The rest of the program is not looked at."
+              (if (consp form) (first form) form)))))
+
+(defun too-much-expanded-p ()
+  (and *expanded* (> (first *expanded*) 200000)))
+
+(defvar *type-depth* 0 "How many types deep the type being read is.")
+
 (defun parse-type-1 (spec form)
+  "A type inside 200 others is one that comes back to itself, as a DEFTYPE
+that is written with its own name does."
+  (let ((*type-depth* (1+ *type-depth*)))
+    (when (> *type-depth* 200)
+      (refuse 'malformed-form form
+              "This type has no end: it is written with itself, or is far ~
+               too deep."))
+    ;; A type that is written with several of itself comes to more than
+    ;; can be counted long before it is deep.
+    (count-expansion (if (consp spec) spec (list spec)))
+    (parse-type-2 spec form)))
+
+(defun parse-type-2 (spec form)
   (flet ((bad () (refuse 'malformed-form form "~S is not a type." spec)))
     (cond ((null spec) (bad))
           ((symbolp spec)
@@ -105,6 +141,11 @@ program wrote EXPANDER, so whatever goes wrong in it is the program's."
 
 ;;; --- Bodies and declarations --------------------------------------------
 
+(defun quoted-p (form)
+  "Whether FORM is (QUOTE thing), written as it has to be."
+  (and (consp form) (named-p (first form) "QUOTE")
+       (proper-list-p form) (= 2 (length form))))
+
 (defun check-number-fits (number form)
   "Refuse FORM, where NUMBER is written, if no type holds NUMBER: it would
 be cut down to a number that some type does hold, which is another."
@@ -121,6 +162,10 @@ string before the forms is taken for documentation and dropped."
     (loop
       (cond ((and (stringp (first body)) (rest body)) (pop body))
             ((and (consp (first body)) (named-p (first (first body)) "DECLARE"))
+             (unless (proper-list-p (first body))
+               (refuse 'malformed-form (first body)
+                       "A DECLARE is a list of declarations, and this one ~
+                        doesn't end as a list does."))
              (setf declarations (append declarations (rest (pop body)))))
             (t (return))))
     (values declarations body)))
@@ -215,6 +260,10 @@ program has been read, whether or not anything calls it."
 
 (defun parse-lambda-list (fn form)
   "Make FN's parameters from its lambda list."
+  (unless (proper-list-p (fn-lambda-list fn))
+    (refuse 'malformed-form form
+            "The parameters of a function are a list of names, and ~S is not one."
+            (fn-lambda-list fn)))
   (let ((state :required))
     (dolist (item (fn-lambda-list fn))
       (flet ((parameter (name)
@@ -661,6 +710,23 @@ whether the LAMBDA came with the language."
           (*left-out-of* (refuse-unknown-left-out name))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
+(defun convert-own-word (form context)
+  "Convert FORM, whose head is a word of the compiler's own. It is apart
+from CONVERT-COMPOUND so that the handler is not on the stack of every
+form that is gone down into."
+  (let* ((head (first form))
+         (name (symbol-name head)))
+    (handler-case
+        (if (gethash name *specials*)
+            (funcall (gethash name *specials*) form context)
+            (convert-primitive (gethash name *primitives*) form))
+      (xo-lisp-error (condition) (error condition))
+      (error ()
+        (refuse 'unknown-function form
+                "~A is a word of the compiler's own, and is not written ~
+                 this way."
+                head :about head)))))
+
 (defun convert-compound (form context)
   (let* ((head (first form))
          (program *program*)
@@ -675,6 +741,13 @@ whether the LAMBDA came with the language."
         ((gethash head (program-macros program))
          (let ((*expansions* (1+ *expansions*)))
            (convert (expand (gethash head (program-macros program)) form) context)))
+        ((and (plusp (length name)) (char= #\% (char name 0))
+              (or (gethash name *specials*) (gethash name *primitives*)))
+         ;; One of the compiler's own words, which the language's macros
+         ;; write and a program has no call to. Written as the compiler
+         ;; writes it, it is taken; written any other way it is refused,
+         ;; whatever went wrong in taking it.
+         (convert-own-word form context))
         ((gethash name *specials*)
          (funcall (gethash name *specials*) form context))
         ((gethash name *macros*)
@@ -694,11 +767,18 @@ whether the LAMBDA came with the language."
   (when (> *expansions* 200)
     (refuse 'malformed-form form
             "The macro ~A goes on expanding for ever." (first form)))
-  (handler-case (funcall expander form)
-    (xo-lisp-error (condition) (error condition))
-    (error (condition)
-      (refuse 'malformed-form form "The macro ~A can't take this: ~A"
-              (first form) condition))))
+  (count-expansion form)
+  (let ((made (handler-case (funcall expander form)
+                (xo-lisp-error (condition) (error condition))
+                (error (condition)
+                  (refuse 'malformed-form form "The macro ~A can't take this: ~A"
+                          (first form) condition)))))
+    (unless (small-enough-p made)
+      (refuse 'malformed-form nil
+              "What the macro ~A makes holds itself, or is far too big for a ~
+               program."
+              (first form)))
+    made))
 
 ;;; --- Calls --------------------------------------------------------------
 
@@ -864,6 +944,7 @@ parameter NAME it is given to is declared to have."
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
 the function in place."
+  (count-expansion form)
   (let* ((types '())
          (functions (loop for parameter in (fn-parameters fn)
                           for argument in arguments
@@ -2159,7 +2240,7 @@ not what was meant."
     ;; The type is read as written, and is no value to hold to anything.
     (when (and (consp type) (eq (first type) *held*))
       (setf type (third type)))
-    (unless (and (consp type) (named-p (first type) "QUOTE"))
+    (unless (quoted-p type)
       (refuse 'malformed-form form "COERCE takes a type that is quoted."))
     (let ((node (convert value))
           (type (parse-type (second type) form)))

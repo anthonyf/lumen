@@ -53,6 +53,7 @@ a window, and checks what they leave."
                (:file "data")
                (:file "machine")
                (:file "malformed")
+               (:file "damage")
                (:file "functions")
                (:file "closures")
                (:file "programs")

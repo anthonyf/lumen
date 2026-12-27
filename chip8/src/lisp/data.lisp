@@ -46,6 +46,7 @@ own, nor the keywords, nor none at all."
                   collect (progn
                             (unless (and (consp field) (proper-list-p field)
                                          (symbolp (first field))
+                                         (evenp (length (cddr field)))
                                          (getf (cddr field) :type))
                               (refuse 'malformed-form form
                                       "A field is written (name value :type type), ~
@@ -251,14 +252,18 @@ where %POINT last pointed."
 (define-special-function "MAKE-ARRAY" (form context)
   (with-parts (size &key (initial-element 0) element-type) ((rest form) form)
     (let ((size (let ((size (as-given size)))
-                  (if (and (consp size) (named-p (first size) "QUOTE"))
-                      (second size)
-                      size))))
-      (when (consp size) (setf size (first size)))
+                  (if (quoted-p size) (second size) size))))
+      ;; The size may be a list of the one number, as Common Lisp has it.
+      (when (consp size)
+        (unless (and (proper-list-p size) (null (rest size)))
+          (refuse 'malformed-form form
+                  "An array has one size, a number or a list of one number, ~
+                   and ~S is neither."
+                  size))
+        (setf size (first size)))
       (let ((count (constant-form-value size form))
             (element (if element-type
-                         (parse-type (if (and (consp element-type)
-                                              (named-p (first element-type) "QUOTE"))
+                         (parse-type (if (quoted-p element-type)
                                          (second element-type)
                                          element-type)
                                      form)
