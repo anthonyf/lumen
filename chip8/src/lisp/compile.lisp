@@ -142,7 +142,8 @@ Common Lisp is refused, and not left to stop the compiler."
 
 (defparameter *constant-functions*
   '(+ - * / floor ceiling truncate round mod rem ash logand logior logxor
-    lognot min max 1+ 1- abs)
+    lognot logandc1 logandc2 min max 1+ 1- abs signum expt gcd lcm isqrt
+    integer-length logcount)
   "What the form of a constant can be written with: the arithmetic of
 Common Lisp, by name. Nothing else is run when a program is compiled.")
 
@@ -155,7 +156,7 @@ form of the program is not run as Common Lisp, which could do anything."
                      "~S is not a number that is known when the program is compiled."
                      form))
            (value (form)
-             (cond ((integerp form) form)
+             (cond ((realp form) form)
                    ((and (symbolp form) form
                          (known (program-constants *program*) form))
                     (let ((node (funcall (known (program-constants *program*) form)
@@ -165,18 +166,25 @@ form of the program is not run as Common Lisp, which could do anything."
                     (let ((function (find (symbol-name (first form))
                                           *constant-functions*
                                           :key #'symbol-name :test #'string=))
-                          (arguments (mapcar #'value (rest form))))
-                      (unless function (no))
-                      ;; A shift by a number of any size would make a
-                      ;; number of any size.
-                      (when (and (eq function 'ash)
+                          (arguments '()))
+                      (unless function
+                        (refuse 'not-constant whole
+                                "~A can't be used to work out a constant: ~
+                                 only the arithmetic of Common Lisp can, ~
+                                 which is ~{~(~A~)~^ ~}."
+                                (first form) *constant-functions*))
+                      (setf arguments (mapcar #'value (rest form)))
+                      ;; A shift up, or a power, by a number of any size
+                      ;; would make a number of any size.
+                      (when (and (member function '(ash expt))
                                  (not (and (= 2 (length arguments))
-                                           (<= -64 (second arguments) 64))))
+                                           (integerp (second arguments))
+                                           (<= (second arguments) 64))))
                         (no))
                       (let ((result (handler-case (apply function arguments)
                                       (error () (no)))))
-                        (unless (and (rationalp result)
-                                     (< (abs result) (expt 2 64)))
+                        (unless (and (realp result)
+                                     (< (abs result) (expt 2 128)))
                           (no))
                         result)))
                    (t (no)))))
@@ -405,6 +413,10 @@ been converted and checked."
     (let ((assembly (reverse *code*)))
       (multiple-value-bind (bytes labels) (assemble-forms assembly)
         (let ((end (cdr (assoc '%code-end labels))))
+          (when (> (+ chip8:+program-start+ (length bytes)) 65536)
+            (refuse 'too-big nil
+                    "The program is ~D bytes, and the machine has room for ~D."
+                    (length bytes) (- 65536 chip8:+program-start+)))
           (when (> end +code-end+)
             (refuse 'too-big nil
                     "The code is ~D bytes, and ~D is all that can be ~
@@ -429,6 +441,7 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR.
 With PARTIAL the program need not be whole: it is checked as far as it
 goes, and NIL comes back if there is no MAIN yet."
   (let ((*program* (make-program))
+        (*expanded* (list 0))
         (*stood-for* (make-hash-table :test #'eq))
         (*pending-inline* '())
         (*global-inits* '())
@@ -437,6 +450,10 @@ goes, and NIL comes back if there is no MAIN yet."
         (*definition* nil))
     (unless (guarded (check-written forms main) t)
       (return-from compile-program nil))
+    ;; One definition that can't be gone through is refused, and the rest
+    ;; are still looked at.
+    (setf forms (remove-if-not (lambda (form) (guarded (check-definition form) t))
+                               forms))
     (setf main (string main))
     (handler-case (compile-written forms main partial)
       ;; The compiler goes down into a form as deep as it is written.
@@ -454,13 +471,17 @@ holds itself, and one too big to be a program for this machine."
             main))
   (unless (handler-case (list-length forms) (error () nil))
     (refuse 'malformed-form nil "A program is a list of definitions."))
-  (dolist (form forms)
-    (unless (small-enough-p form)
-      (refuse 'malformed-form nil
-              "The definition that begins ~A holds itself, or is far too big ~
-               for a program."
-              (let ((*print-length* 4) (*print-level* 3) (*print-circle* t))
-                (prin1-to-string form))))))
+  t)
+
+(defun check-definition (form)
+  "Refuse FORM if it holds itself, or is too big to be of a program for
+this machine."
+  (unless (small-enough-p form)
+    (refuse 'malformed-form nil
+            "The definition that begins ~A holds itself, or is far too big ~
+             for a program."
+            (let ((*print-length* 4) (*print-level* 3) (*print-circle* t))
+              (prin1-to-string form)))))
 
 (defun compile-written (forms main partial)
   (progn
@@ -564,7 +585,9 @@ none."
                           collect form)
         ;; A bracket left open, a package that is not there, a number no
         ;; float holds: what is wrong with the text, and not with the file.
-        ((or reader-error end-of-file stream-error arithmetic-error) (condition)
+        ;; Whatever stops the reader, running out of stack on brackets
+        ;; without end among it.
+        ((or error storage-condition) (condition)
           (refuse 'malformed-form nil "This can't be read: ~A"
                   (if (typep condition 'end-of-file)
                       "it ends inside a form, with a bracket left open."
