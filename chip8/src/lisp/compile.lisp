@@ -117,7 +117,7 @@ kept, and NIL is the value."
                (let ((var (gethash name (program-globals *program*))))
                  (unless var
                    (refuse 'unknown-name form "There is no variable ~A." name))
-                 (unify (with-own-widths type) (var-type var) form)))))
+                 (declare-type var type form)))))
           ((named-p (first declaration) "RESIDENT" "TOGETHER" "OPTIMIZE"
                     "NOTINLINE"))
           (t (refuse 'malformed-form form "There is no declaration ~A."
@@ -510,7 +510,10 @@ is given anything."
   (loop for (var through form definition place) in (reverse (program-narrowed *program*))
         do (guarded
             (let ((*definition* definition) (*place* place))
-              (when (some #'null-p (var-given var))
+              ;; Only of what has turned out a number or NIL: a list is
+              ;; NIL when it is empty, and is tested as it always was.
+              (when (and (number-or-nil-p (var-type var) (place-null var))
+                         (some #'null-p (var-given var)))
                 (refuse 'type-mismatch form
                         "~A is given NIL, or what may be NIL, by a SETQ in ~
                          this function, so a test doesn't make it a number: ~
@@ -519,7 +522,8 @@ is given anything."
                          n ...))."
                         (var-name var)))
               (dolist (other through)
-                (when (var-given other)
+                (when (and (number-or-nil-p (var-type var) (place-null var))
+                           (var-given other))
                   (refuse 'type-mismatch form
                           "~A is known not to be NIL here only by what ~A ~
                            started as, and ~:*~A is given a new value: it ~
@@ -553,27 +557,43 @@ or NIL that is not declared one: what calls it knows only its type."
         do (guarded
             (let ((*definition* definition) (*place* place))
               (when (or (and (null-p (fn-result-null fn))
-                             (number-type-p (fn-result fn)))
+                             (number-type-p (fn-result fn))
+                             ;; Kept only where a function that gives
+                             ;; nothing is wanted, what it gives is
+                             ;; never looked at.
+                             (notevery (lambda (given)
+                                         (and (eq (car given) fn)
+                                              (eq :void (prune (cdr given)))))
+                                       (remove fn (program-given *program*)
+                                               :key #'car :test-not #'eq)))
                         (some (lambda (var)
                                 (and (null-p (var-null var))
                                      (number-type-p (var-type var))))
                               (fn-parameters fn)))
                 (refuse 'not-built form
-                        "A function that is kept as a value can't take or ~
-                         give a number or NIL yet, unless its type is ~
-                         declared to.")))))
+                        "A function that is kept as a value can't give a ~
+                         number or NIL yet, nor take one, unless the ~
+                         parameter is declared in the function to be one: ~
+                         (declare (type (or null (unsigned-byte 8)) x)).")))))
   (setf (program-kept *program*) '()))
 
 (defun as-number-or-nil (type form)
   "The type of a number or NIL whose number is of TYPE."
   (unless (byte-or-nil-p type)
     (refuse 'not-built form
-            "This is a number too great for a byte, where a number or NIL ~
-             is held, and only a number of 8 bits or NIL can be held yet: ~
-             (unsigned-byte 8) or (signed-byte 8)."))
+            "This is a number or NIL, and the number is one of 16 bits, by ~
+             what it is or by how it is used elsewhere in the program. Only ~
+             a number of 8 bits or NIL can be held yet: (unsigned-byte 8) ~
+             or (signed-byte 8)."))
   (list :maybe type))
 
 (defun settle-var (var form)
+  (when (and (var-declared var) (null-p (var-null var))
+             (number-type-p (var-type var)))
+    (refuse 'type-mismatch (var-declared var)
+            "~A is declared ~A, and is given NIL, or what may be NIL. Declare ~
+             it (or null ~:*~A) if it is to hold NIL."
+            (var-name var) (type-words (var-type var))))
   (when (and (null-p (var-null var)) (number-type-p (var-type var)))
     (setf (var-type var) (as-number-or-nil (var-type var) form))))
 

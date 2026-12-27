@@ -79,6 +79,9 @@
   assigned-p      ; whether a SETQ changes it
   (null (make-nvar)) ; whether it may hold NIL
   (given '())     ; of each SETQ of it, whether what it gives may be NIL
+  declared        ; where it is declared a number, which is never NIL
+  truth           ; what is not NIL where what it starts as is true, and
+                  ; where it is false: see NOT-NIL-BY
   init            ; the node it starts as, for a local
   slot            ; where in its function's memory
   place)          ; where in the machine: (:REGISTER n) or (:MEMORY address)
@@ -222,8 +225,8 @@ else."
 
 (defvar *narrowed* '()
   "The variables found not to be NIL where the form being converted is,
-each (var (type . form) ...): the types are those of the readings of it
-there, which are settled when the whole of that part has been seen.")
+each (var . through): THROUGH are the variables whose first values were
+looked at to know it. See NOT-NIL-BY.")
 
 (defun nil-node (form)
   (make-literal :value 0 :type (make-nil-tvar) :form form :null t))

@@ -61,9 +61,9 @@
                           (*function-values* '())
                           (*function-types* '())
                           (*inlining* (cons fn *inlining*)))
-                      (convert-body forms :value form))))
-          (unify (fn-result fn) (node-type body) form)
-          (setf (fn-body fn) body)))
+                      (convert-body forms :any form))))
+          (setf (fn-body fn)
+                (flow body (fn-result fn) (fn-result-null fn) form))))
       (keep-closure closure vars))))
 
 (defun keep-closure (closure vars)

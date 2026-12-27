@@ -256,8 +256,11 @@ yet be kept as one that gives nothing counts as giving what it gives."
                by a variable, a parameter, a field of a structure and what a ~
                function gives, and not yet by a list or an array.~]"
               (type-words found) (type-words wanted)
-              (or (and (nil-type-p found) (number-type-p wanted))
-                  (and (nil-type-p wanted) (number-type-p found)))
+              ;; Of a type that was worked out, as what a list holds is.
+              (or (and (nil-type-p found) (tvar-p (prune wanted))
+                       (number-type-p wanted))
+                  (and (nil-type-p wanted) (tvar-p (prune found))
+                       (number-type-p found)))
               :wanted wanted :found found)))
 
 (defun within-type-p (variable type)
