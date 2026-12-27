@@ -214,6 +214,8 @@ address or a variable."
   "Whether running NODE could change VAR."
   (contains-p (lambda (each)
                 (or (and (assignment-p each) (eq var (assignment-var each)))
+                    ;; An ASM changes the variables it writes to.
+                    (and (assembly-p each) (assembly-writes-p each var))
                     (and (eq :global (var-kind var))
                          (or (call-p each) (assembly-p each)))))
               node))

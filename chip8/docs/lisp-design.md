@@ -1830,6 +1830,12 @@ registers, so like `wait` they are small functions and not inline.
   a pointer, and no register that the instructions round it use is
   changed: not `V0` and `V1`. Anything else, which would have to be worked
   out there, is refused: it can be given to a variable outside the `asm`.
+- **An instruction that fills a run of registers**, `LOAD` and the loads
+  from `[I]` and from the flags, can't end the run at a variable, or begin
+  it at one: which registers lie between is not for a program to know,
+  since the compiler keeps variables where it likes. `(load x x)` fills
+  the one variable. `V0` and `V1` can be filled, and what is wanted taken
+  from them.
 - **A skip** goes over one instruction of the machine's. Where what is
   written after it comes to several, as pointing `I` from a variable does,
   or an instruction that a number has to be put in a register for, it is
