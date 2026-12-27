@@ -706,6 +706,9 @@
    :lisp-gives 2 :lifts "a CASE whose key is a number or NIL"))
 
 (define-catalog "The first of an empty list"
+  ("what is popped from an empty list last in a LET that owns it, and thrown away"
+   (let ((n 0)) (dotimes (r 2) (let ((l (list 1))) (pop l) (pop l))) n)
+   :gives 0)
   ("the first of an empty list in a sum that is cut to its bits and thrown away"
    (let ((l (list 1))) (pop l) (logand (+ (car l) 1) 255) 3)
    :stops "It is used as a number, though what is made of it is not wanted."
