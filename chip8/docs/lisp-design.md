@@ -442,8 +442,9 @@ program in which macros, inline functions and types are put in place
 more than 200,000 times, as one that makes two of itself is; a type
 written with itself; a file that can't be read. All but the last two
 stop the rest of the program being looked at, which can be what is
-written before as well as after: types and what a variable starts as are
-put in place before any function is gone through. The tests hold the compiler to this by damaging programs that are
+written before as well as after: a macro at the top, the types of
+parameters, fields and variables, and what a variable starts as, are put
+in place before any function is gone through. The tests hold the compiler to this by damaging programs that are
 right: see `tests/lisp/damage.lisp`.
 
 What it is not held to: the body of a `defmacro` is Common Lisp that the
