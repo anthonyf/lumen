@@ -261,3 +261,46 @@
       (asm (ld *y* 9) (ld *z* 4) (add *x* *y*) (ld i *s*) (add *y* *z*) (drw *x* *y* 1))
       (+ *x* (* 10 *y*) (* 100 *z*))))
    32))
+
+(define-run-tests
+  ("a variable in memory that LOAD fills, and I pointed where another says after"
+   ((defsprite dot "#.......") (defsprite two "##......")
+    (defvar *s* two) (defvar *a* 1) (defvar *b* 2)
+    (defun main ()
+      (the (unsigned-byte 8)
+           (asm (ld v1 *a*) (ld i dot) (load *b* *b*) (ld i *s*) (ld v0 *b*)))))
+   128)
+  ("a variable in memory that LOAD fills keeps what it was given"
+   ((defsprite dot "#.......")
+    (defvar *b* 2)
+    (defun main () (asm (ld i dot) (load *b* *b*)) *b*))
+   128)
+  ("I pointed at one of two sprites by a test that is known"
+   ((defconstant +k+ 1)
+    (defsprite dot "#.......") (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i (if (= +k+ 1) two dot)) (ld v0 [i])))))
+   192)
+  ("I pointed at a number of 8 bits that is known"
+   ((defconstant +p+ 100)
+    (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i +p+) (ld i two) (ld v0 [i])))))
+   192)
+  ("a skip that is not taken, before one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 2) (ld v0 7)))))
+   7))
+
+(define-refusal-tests
+  ("a skip before I is pointed where a variable says"
+   ((defsprite two "##......")
+    (defun f (s) (declare (type (sprite 1) s))
+      (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) (ld i s) (ld v0 [i]))))
+    (defun main () (f two)))
+   xo-lisp:malformed-form nil "A skip goes over one instruction")
+  ("a skip before an instruction that a number has to be loaded for"
+   ((defconstant +e+ 5)
+    (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i two) (ld v0 1) (se v0 1) (drw +e+ +e+ 1) (ld v0 vf)))))
+   xo-lisp:malformed-form nil "A skip goes over one instruction"))

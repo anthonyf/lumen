@@ -1830,6 +1830,10 @@ registers, so like `wait` they are small functions and not inline.
   a pointer, and no register that the instructions round it use is
   changed: not `V0` and `V1`. Anything else, which would have to be worked
   out there, is refused: it can be given to a variable outside the `asm`.
+- **A skip** goes over one instruction of the machine's. Where what is
+  written after it comes to several, as pointing `I` from a variable does,
+  or an instruction that a number has to be put in a register for, it is
+  refused.
 
 **Open.**
 

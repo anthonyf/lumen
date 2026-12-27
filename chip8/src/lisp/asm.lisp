@@ -93,7 +93,8 @@ instruction holds in itself."
   (let ((free (list +vc+ +vd+ +ve+))
         (loaded '())                    ; (var . register), for variables in memory
         (lent '())                      ; registers given to one instruction
-        (written '()))
+        (written '())
+        (after-skip-p nil))
     (labels ((scratch (instruction)
                (or (pop free)
                    (refuse 'too-many (node-form node)
@@ -107,8 +108,10 @@ instruction holds in itself."
                    (setf found (cons var (scratch instruction)))
                    (push found loaded)
                    (load-var var (cdr found)))
-                 (when (and (zerop at)
-                            (apply #'named-p (first instruction) *asm-writers*))
+                 ;; LOAD changes every register from its first to its last.
+                 (when (or (named-p (first instruction) "LOAD")
+                           (and (zerop at)
+                                (apply #'named-p (first instruction) *asm-writers*)))
                    (pushnew var written))
                  (v (cdr found))))
              (constant-operand (value instruction at)
@@ -152,7 +155,17 @@ instruction holds in itself."
                (let* ((target (if (eq (first thing) :var)
                                   (reference-to (second thing) (node-form node))
                                   (second thing)))
-                      (label (constant-address target)))
+                      (label nil))
+                 ;; An IF whose test is known is the arm that is taken.
+                 (loop while (conditional-p target)
+                       do (multiple-value-bind (truth known)
+                              (constant-truth (conditional-test target))
+                            (if known
+                                (setf target (if truth
+                                                 (conditional-then target)
+                                                 (conditional-else target)))
+                                (return))))
+                 (setf label (constant-address target))
                  (multiple-value-bind (number known) (constant-value target)
                    (cond (label (emit 'ld 'i (list 'long label)))
                          ;; A number that is known is an address written out.
@@ -206,23 +219,45 @@ instruction holds in itself."
                               (not (asm-needs-number-p instruction at)))
                      (in-memory (second thing) instruction at)))))
       (dolist (instruction (assembly-forms node))
-        (cond ((symbolp instruction) (emit-label instruction))
-              ((and (named-p (first instruction) "LD")
-                    (named-p (second instruction) "I")
-                    (consp (third instruction))
-                    (member (first (third instruction)) '(:var :node))
-                    (/= 1 (node-size (if (eq :var (first (third instruction)))
-                                         (reference-to (second (third instruction)) nil)
-                                         (second (third instruction))))))
-               (point-at (third instruction)))
-              (t (let ((operands (loop for thing in (rest instruction)
-                                       for at from 0
-                                       collect (operand thing instruction at))))
-                   (when (named-p (first instruction) "CALL")
-                     (pushnew "%ASM-CALL" (fn-uses *fn*) :test #'string=))
-                   (push (cons (first instruction) operands) *code*)
-                   (setf free (append lent free)
-                         lent '())))))
+        ;; A skip goes over one instruction of the machine's. What is
+        ;; written after it has to be one, and not several.
+        (let ((before *code*)
+              (skipped-p after-skip-p))
+          (setf after-skip-p (if (consp instruction)
+                                 (named-p (first instruction)
+                                          "SE" "SNE" "SKP" "SKNP")
+                                 ;; A label is no instruction.
+                                 skipped-p))
+          (cond ((symbolp instruction) (emit-label instruction))
+                ((and (named-p (first instruction) "LD")
+                      (named-p (second instruction) "I")
+                      (consp (third instruction))
+                      (member (first (third instruction)) '(:var :node))
+                      (let ((target (if (eq :var (first (third instruction)))
+                                        (reference-to (second (third instruction)) nil)
+                                        (second (third instruction)))))
+                        ;; An address, or a number that is known, of
+                        ;; whatever size.
+                        (or (/= 1 (node-size target))
+                            (nth-value 1 (constant-value target)))))
+                 (point-at (third instruction)))
+                (t (let ((operands (loop for thing in (rest instruction)
+                                         for at from 0
+                                         collect (operand thing instruction at))))
+                     (when (named-p (first instruction) "CALL")
+                       (pushnew "%ASM-CALL" (fn-uses *fn*) :test #'string=))
+                     (push (cons (first instruction) operands) *code*)
+                     (setf free (append lent free)
+                           lent '()))))
+          (when (and skipped-p (consp instruction)
+                     (/= 1 (loop for tail on *code*
+                                 until (eq tail before)
+                                 count (consp (first tail)))))
+            (refuse 'malformed-form (node-form node)
+                    "A skip goes over one instruction of the machine's, and ~
+                     what is written after this one is made of several: a ~
+                     register has to be loaded for it first. Write a jump ~
+                     over it, or load the register before the skip."))))
       (dolist (var written)
         (let ((register (cdr (assoc var loaded))))
           (emit 'ld 'i (var-address var))
