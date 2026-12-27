@@ -333,9 +333,12 @@ V0 and V1 are left alone."
     (tags (gen-tags node))
     (primitive
      (let ((info (primitive-info (primitive-name node))))
-       (if (and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
-           (mapc #'gen-effect (primitive-arguments node))
-           (gen node))))
+       (cond ((and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
+              (mapc #'gen-effect (primitive-arguments node)))
+             ;; What a POP gives is not wanted: of an empty list it is
+             ;; NIL, and nothing is the matter.
+             ((string= "%POP" (primitive-name node)) (gen-pop node :effect))
+             (t (gen node)))))
     (t (gen node))))
 
 (defun gen-tail (node)
@@ -441,6 +444,18 @@ Otherwise go on."
        (if tester
            (funcall tester node label sense)
            (gen-test-value node label sense))))
+    ;; What ends in the first of a list is tested as that is: it is NIL
+    ;; if the list is empty.
+    (binding
+     (cond ((empty-read node)
+            (gen-bindings node)
+            (gen-test (binding-body node) label sense))
+           (t (gen-test-value node label sense))))
+    (series
+     (cond ((empty-read node)
+            (loop for (each . more) on (series-forms node)
+                  do (if more (gen-effect each) (gen-test each label sense))))
+           (t (gen-test-value node label sense))))
     (conditional
      ;; (if a b c) as a test: AND and OR come to this.
      (multiple-value-bind (truth known) (constant-truth (conditional-test node))
@@ -904,6 +919,25 @@ makes the code that jumps on it."
   :generator #'gen-shift
   :pure-p t)
 
+(defun gen-first-or-nil (node)
+  "NODE, which ends in the first of a list of numbers, as a number or NIL:
+NIL if the list is empty."
+  (etypecase node
+    (binding (gen-bindings node)
+     (gen-first-or-nil (binding-body node)))
+    (series (loop for (each . more) on (series-forms node)
+                  do (if more (gen-effect each) (gen-first-or-nil each))))
+    (primitive
+     (if (string= "%POP" (primitive-name node))
+         (gen-pop node :maybe)
+         (let ((end (make-label)))
+           (gen (first (primitive-arguments node)))
+           (skip-if-nil end)
+           (point)
+           (emit 'ld (v 1) '[i])
+           (emit 'ld (v 0) 1)
+           (emit-label end))))))
+
 ;;; What is given to a place that holds a number or NIL, and one of those
 ;;; read as the number it has been found to be. The byte that says which
 ;;; comes first. SETTLE-NODE leaves only those that do something.
@@ -911,9 +945,11 @@ makes the code that jumps on it."
   :generator (lambda (node)
                (let ((argument (first (primitive-arguments node))))
                  (ecase (primitive-data node)
-                   (:some (gen argument)
-                    (emit 'ld (v 1) (v 0))
-                    (emit 'ld (v 0) 1))
+                   (:some (if (empty-read argument)
+                              (gen-first-or-nil argument)
+                              (progn (gen argument)
+                                     (emit 'ld (v 1) (v 0))
+                                     (emit 'ld (v 0) 1))))
                    (:none (gen-effect argument)
                     (load-constant 0 2)))))
   ;; While the program is converted, a number is what it is.

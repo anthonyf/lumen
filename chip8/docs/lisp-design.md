@@ -468,6 +468,61 @@ only; flipping the top bit of both sides before comparing is one way.
 Because types are static, the compiler knows when the test of an `if` is a
 number and so always true, and can warn.
 
+### The first of an empty list
+
+**Decided.** It is NIL, as in Common Lisp: `(car nil)`, `(cdr nil)`, a
+`pop` of an empty list, which leaves the list empty, and `first`,
+`second`, `third` and `nth` past the end of a list. Nothing is read from
+memory to find it.
+
+For a list of lists, or of structures, that is all there is to say: NIL
+is one of them. For a list of numbers NIL is no number, and whether the
+list is empty is only known as the program runs. So:
+
+- **Tested, it is false.** `(if (car xs) ...)`, `(when (pop xs) ...)`,
+  `(null (nth 3 xs))`: an element is true whatever number it is, 0 too,
+  and there being none is false.
+- **A variable that is given it and is tested holds a number or NIL.**
+  It is then as any such variable is, and a number where the test has
+  found it so:
+
+  ```lisp
+  (loop (let ((x (pop queue)))
+          (unless x (return total))     ; the list was empty
+          (incf total x)))              ; a number from here on
+
+  (or (car xs) 30)                      ; 30, of an empty list
+  ```
+
+  A parameter that is given it and tested is one too, and so is a
+  variable or a field declared `(or null (unsigned-byte 8))`.
+- **Used as a number, it stops the program.** `(+ 1 (car xs))` of an
+  empty list is an error in Common Lisp, and here the program stops as
+  it does for an index outside its array, with a 5 for why. A variable
+  that is given the first of a list and is never tested is a number,
+  and stops the program where it is given the first of an empty one.
+- **Writing to the empty list stops the program** the same way:
+  `(setf (car xs) 5)` and `(setf (cdr xs) ys)` where `xs` is empty, which
+  are errors in Common Lisp.
+
+The variable of a `dolist` is a number: the loop has seen that there is
+an element.
+
+A check is made for each of these as the program runs: three
+instructions where the first of a list is read or written, and the test
+that was wanted anyway where it is tested.
+
+So far, where NIL can't be carried the program stops, though Common Lisp
+would go on, and never goes on with a number that was not there:
+
+- A number of 16 bits or NIL is not held, so a variable given the first
+  of a list of them is a number, though it is tested. Testing the
+  `car` itself, `(if (car xs) ...)`, is right for any list.
+- What a function gives back, and what an `if` gives, is a number where
+  it ends in the first of a list: `(defun head (xs) (car xs))` stops for
+  an empty list, though its caller tests what it gives. Test the list
+  instead, `(if xs (car xs) ...)`, or declare what holds it.
+
 ### Data
 
 **Decided.** Two kinds of structured data: cons cells and arrays.
@@ -2299,10 +2354,8 @@ place:
   with a number; a variable that a `setq` gives NIL, used as a number
   after a test of it and not of a copy.
 
-And one that is accepted and wrong, since it is only known as the program
-runs: the first of an empty list of numbers, `(car nil)`, is 0 here, and
-0 is true. It is NIL in Common Lisp. So is what `pop` and `nth` give past
-the end.
+The first of an empty list of numbers, `(car nil)`, is NIL, and so is
+what `pop` and `nth` give past the end: see "The first of an empty list".
 
 ### Where it differs from the design, or adds to it
 

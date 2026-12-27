@@ -255,6 +255,9 @@ another run going on in this Lisp doesn't change them."
              (format stream "The program stopped at a division of ~D by nought."
                      (stopped-dividend condition)))))
 
+(define-condition nothing-there (stopped) ()
+  (:report "The program stopped at the first of an empty list, where a number was wanted or one was to be written."))
+
 (defun signal-stopped (machine)
   "Signal why the program in MACHINE stopped itself: see %STOP."
   (let ((v (chip8:machine-v machine)))
@@ -264,6 +267,7 @@ another run going on in this Lisp doesn't change them."
                 :index (+ (* 256 (aref v 13)) (aref v 14))))
       (3 (error 'divided-by-nought
                 :dividend (+ (* 256 (aref v 13)) (aref v 14))))
+      (5 (error 'nothing-there))
       (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
 (defun label-address (compiled name)
@@ -527,11 +531,11 @@ declared of owning is passed over."
       (delete-package package))))
 
 (defparameter *catalog-keys*
-  '(:gives :lisp-gives :lisp-signals :refused :about :says
+  '(:gives :stops :lisp-gives :lisp-signals :refused :about :says
     :unsafe :wrong :differs :decided :right :lifts)
   "The keys an entry of the catalogue can have.")
 
-(defun catalogued (forms &key (gives nil gives-p) refused about says
+(defun catalogued (forms &key (gives nil gives-p) stops refused about says
                               (right nil right-p)
                               (lisp-gives nil lisp-gives-p) lisp-signals
                               wrong
@@ -564,6 +568,10 @@ declared of owning is passed over."
                (lisp-must (eql theirs gives)
                           "The entry says Common Lisp gives ~S" gives)))))
     (cond (refused (refused forms refused :about about :says says))
+          (stops
+           (handler-case (let ((value (run-program forms)))
+                           (values nil (format nil "It gave ~S, and was to stop." value)))
+             (stopped () t)))
           (gives-p
            (let ((value (run-program forms)))
              (values (eql value gives)
@@ -575,6 +583,10 @@ declared of owning is passed over."
 PROGRAM is as for DEFINE-RUN-TESTS. The keys say what becomes of it:
 
   :gives VALUE       it is accepted, and gives VALUE, as Common Lisp does.
+  :stops WHY         it is accepted, and stops itself as it runs. With
+                     :lisp-signals T that is right; with :lisp-gives V it
+                     stops where Common Lisp goes on, and :lifts says
+                     what would have it go on too.
     :lisp-gives V    but Common Lisp gives V, or
     :lisp-signals T  but Common Lisp signals an error: a mistake of the
                      compiler's, kept here until it is put right, when
@@ -621,7 +633,9 @@ to see that it is so."
                                         (= 1 (length reasons))
                                         (or (not (intersection reasons '(:differs :decided)))
                                             (member :lisp-gives keys)))
-                                   (and (member :gives keys) (null reasons)))
+                                   (and (or (member :gives keys) (getf keys :stops))
+                                        (not (and (member :gives keys) (member :stops keys)))
+                                        (null reasons)))
                                (= 1 (count name entries :key #'first :test #'string=)))
                     (error "The entry ~S is not written as an entry is: it ~
                             says what it gives, or that it is refused and ~
@@ -653,6 +667,12 @@ becomes of them."
                                (and (member :gives keys)
                                     (not (member :lisp-gives keys))
                                     (not (getf keys :lisp-signals)))))
+                       (cons "Accepted, and stops as it runs, as Common Lisp signals"
+                             (lambda (keys)
+                               (and (getf keys :stops) (getf keys :lisp-signals))))
+                       (cons "Accepted, and stops where Common Lisp goes on"
+                             (lambda (keys)
+                               (and (getf keys :stops) (member :lisp-gives keys))))
                        (cons "Accepted, and wrong: to be put right"
                              (lambda (keys)
                                (and (member :gives keys)
@@ -677,7 +697,8 @@ becomes of them."
                        do (format stream "- ~A~@[: ~A~]~@[ (what would ~A: ~A)~]~%"
                                   name
                                   (or (getf keys :unsafe) (getf keys :wrong)
-                                      (getf keys :differs) (getf keys :decided))
+                                      (getf keys :differs) (getf keys :decided)
+                                      (getf keys :stops))
                                   (and (getf keys :lifts)
                                        (if (member :gives keys)
                                            "put it right"

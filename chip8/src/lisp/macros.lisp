@@ -93,7 +93,7 @@
          (tagbody
             ,top
             (when ,rest
-              (let ((,variable (car ,rest))) ,@body)
+              (let ((,variable (%first ,rest))) ,@body)
               (setq ,rest (cdr ,rest))
               (go ,top)))
          ,result))))
