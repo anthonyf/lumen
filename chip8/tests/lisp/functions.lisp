@@ -108,7 +108,7 @@
     (defun main () (measure #'length '(1 2 3))))
    3)
   ("a program that gives = another meaning still calls the right function"
-   ((defun = (a b) nil)
+   ((defun xo-lisp/tests/own::= (a b) nil)
     (defun square (n) (* n n))
     (defun next (n) (+ n 1))
     (defun call-it (f n)

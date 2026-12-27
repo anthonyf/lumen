@@ -81,6 +81,7 @@ Common Lisp is refused, and not left to stop the compiler."
 
 (define-definer ("DEFMACRO" :least 2 :named-p t) (form library-p)
   (with-parts (name lambda-list &rest body) ((rest form) form)
+    (unless library-p (check-function-name name form))
     ;; It is no longer what a DEFSTRUCT made, if it was.
     (remhash name (program-readers *program*))
     (setf (gethash name (program-macros *program*))
@@ -93,6 +94,7 @@ Common Lisp is refused, and not left to stop the compiler."
 (defun define-variable (form)
   (with-parts (name &optional init documentation) ((rest form) form)
     (declare (ignore documentation))
+    (check-variable-name name form)
     (let ((var (make-var :name name :kind :global :assigned-p t)))
       (setf (gethash name (program-globals *program*)) var)
       (push var (program-global-order *program*))
@@ -107,6 +109,7 @@ Common Lisp is refused, and not left to stop the compiler."
 (define-definer ("DEFCONSTANT" :least 2 :named-p t :kind "VALUE") (form library-p)
   (with-parts (name value &optional documentation) ((rest form) form)
     (declare (ignore documentation))
+    (check-variable-name name form)
     (let ((value (constant-form-value value form)))
       (check-number-fits value form)
       (setf (gethash name (program-constants *program*))
@@ -115,6 +118,7 @@ Common Lisp is refused, and not left to stop the compiler."
 
 (define-definer ("DEFTYPE" :least 2 :named-p t) (form library-p)
   (with-parts (name lambda-list &rest body) ((rest form) form)
+    (check-type-name name form)
     (setf (gethash name (program-types *program*))
           (let ((arguments (gensym "ARGUMENTS")))
             (compile-own `(lambda (,arguments)
@@ -236,6 +240,7 @@ form of the program is not run as Common Lisp, which could do anything."
   (with-parts (name lambda-list &rest body) ((rest form) form)
     (unless (or (and name (symbolp name)) (function-name-p name))
       (refuse 'malformed-form form "~S can't be the name of a function." name))
+    (unless library-p (check-function-name name form))
     (let* ((key (if (consp name) (list 'setf (second name)) name))
            (*definition* name))
       (when (gethash key (program-functions *program*))
