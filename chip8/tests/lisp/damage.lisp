@@ -89,7 +89,8 @@ did: the error of Lisp's own, or that it went on too long."
            (let ((*error-output* (make-broadcast-stream)))
              (handler-case (progn (xo-lisp:compile-program forms) nil)
                (xo-lisp:xo-lisp-error () nil)
-               (error (condition)
+               ;; Running out of stack is no error, and stops it as much.
+               (serious-condition (condition)
                  (format nil "~A: ~A" (type-of condition)
                          (remove #\Newline (princ-to-string condition))))))))
     #+sbcl (handler-case (sb-ext:with-timeout 30 (compile-them))
