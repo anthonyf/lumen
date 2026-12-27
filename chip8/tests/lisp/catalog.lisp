@@ -507,29 +507,27 @@
    :gives 2)
   ("used as a number with no test"
    ((defvar *n* 2) (defun f () (when (= *n* 1) 7)) (defun main () (+ 1 (f))))
-   :refused xo-lisp:type-mismatch
-   :wrong "F gives NIL, which is no number: Common Lisp signals an error."
-   )
+   :stops "F gives NIL, which is no number, and the program stops where it is added to."
+   :lisp-signals t)
   ("given NIL within the test, and used as a number where it came out true"
    ((defvar *n* 1)
     (defun main ()
       (let ((x (when (= *n* 1) 5))) (if (and x (progn (setq x nil) t)) (+ x 1) 3))))
-   :refused xo-lisp:type-mismatch
-   :wrong "X is NIL where it is added to: Common Lisp signals an error.")
+   :stops "X is NIL where it is added to: the SETQ is seen, and X is looked at there."
+   :lisp-signals t)
   ("used past a tag that is gone to round the test"
    ((defvar *n* 2) (defun f () (when (= *n* 1) 5))
     (defun main ()
       (let ((k (f)) (s 0))
         (tagbody (go a) (when (null k) (return-from main 9)) a (setq s (+ k 1)))
         s)))
-   :refused xo-lisp:type-mismatch
-   :wrong "K is NIL at the tag: Common Lisp signals an error.")
+   :stops "K is NIL at the tag, and is looked at where it is added to."
+   :lisp-signals t)
   ("given NIL in one arm and used as a number in the other"
    (let ((x nil) (s 0))
      (dolist (e (list 1 2 3 4)) (if x (progn (incf s x) (setq x nil)) (setq x e)))
      s)
-   :refused xo-lisp:type-mismatch
-   :right 4 :lifts "knowing a variable is a number from a test of it to the next SETQ of it, and not only when no SETQ gives it NIL")
+   :gives 4)
   ("a number or NIL in a list"
    ((defvar *n* 1)
     (defun main () (let ((v (list (when (= *n* 1) 0) nil))) (if (car v) 1 2))))
@@ -537,8 +535,7 @@
    :right 1 :lifts "a list that holds a number or NIL")
   ("a number or NIL compared with a number"
    ((defvar *n* 1) (defun main () (let ((x (when (= *n* 1) 4))) (if (eq x 4) 1 2))))
-   :refused xo-lisp:type-mismatch
-   :right 1 :lifts "comparing a number or NIL with a number")
+   :gives 1)
   ("a number of two bytes or NIL"
    ((defvar *n* 1) (defun f () (when (= *n* 1) 300)) (defun main () (if (f) 1 2)))
    :refused xo-lisp:not-built
@@ -548,6 +545,165 @@
 ;;; of numbers that is false where it is tested, and what a variable that
 ;;; is tested holds; used as a number, it stops the program, where Common
 ;;; Lisp signals an error.
+
+(define-catalog "NIL where a number is used"
+  ("a parameter left out with no value, used as a number"
+   ((defun f (a &optional b) (+ a b))
+    (defun main () (f 5)))
+   :stops "B is NIL, and the program stops where it is added."
+   :lisp-signals t)
+  ("what a function gives, where it gives a number"
+   ((defun f (c) (when c 5))
+    (defun main () (+ 1 (f t))))
+   :gives 6)
+  ("what a function gives, where it gives NIL"
+   ((defun f (c) (when c 5))
+    (defun main () (+ 1 (f nil))))
+   :stops "F gives NIL, and the program stops where it is added to."
+   :lisp-signals t)
+  ("a variable given NIL after the test that found it a number"
+   (let ((x (when (= 1 1) 1))) (when x (setq x nil) (+ x 1)))
+   :stops "The SETQ is seen, and X is looked at again where it is added to."
+   :lisp-signals t)
+  ("a variable used past a loop that the test for NIL only leaves"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f nil))) (when (null k) (loop (return))) (+ k 1))))
+   :stops "K is NIL past the loop."
+   :lisp-signals t)
+  ("a LAMBDA given NIL where the type of the function says a number"
+   ((declaim (inline ap))
+    (defun ap (g a)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
+      (funcall g a))
+    (defun main () (ap (lambda (e) (if e 1 7)) nil)))
+   :stops "What the type says is a number is NIL."
+   :lisp-signals t)
+  ("an AND whose first part is a number, used as a number"
+   ((defun f (a b) (+ 1 (and a b)))
+    (defun g (c) (when (> c 0) c))
+    (defun main () (f (g 1) 7)))
+   :gives 8)
+  ("an AND whose first part is NIL, used as a number"
+   ((defun f (a b) (+ 1 (and a b)))
+    (defun g (c) (when (> c 0) c))
+    (defun main () (f (g 0) 7)))
+   :stops "The AND gives NIL."
+   :lisp-signals t)
+  ("an AND whose first part is a test that holds, used as a number"
+   ((defun f (a b) (+ 1 (and (> a 1) b)))
+    (defun main () (f 3 7)))
+   :gives 8)
+  ("an AND whose first part is a test that fails, used as a number"
+   ((defun f (a b) (+ 1 (and (> a 1) b)))
+    (defun main () (f 1 7)))
+   :stops "The AND gives NIL."
+   :lisp-signals t)
+  ("an AND of a variable that a SETQ gives NIL further down, used as a number"
+   (let ((a 1) (r 0)) (setq r (+ 1 (and a 5))) (setq a nil) r)
+   :gives 6)
+  ("a variable given NIL beside the variable it is known through"
+   (let ((x (when (= 1 1) 1)))
+     (let ((none (null x)) (z (progn (setq x nil) 1)))
+       (if none z (+ x 1))))
+   :stops "X is NIL by the time it is added to."
+   :lisp-signals t)
+  ("a variable known through another that is given a new value, where it is a number"
+   (let ((x (when (= 1 1) 1)))
+     (let ((none (null x)))
+       (setq none nil)
+       (if none 0 (+ x 1))))
+   :gives 2)
+  ("a variable known through another that is given a new value, where it is NIL"
+   (let ((x (when (= 1 2) 1)))
+     (let ((none (null x)))
+       (setq none nil)
+       (if none 0 (+ x 1))))
+   :stops "NONE no longer says whether X is NIL, and X is."
+   :lisp-signals t)
+  ("a number or NIL compared with a number by <"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (if (< x 4) 1 2))))
+   :stops "NIL is no number to compare."
+   :lisp-signals t)
+  ("a number or NIL counted up"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (incf x) 3)))
+   :stops "NIL is no number to add to."
+   :lisp-signals t)
+  ("a number or NIL as how many times a DOTIMES goes round"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4)) (s 0)) (dotimes (i x) (incf s)) s)))
+   :stops "NIL is no number of times."
+   :lisp-signals t)
+  ("a number or NIL given to a parameter declared a number, where it is a number"
+   ((defvar *n* 1)
+    (defun g (a) (declare (type (unsigned-byte 8) a)) (+ a 3))
+    (defun main () (let ((x (when (= *n* 1) 4))) (g x))))
+   :gives 7)
+  ("a number or NIL given to a parameter declared a number, where it is NIL"
+   ((defvar *n* 2)
+    (defun g (a) (declare (type (unsigned-byte 8) a)) 7)
+    (defun main () (let ((x (when (= *n* 1) 4))) (g x))))
+   :stops "What is declared a number is given NIL."
+   :lisp-signals t)
+  ("a number or NIL given to a variable declared a number, where it is a number"
+   ((defvar *n* 1)
+    (defun main ()
+      (let ((y (when (= *n* 1) 4)))
+        (let ((x y)) (declare (type (unsigned-byte 8) x)) (+ x 1)))))
+   :gives 5)
+  ("a number or NIL given to a parameter that only tests it"
+   ((defvar *n* 2)
+    (defun g (a) (if a 1 7))
+    (defun main () (let ((x (when (= *n* 1) 4))) (g x))))
+   :gives 7)
+  ("a number or NIL that is never used as a number"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (if (eq x nil) 1 2))))
+   :gives 1)
+  ("a number or NIL used as a number in a loop, till a SETQ gives it NIL"
+   ((defvar *n* 1)
+    (defun main ()
+      (let ((x (when (= *n* 1) 4)) (s 0))
+        (dotimes (i 3) (when x (incf s x) (when (= i 1) (setq x nil))))
+        s)))
+   :gives 8)
+  ("a variable given what is popped at the foot of a loop, tested at its head"
+   (let ((l (list 3 4 5)) (n 0))
+     (let ((x (pop l)))
+       (loop (unless x (return n)) (incf n x) (setq x (pop l)))))
+   :gives 12)
+  ("what is used as a number and thrown away"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (+ x 1) 9)))
+   :stops "The sum is worked out though it is not wanted, as Common Lisp works it out."
+   :lisp-signals t)
+  ;; Where only numbers are held, NIL can't be put, and the program stops
+  ;; though Common Lisp goes on.
+  ("NIL put in a list of numbers"
+   ((defvar *n* 2)
+    (defun main () (let ((v (list (when (= *n* 1) 0) 3))) (if (car v) 1 2))))
+   :stops "A list of numbers holds no NIL."
+   :lisp-gives 2 :lifts "a list that holds a number or NIL")
+  ("NIL put at the front of a list of numbers by CONS"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (let ((l (cons x nil))) (if (car l) 1 2)))))
+   :stops "A list of numbers holds no NIL."
+   :lisp-gives 2 :lifts "a list that holds a number or NIL")
+  ("NIL put in an array of numbers"
+   ((defvar *n* 2)
+    (defun main ()
+      (let ((a (make-array 2 :initial-element 1)) (x (when (= *n* 1) 4)))
+        (setf (aref a 0) x)
+        (if (aref a 0) 1 2))))
+   :stops "An array of numbers holds no NIL."
+   :lisp-gives 2 :lifts "an array that holds a number or NIL")
+  ("a number or NIL as the key of a CASE"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (case x (4 1) (t 2)))))
+   :stops "CASE compares its key as a number."
+   :lisp-gives 2 :lifts "a CASE whose key is a number or NIL"))
 
 (define-catalog "The first of an empty list"
   ("the car of an empty list of numbers, tested"
@@ -647,8 +803,7 @@
    :stops "There is no cell to put it in." :lisp-signals t)
   ("the first of a list in a variable that is tested, and used without the test"
    (let ((l (list 3 7 9))) (let ((x (car l))) (when x (setf (car l) 1)) (+ x 1)))
-   :refused xo-lisp:type-mismatch
-   :right 4 :lifts "nothing: X may be NIL where it is added to, and is a number only by what the list holds as the program runs")
+   :gives 4)
   ("the first of an empty list of numbers of 16 bits, in a variable that is tested"
    (let ((l (list 1000))) (pop l) (let ((x (car l))) (if x 1 2)))
    :stops "A number of 16 bits or NIL is not held, so the variable is a number."
@@ -674,21 +829,19 @@
    :gives 2)
   ("a variable tested, then given the first of an empty list by SETQ and used as a number"
    (let ((l (list 3 4)) (x 5)) (when x (setq x (nth 3 l)) (+ x 1)))
-   :refused xo-lisp:type-mismatch
-   :wrong "The test was of what it held before: Common Lisp signals where the list is too short.")
+   :stops "The test was of what it held before, and it is looked at again where it is added to."
+   :lisp-signals t)
   ("a variable given what is popped by SETQ at the top of a loop, tested, and used as a number"
    (let ((l (list 3 4 5)) (x 0) (n 0))
      (loop (setq x (pop l)) (when (null x) (return n)) (incf n x)))
-   :refused xo-lisp:type-mismatch
-   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
+   :gives 12)
   ("the variable of a DO stepped by what is popped, tested, and used as a number"
    (let ((l (list 3 4 5)) (n 0)) (do ((x (pop l) (pop l))) ((not x) n) (incf n x)))
-   :refused xo-lisp:type-mismatch
-   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
+   :gives 12)
   ("a SETQ of the first of an empty list, used as a number"
    (let ((l (list 1)) (x 0)) (pop l) (+ (if x 10 20) (setq x (pop l))))
-   :refused xo-lisp:type-mismatch
-   :wrong "NIL is no number: Common Lisp signals where the list is empty.")
+   :stops "NIL is no number, and the program stops where it is added."
+   :lisp-signals t)
   ("an IF with the first of an empty list for an arm, as the test of a WHEN"
    (let ((l (list 1)) (c 1)) (pop l) (let ((r (when (if (= c 1) (car l) 5) 7))) (if r 1 2)))
    :gives 2)
@@ -716,18 +869,14 @@
    :stops "It is declared a number, and NIL is none." :lisp-signals t)
   ("the first of an empty list in a variable, where the list is tested and not the variable"
    (let ((l (list 1))) (pop l) (let ((x (car l))) (if (null l) 0 (+ x 1))))
-   :stops "A variable that is never tested is a number, and there is none to give it."
-   :lisp-gives 0
-   :lifts "a variable given the first of a list holding a number or NIL though it is not tested, and the program stopping where it is used as a number")
+   :gives 0)
   ("the first of an empty list given by name to a parameter that is tested"
    ((defun f (x &key (y 3)) (if y (+ x 1) x))
     (defun main () (let ((l (list 1))) (pop l) (f 1 :y (car l)))))
-   :stops "What is given by name is not seen to be the first of a list."
-   :lisp-gives 1 :lifts "a parameter given by name being a number or NIL as one given in its place is")
+   :gives 1)
   ("the first of an empty list copied to a variable that is tested"
    (let ((l (list 1))) (pop l) (let ((x (car l)) (y 0)) (setq y x) (if y 1 2)))
-   :stops "The variable it is first given to is not tested, and is a number."
-   :lisp-gives 2 :lifts "a variable being tested by a test of what it is copied to")
+   :gives 2)
   ("the first of an empty list as the key of a CASE"
    (let ((l (list 1))) (pop l) (case (car l) (1 5) (t 7)))
    :stops "The key is compared as a number."
@@ -735,8 +884,7 @@
   ("the first of an empty list given for a field that holds a number or NIL"
    ((defstruct s (f nil :type (or null (unsigned-byte 8))))
     (defun main () (let ((l (list 1))) (pop l) (let ((s (make-s :f (car l)))) (if (s-f s) 1 2)))))
-   :stops "What a structure is made with is not seen to be the first of a list."
-   :lisp-gives 2 :lifts "the first of a list given to a field where a structure is made, as a SETF of the field takes it")
+   :gives 2)
   ("the first of an empty list left by RETURN-FROM, and tested"
    (let ((l (list 1)) (c 2)) (pop l) (if (block b (if (= c 2) (return-from b (car l)) 5)) 1 2))
    :stops "What a BLOCK gives is a number."

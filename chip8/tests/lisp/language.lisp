@@ -541,37 +541,6 @@
    nil))
 
 (define-refusal-tests
-  ("a parameter left out with no value, used as a number"
-   ((defun f (a &optional b) (+ a b))
-    (defun main () (f 5)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("a number or NIL, used as a number"
-   ((defun f (c) (when c 5))
-    (defun main () (+ 1 (f t))))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("a number or NIL, used as a number after it is given a new value"
-   ((defun main ()
-      (let ((x (when (= 1 1) 1))) (when x (setq x nil) (+ x 1)))))
-   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
-  ("a number or NIL given NIL within the test that finds it is not"
-   ((defun main ()
-      (let ((x (when (= 1 1) 1)))
-        (if (and x (progn (setq x nil) t)) (+ x 1) 3))))
-   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
-  ("a number or NIL used past a loop that the test for NIL only leaves"
-   ((defun f (c) (when c 5))
-    (defun main ()
-      (let ((k (f nil))) (when (null k) (loop (return))) (+ k 1))))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("a number or NIL used at a tag that is gone to past the test"
-   ((defun f (c) (when c 5))
-    (defun main ()
-      (let ((k (f nil)) (s 0))
-        (tagbody (go a)
-           (when (null k) (return-from main 9))
-         a (setq s (+ k 1)))
-        s)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
   ("a number or NIL in the type of a list"
    ((defun main ()
       (let ((v nil))
@@ -585,13 +554,6 @@
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 1))))
    xo-lisp:not-built nil "kept as a value can't give or take a number or NIL")
-  ("a LAMBDA given NIL where the type of the function says a number"
-   ((declaim (inline ap))
-    (defun ap (g a)
-      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
-      (funcall g a))
-    (defun main () (ap (lambda (e) (if e 1 7)) nil)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
   ("NIL given to what goes into an instruction"
    ((defun main () (buzz nil) 7))
    xo-lisp:type-mismatch nil "N is NIL here, and an ASM takes a variable that holds a number")
@@ -604,19 +566,6 @@
     (defun main ()
       (let ((d (mb 2)) (y 3)) (if (or d (> y 0)) 1 2))))
    xo-lisp:type-mismatch)
-  ("an AND whose first part may be NIL, used as a number"
-   ((defun f (a b) (+ 1 (and a b)))
-    (defun g (c) (when (> c 0) c))
-    (defun main () (f (g 1) 7)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("an AND whose first part is a test, used as a number"
-   ((defun f (a b) (+ 1 (and (> a 1) b)))
-    (defun main () (f 3 7)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("an AND of a variable that a SETQ gives NIL further down, used as a number"
-   ((defun main ()
-      (let ((a 1) (r 0)) (setq r (+ 1 (and a 5))) (setq a nil) r)))
-   xo-lisp:type-mismatch nil "it may be NIL here")
   ("a number or NIL given to what goes into an instruction"
    ((defun main ()
       (let ((d nil))
@@ -633,24 +582,6 @@
    ((defun f (x) (declare (type (unsigned-byte 8) x)) (if x 1 2))
     (defun main () (f nil)))
    xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
-  ("a number or NIL given NIL beside the variable it is known through"
-   ((defun main ()
-      (let ((x (when (= 1 1) 1)))
-        (let ((none (null x)) (z (progn (setq x nil) 1)))
-          (if none z (+ x 1))))))
-   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
-  ("a number or NIL in a list"
-   ((defun main ()
-      (let ((v (list (when (= 1 1) 1) 2)))
-        (if (car v) 1 2))))
-   xo-lisp:type-mismatch nil "it may be NIL here")
-  ("a number or NIL known through a variable, after it is given a new value"
-   ((defun main ()
-      (let ((x (when (= 1 1) 1)))
-        (let ((none (null x)))
-          (setq none nil)
-          (if none 0 (+ x 1))))))
-   xo-lisp:type-mismatch nil "NONE is given a new value")
   ("a number of two bytes or NIL"
    ((defun f (c) (when c 300))
     (defun main () (if (f t) 1 2)))
