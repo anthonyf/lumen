@@ -278,6 +278,11 @@ So far:
   variable of its own.
 - What a test finds is kept for 128 variables, and through 64 others at
   most; past that, a variable has to be tested again.
+- An `and` or a `when` gives a number or NIL, though what it tests is a
+  number, which is never NIL, or a constant: `(and a b)` of two numbers
+  is refused where a number is wanted, as is a number or NIL used in the
+  arm of an `(if nil ...)` that never runs. So a number of 16 bits can't
+  be the last part of an `and` either, though the `and` is only tested.
 - A function whose last form is a number down one path and NIL down
   another gives a number or NIL though no caller looks at it, which
   costs two instructions where it returns.

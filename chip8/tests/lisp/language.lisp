@@ -440,6 +440,22 @@
           (when (or (null best) (> x best)) (incf r (setq best x))))
         r)))
    12)
+  ("what a SETQ of a number gives is a number, where the variable is declared a number or NIL"
+   ((defun f (c)
+      (let ((k nil) (m 0))
+        (declare (type (or null (unsigned-byte 8)) k))
+        (setq m (setq k c))
+        (+ m (if k k 100))))
+    (defun main () (f 5)))
+   10)
+  ("what a SETQ of what may be NIL gives may be NIL, where the variable is declared so"
+   ((defun g (c) (when (> c 0) c))
+    (defun f (c)
+      (let ((k 1))
+        (declare (type (or null (unsigned-byte 8)) k))
+        (if (setq k (g c)) 1 2)))
+    (defun main () (+ (f 0) (* 10 (f 3)))))
+   12)
   ("a variable that starts as a number written out, tested, and then given one of 16 bits"
    ((defun main ()
       (let ((lives 3) (score 0))
