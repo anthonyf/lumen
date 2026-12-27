@@ -105,6 +105,11 @@ program wrote EXPANDER, so whatever goes wrong in it is the program's."
 
 ;;; --- Bodies and declarations --------------------------------------------
 
+(defun quoted-p (form)
+  "Whether FORM is (QUOTE thing), written as it has to be."
+  (and (consp form) (named-p (first form) "QUOTE")
+       (proper-list-p form) (= 2 (length form))))
+
 (defun check-number-fits (number form)
   "Refuse FORM, where NUMBER is written, if no type holds NUMBER: it would
 be cut down to a number that some type does hold, which is another."
@@ -121,6 +126,10 @@ string before the forms is taken for documentation and dropped."
     (loop
       (cond ((and (stringp (first body)) (rest body)) (pop body))
             ((and (consp (first body)) (named-p (first (first body)) "DECLARE"))
+             (unless (proper-list-p (first body))
+               (refuse 'malformed-form (first body)
+                       "A DECLARE is a list of declarations, and this one ~
+                        doesn't end as a list does."))
              (setf declarations (append declarations (rest (pop body)))))
             (t (return))))
     (values declarations body)))
@@ -214,6 +223,10 @@ program has been read, whether or not anything calls it."
 
 (defun parse-lambda-list (fn form)
   "Make FN's parameters from its lambda list."
+  (unless (proper-list-p (fn-lambda-list fn))
+    (refuse 'malformed-form form
+            "The parameters of a function are a list of names, and ~S is not one."
+            (fn-lambda-list fn)))
   (let ((state :required))
     (dolist (item (fn-lambda-list fn))
       (flet ((parameter (name)
@@ -2156,7 +2169,7 @@ not what was meant."
     ;; The type is read as written, and is no value to hold to anything.
     (when (and (consp type) (eq (first type) *held*))
       (setf type (third type)))
-    (unless (and (consp type) (named-p (first type) "QUOTE"))
+    (unless (quoted-p type)
       (refuse 'malformed-form form "COERCE takes a type that is quoted."))
     (let ((node (convert value))
           (type (parse-type (second type) form)))

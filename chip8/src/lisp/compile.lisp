@@ -60,6 +60,16 @@ kept, and NIL is the value."
                  "Only definitions can be written outside a function, and ~A ~
                   is not one." head)))))
 
+(defun compile-own (lambda-form form)
+  "The function that LAMBDA-FORM is, which is Common Lisp that the program
+wrote, in the DEFMACRO or DEFTYPE that is FORM. What can't be read as
+Common Lisp is refused, and not left to stop the compiler."
+  (handler-case (compile nil lambda-form)
+    (error (condition)
+      (refuse 'malformed-form form
+              "This ~A can't be read as the Common Lisp it is written in: ~A"
+              (first form) condition))))
+
 (define-definer "DEFUN" (form library-p)
   (define-function form library-p))
 
@@ -69,9 +79,10 @@ kept, and NIL is the value."
     (remhash name (program-readers *program*))
     (setf (gethash name (program-macros *program*))
           (let ((whole (gensym "FORM")))
-            (compile nil `(lambda (,whole)
+            (compile-own `(lambda (,whole)
                             (destructuring-bind ,lambda-list (rest ,whole)
-                              ,@body)))))))
+                              ,@body))
+                         form)))))
 
 (defun define-variable (form)
   (with-parts (name &optional init documentation) ((rest form) form)
@@ -99,12 +110,15 @@ kept, and NIL is the value."
   (with-parts (name lambda-list &rest body) ((rest form) form)
     (setf (gethash name (program-types *program*))
           (let ((arguments (gensym "ARGUMENTS")))
-            (compile nil `(lambda (,arguments)
+            (compile-own `(lambda (,arguments)
                             (destructuring-bind ,lambda-list ,arguments
-                              ,@body)))))))
+                              ,@body))
+                         form)))))
 
 (define-definer ("DECLAIM" :kind :whole) (form library-p)
   (dolist (declaration (rest form))
+    (unless (and (consp declaration) (proper-list-p declaration))
+      (refuse 'malformed-form form "~S is not a declaration." declaration))
     (cond ((named-p (first declaration) "INLINE")
            (dolist (name (rest declaration))
              (let ((fn (gethash name (program-functions *program*))))
@@ -145,8 +159,7 @@ kept, and NIL is the value."
   (unless (>= (length form) 3)
     (refuse 'malformed-form form "DEFUN takes a name, parameters and a body."))
   (with-parts (name lambda-list &rest body) ((rest form) form)
-    (unless (or (and name (symbolp name))
-                (and (consp name) (named-p (first name) "SETF") (symbolp (second name))))
+    (unless (or (and name (symbolp name)) (function-name-p name))
       (refuse 'malformed-form form "~S can't be the name of a function." name))
     (let* ((key (if (consp name) (list 'setf (second name)) name))
            (*definition* name))
