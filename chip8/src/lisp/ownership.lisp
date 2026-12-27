@@ -29,6 +29,39 @@ borrows nothing once it has been.")
 (defvar *label-states* nil "label -> (:PENDING state ...) or (:SEEN moved).")
 (defvar *fresh-globals* '() "Global variables that nothing has been put in yet.")
 
+;;; A function called may move what a global variable owns and leave the
+;;; variable empty, or put something new in one that the caller had moved.
+;;; Neither is seen where the call is written, so it is noted of each
+;;; function once it has been checked, and a call does to the caller's
+;;; state what is noted of the function called. A function that reads a
+;;; global variable before putting anything in it needs the variable to
+;;; hold something where it is called: that is looked at once every
+;;; function is known, as what is borrowed over a call is.
+
+(defvar *entries* nil
+  "global -> the mark that stands for it in *MOVED* while nothing has been
+put in it since the function was entered. NIL if calls are not looked at.")
+(defvar *leaves* nil "FN -> the global variables it may leave moved.")
+(defvar *fills* nil
+  "FN -> the global variables that hold something whenever it returns,
+since it puts something in each on every way through it.")
+(defvar *needs* nil
+  "FN -> the global variables it uses, itself, before putting anything in
+them.")
+(defvar *assigns* nil
+  "FN -> the global variables that it, or something it calls, may put
+something in.")
+(defvar *waits* nil
+  "FN -> the functions still being checked that what is noted of FN waits
+on: FN ends by calling them, or by calling what does.")
+(defvar *moved-by* nil "An entry of *MOVED* -> the function whose call it is of.")
+(defvar *unchecked* '() "The functions that are not to be checked.")
+(defvar *calls-made* '()
+  "(caller called moved unfilled form definition place) for each call:
+MOVED is the entries of *MOVED* for the global variables that were moved
+where it is made, and UNFILLED the global variables that nothing had been
+put in since CALLER was entered.")
+
 ;;; --- Kinds --------------------------------------------------------------
 
 ;;; What a function does to a global variable is not seen where the function
@@ -429,18 +462,43 @@ from at once has the root :DEAD: it would be gone before the borrow."
 
 ;;; --- What has been moved ------------------------------------------------
 
+(defun entry-mark (var)
+  "The mark for VAR, a global variable that owns, or NIL."
+  (and *entries* (eq (var-kind var) :global) (owned-type-p (var-type var))
+       (or (gethash var *entries*)
+           (setf (gethash var *entries*) (list :entry var)))))
+
+(defun mark-p (entry) (consp (car entry)))
+
 (defun check-alive (var form)
   (let ((entry (and (listp *moved*) (assoc var *moved*))))
     (when entry
-      (refuse 'used-after-move form
-              "~A was moved, and holds nothing now. It was given up at ~S. ~
-               Use it before that, or put something new in it."
-              (var-name var) (cdr entry)
-              :moved-at (cdr entry) :about (var-name var)))))
+      (let ((by (and *moved-by* (gethash entry *moved-by*))))
+        (if by
+            (refuse 'used-after-move form
+                    "~A holds nothing now: ~A, which is called at ~S, moves ~
+                     it, itself or in something it calls. Use it before ~
+                     that call, or put something new in it."
+                    (var-name var) (fn-name by) (cdr entry)
+                    :moved-at (cdr entry) :about (var-name var))
+            (refuse 'used-after-move form
+                    "~A was moved, and holds nothing now. It was given up at ~S. ~
+                     Use it before that, or put something new in it."
+                    (var-name var) (cdr entry)
+                    :moved-at (cdr entry) :about (var-name var)))))
+    ;; Nothing has been put in it since this function was entered, so it
+    ;; is the caller's to have something in it.
+    (let ((mark (entry-mark var)))
+      (when (and mark (listp *moved*) (assoc mark *moved*))
+        (pushnew var (gethash *fn* *needs*))))))
 
 (defun unmark (var)
   (when (listp *moved*)
-    (setf *moved* (remove var *moved* :key #'car)))
+    (let ((mark (entry-mark var)))
+      (setf *moved* (remove-if (lambda (entry)
+                                 (or (eq (car entry) var)
+                                     (and mark (eq (car entry) mark))))
+                               *moved*))))
   (setf *surely* (remove var *surely*)))
 
 (defun join (moved surely)
@@ -899,6 +957,7 @@ given only by putting the other arguments in it."
                           (mapcar #'parameter-mode (fn-parameters (call-fn node))))
        (setf (call-arguments node) arguments)
        (note-lending (call-fn node) arguments (node-form node))
+       (note-call (call-fn node) (node-form node))
        (wrap-temporaries node temporaries)))
     (primitive
      (let* ((info (primitive-info (primitive-name node)))
@@ -982,18 +1041,140 @@ given only by putting the other arguments in it."
           (:pending (push (cons moved surely) (rest (gethash label *label-states*))))
           (:seen
            (dolist (entry moved)
-             (unless (assoc (car entry) (second state))
+             (unless (or (mark-p entry) (assoc (car entry) (second state)))
                (refuse 'used-after-move (cdr entry)
-                       "~A is moved here, inside a loop, and the next time ~
-                        round it would hold nothing. Put something new in it ~
-                        before the loop goes round, or move it after the loop."
+                       "~A is moved ~:[here~;~:*by ~A, which is called here~], ~
+                        inside a loop, and the next time round it would hold ~
+                        nothing. Put something new in it before the loop ~
+                        goes round, or ~:[move it~;make the call~] after the ~
+                        loop."
                        (var-name (car entry))
+                       (let ((by (and *moved-by* (gethash entry *moved-by*))))
+                         (and by (fn-name by)))
+                       (and *moved-by* (gethash entry *moved-by*))
                        :moved-at (cdr entry) :about (var-name (car entry)))))))))
     (setf *moved* :dead)
     (if releases
         (make-series :forms (append releases (list node)) :type (node-type node)
                      :form (node-form node))
         node)))
+
+;;; --- What a call does to the global variables ---------------------------
+
+(defun note-assigns (fns)
+  "Note, of each of FNS, the global variables that it or something it calls
+may put something in."
+  (dolist (fn fns)
+    (when (fn-body fn)
+      (labels ((look (node)
+                 (when (and (assignment-p node) (entry-mark (assignment-var node)))
+                   (pushnew (assignment-var node) (gethash fn *assigns*)))
+                 (map-children (lambda (child) (look child) child) node)))
+        (look (fn-body fn)))))
+  (loop while (let ((grown nil))
+                (dolist (fn fns grown)
+                  (when (fn-body fn)
+                    (dolist (called (raw-calls (fn-body fn)))
+                      (dolist (var (gethash called *assigns*))
+                        (unless (member var (gethash fn *assigns*))
+                          (push var (gethash fn *assigns*))
+                          (setf grown t)))))))))
+
+(defun note-call (called form)
+  "CALLED is called here, its arguments worked out. Do to the state what
+is noted of it: what it may leave moved is moved, and what it fills holds
+something."
+  (when (and *entries* (listp *moved*))
+    (multiple-value-bind (kind found) (gethash called *fn-kinds*)
+      (cond ((or (null (fn-body called)) (member called *unchecked*)))
+            ((not found) (check-ownership called))
+            ;; It is still being checked: this function ends by calling it,
+            ;; or it could be entered while it waits. What it leaves is not
+            ;; known yet, and is put with this function's when it is.
+            ((eq kind :working) (pushnew called (gethash *fn* *waits*)))))
+    (dolist (other (gethash called *waits*))
+      (pushnew other (gethash *fn* *waits*)))
+    (push (list *fn* called
+                (remove-if #'mark-p *moved*)
+                (loop for entry in *moved*
+                      when (mark-p entry) collect (second (car entry)))
+                form *definition* *place*)
+          *calls-made*)
+    ;; Whether one it may put something in is still empty is not known.
+    (setf *surely* (set-difference *surely* (gethash called *assigns*)))
+    (mapc #'unmark (gethash called *fills*))
+    (dolist (var (gethash called *leaves*))
+      (unless (assoc var *moved*)
+        (let ((entry (cons var form)))
+          (setf (gethash entry *moved-by*) called)
+          (push entry *moved*))))))
+
+(defun note-end (fn)
+  "FN's body has been checked, and the state is that where it returns."
+  (when *entries*
+    (when (listp *moved*)
+      (let ((owning (remove-if-not #'entry-mark
+                                   (program-global-order *program*))))
+        (setf (gethash fn *leaves*)
+              (remove-if-not (lambda (var) (assoc var *moved*)) owning))
+        (setf (gethash fn *fills*)
+              (remove-if (lambda (var)
+                           (or (assoc var *moved*)
+                               (assoc (entry-mark var) *moved*)
+                               ;; What it ends by calling may yet move it.
+                               (gethash fn *waits*)))
+                         owning))))
+    ;; What ends by calling FN leaves what FN leaves.
+    (maphash (lambda (other waits)
+               (when (member fn waits)
+                 (setf (gethash other *waits*) (remove fn waits))
+                 (unless (eq other fn)
+                   (setf (gethash other *leaves*)
+                         (union (gethash other *leaves*) (gethash fn *leaves*)))
+                   (setf (gethash other *fills*)
+                         (set-difference (gethash other *fills*)
+                                         (gethash fn *leaves*))))))
+             *waits*)))
+
+(defun check-calls ()
+  "Refuse each call to a function that uses a global variable which was
+moved where the call is made, itself or in something it calls."
+  (when *entries*
+    (let ((needs (make-hash-table :test #'eq)))
+      (maphash (lambda (fn vars) (setf (gethash fn needs) (copy-list vars)))
+               *needs*)
+      ;; What a function calls before putting anything in a variable may
+      ;; use it, and then the function does.
+      (loop while (let ((grown nil))
+                    (loop for (caller called nil unfilled) in *calls-made*
+                          do (dolist (var (gethash called needs))
+                               (when (and (member var unfilled)
+                                          (not (member var (gethash caller needs))))
+                                 (push var (gethash caller needs))
+                                 (setf grown t))))
+                    grown))
+      (loop for (nil called moved nil form definition place)
+              in (reverse *calls-made*)
+            do (let ((entry (find-if (lambda (entry)
+                                       (member (car entry) (gethash called needs)))
+                                     moved)))
+                 (when entry
+                   (call-guarded
+                    (lambda ()
+                      (let ((*definition* definition) (*place* place)
+                            (name (var-name (car entry)))
+                            (by (gethash entry *moved-by*)))
+                        (refuse 'used-after-move form
+                                "~A holds nothing where ~A is called here, ~
+                                 and ~A uses it, itself or in something it ~
+                                 calls: ~:[it was given up at ~S~;~:*~A, ~
+                                 which is called at ~S, moves it~]. Call ~A ~
+                                 before that, or put something new in ~A ~
+                                 first."
+                                name (fn-name called) (fn-name called)
+                                (and by (fn-name by)) (cdr entry)
+                                (fn-name called) name
+                                :moved-at (cdr entry) :about name))))))))))
 
 ;;; --- A function ---------------------------------------------------------
 
@@ -1173,7 +1354,11 @@ gives back."
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
-           (*moved* '()) (*surely* '())
+           ;; Nothing has been put in any global variable yet.
+           (*moved* (and *entries*
+                         (loop for var in (program-global-order *program*)
+                               when (entry-mark var) collect (list (entry-mark var)))))
+           (*surely* '())
            (*given-on* '())
            ;; What a caller has pending is no business of this function.
            (*pending* '())
@@ -1186,6 +1371,7 @@ gives back."
                             (fn-parameters fn)))
            (body (visit (fn-body fn) :any))
            (kind (kind-of body)))
+      (note-end fn)
       (when (consp kind)
         (dolist (root (rest kind))
           (unless (and (var-p root)

@@ -1031,3 +1031,93 @@
           (+ (k p 1) (car p)))))
     (defun main () (f)))
    3))
+
+;;; --- What a call does to a global variable ------------------------------
+
+(define-refusal-tests
+  ("a global variable read after a function called has moved out of it"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main () (setq *g* (list 3 4)) (stash) (car *g*)))
+   xo-lisp:used-after-move *g* "holds nothing now: STASH, which is called at")
+  ("a function that reads a global variable, called after it is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun show () (car *g*))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (show)))
+   xo-lisp:used-after-move *g* "holds nothing where SHOW is called here")
+  ("a function that reads a global variable in what it calls, called after it is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun show () (car *g*))
+    (defun outer () (show))
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (outer)))
+   xo-lisp:used-after-move *g* "holds nothing where OUTER is called here")
+  ("a function that moves out of a global variable, called twice"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main () (setq *g* (list 3 4)) (stash) (stash) (car *k*)))
+   xo-lisp:used-after-move *g* "holds nothing where STASH is called here")
+  ("a function that moves out of a global variable, called in a loop"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main () (setq *g* (list 3 4)) (dotimes (i 2) (stash)) (car *k*)))
+   xo-lisp:used-after-move *g* "is moved by STASH, which is called here, inside a loop")
+  ("a global variable given to a function to keep, by a function called, and read after"
+   ((defvar *g* nil)
+    (defun eat (l) (declare (owned l)) (car l))
+    (defun take () (eat (move *g*)))
+    (defun main () (setq *g* (list 5)) (take) (if *g* 1 2)))
+   xo-lisp:used-after-move *g*))
+
+(define-run-tests
+  ("a global variable filled again by a function called, after it is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun refill () (setq *g* (list 9)) 0)
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (refill) (+ (car *g*) (car *k*))))
+   12)
+  ("a global variable filled again by what a function called calls, after it is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun refill () (setq *g* (list 9)) 0)
+    (defun outer () (refill) 1)
+    (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (outer) (+ (car *g*) (car *k*))))
+   12)
+  ("a global variable given something new after a function called has moved out of it"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (let ((s 0))
+        (setq *g* (list 0 4))
+        (dotimes (i 3) (stash) (setq s (+ s (car *k*))) (setq *g* (list (+ i 1) 4)))
+        s)))
+   3))
+
+(define-leak-tests
+  ("what a function called puts in a global variable that was moved out of is freed when it is given something new"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun refill () (setq *g* (list 9 8 7)) 0)
+    (defun main ()
+      (dotimes (i rounds)
+        (setq *g* (list 3 4))
+        (setq *k* (move *g*))
+        (refill)
+        (setq *g* (list 1)))
+      (car *g*)))
+   1)
+  ("what a function called may put in a global variable that was moved out of is freed when it is given something new"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun maybe (n) (when (= n 1) (setq *g* (list 9 8 7))) 0)
+    (defun main ()
+      (dotimes (i rounds)
+        (setq *g* (list 3 4))
+        (setq *k* (move *g*))
+        (maybe (logand i 1))
+        (setq *g* (list 1)))
+      (car *g*)))
+   1)
+  ("a global variable moved out of by a function called and given something new, each time round"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (setq *g* (list 3 4))
+      (dotimes (i rounds) (stash) (setq *g* (list 3 4)))
+      (car *k*)))
+   3))

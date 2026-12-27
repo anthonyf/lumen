@@ -584,7 +584,15 @@ this machine."
               (*given-to-change* '())
               (*pending-given* '())
               (*mutable-lendings* '())
-              (*fresh-globals* (copy-list (program-global-order *program*))))
+              (*fresh-globals* (copy-list (program-global-order *program*)))
+              (*entries* (make-hash-table :test #'eq))
+              (*leaves* (make-hash-table :test #'eq))
+              (*fills* (make-hash-table :test #'eq))
+              (*needs* (make-hash-table :test #'eq))
+              (*assigns* (make-hash-table :test #'eq))
+              (*waits* (make-hash-table :test #'eq))
+              (*moved-by* (make-hash-table :test #'eq))
+              (*calls-made* '()))
           ;; The start first: what it gives a global is that global's
           ;; first value.
           ;; A function that comes to a call through a value with nothing
@@ -605,10 +613,13 @@ this machine."
                                              (mapc #'visit (raw-calls (fn-body fn)))))))
                                 (visit start))
                               (set-difference nothing (rest seen)))))))
-            (dolist (fn converted)
-              (unless (member fn left)
-                (guarded (check-ownership fn)))))
-          (check-lendings converted))
+            (note-assigns converted)
+            (let ((*unchecked* left))
+              (dolist (fn converted)
+                (unless (member fn left)
+                  (guarded (check-ownership fn))))))
+          (check-lendings converted)
+          (check-calls))
         ;; Recursion is looked for among whatever was converted, and the
         ;; rest takes the whole program, with nothing in it refused.
         (guarded
