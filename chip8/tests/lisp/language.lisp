@@ -483,6 +483,14 @@
       (let ((x 5) (a 1) (s 300))
         (+ (cond (1 x)) (if (> (+ 1 (and a s)) 300) 1 0)))))
    6)
+  ("a long chain of ANDs, each of the one before, that starts as a number written out"
+   ((defun main ()
+      (let* #.(cons '(v0 1)
+                    (loop for i from 1 to 40
+                          collect (list (intern (format nil "V~D" i))
+                                        (list 'and (intern (format nil "V~D" (1- i))) i))))
+        v40)))
+   40)
   ("an AND whose first part is NIL as the program runs gives NIL"
    ((defun g (c) (when (> c 0) c))
     (defun main ()

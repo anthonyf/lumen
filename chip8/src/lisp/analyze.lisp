@@ -23,9 +23,13 @@ constant or an address."
     (and init
          (not (var-assigned-p var))
          (eq (var-kind var) :local)
-         (cond ((address-p init) init)
-               ((nth-value 1 (constant-value init))
-                (constant (constant-value init) (node-type init) (node-form init)))))))
+         (if (address-p init)
+             init
+             ;; Once, and not once to ask and once more to have it: a
+             ;; variable that starts as another would double the work.
+             (multiple-value-bind (value known) (constant-value init)
+               (and known
+                    (constant value (node-type init) (node-form init))))))))
 
 (defun constant-value (node)
   "The value of NODE, and whether it is known now."
