@@ -338,8 +338,11 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
                 (:int (setf (tvar-low type) (min (tvar-low type) (tvar-low variable))
                             (tvar-high type) (max (tvar-high type) (tvar-high variable)))
                  ;; One less than nought and one past what 16 bits with
-                 ;; a sign hold: no type holds both.
-                 (when (and (minusp (tvar-low type)) (> (tvar-high type) 32767))
+                 ;; a sign hold, or one that is written and one past 65535
+                 ;; that was worked out: no type holds both.
+                 (unless (loop for (nil nil least greatest) in *integers*
+                               thereis (<= least (tvar-low type)
+                                           (tvar-high type) greatest))
                    (refuse 'type-mismatch form
                            "No type of number holds both ~D and ~D: a number ~
                             of 16 bits is from 0 to 65535, or from -32768 to ~
