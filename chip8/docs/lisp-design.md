@@ -324,7 +324,8 @@ Common Lisp has given one. Refused:
 has a name of its own that is spelled the same, and that one is the
 program's to define as a function, a variable or a structure. Some
 types go by how they are spelled, in whatever package: `list` and
-`boolean`, unless a structure of the program's is so called, and those
+`boolean`, unless a structure of the program's defined before then is
+so called, and those
 written with what they take, as `(unsigned-byte 8)`,
 `(or null (unsigned-byte 8))` and `(array ...)` are. A `deftype` of the
 program's that is spelled as one of them, in a package that shadows the
