@@ -43,6 +43,16 @@
   (jp %no-element)
   (jp %point))
 
+(define-routine "%POINT-STRUCT" (:needs ("%POINT" "%STOP"))
+  ;; I := V0:V1, which is a structure: if it is NIL the program stops,
+  ;; since there is no field there to read or to write.
+  %point-struct
+  (ld vc v0)
+  (or vc v1)
+  (sne vc 0)
+  (jp %no-structure)
+  (jp %point))
+
 (define-routine "%POINT-DE" ()
   ;; I := VD:VE.
   %point-de
@@ -73,7 +83,8 @@
 ;;; why: 1 for no memory left, 2 for an index outside its array, 3 for a
 ;;; division by nought, 4 for a number too big or too small for its type,
 ;;; 5 for the first of an empty list where a number was wanted, or a
-;;; write to the empty list, 6 for NIL where a number is used. VD:VE is the number that goes with it: how many
+;;; write to the empty list, 6 for NIL where a number is used, 7 for NIL
+;;; where a field of a structure is read or written. VD:VE is the number that goes with it: how many
 ;;; bytes were wanted, the index, or what was to be divided.
 ;;; Both are drawn, the reason first, and the machine is left going round
 ;;; at %HALTED with the registers as they are, for whoever looks.
@@ -97,6 +108,9 @@
   (jp %no-number-with-it)
   %no-number
   (ld vb 6)
+  (jp %no-number-with-it)
+  %no-structure
+  (ld vb 7)
   (jp %no-number-with-it)
   %overflow
   (ld vb 4)
@@ -319,6 +333,7 @@ is not into the heap, which is NIL, or something in the ROM."
 
 (defun point () (call-routine "%POINT"))
 (defun point-cell () (call-routine "%POINT-CELL"))
+(defun point-struct () (call-routine "%POINT-STRUCT"))
 
 (defun skip-if-nil (label)
   "Go to LABEL if V0:V1 is NIL, which it then is still."

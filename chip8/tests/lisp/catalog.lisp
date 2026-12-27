@@ -1326,8 +1326,27 @@
   ("a field of the first of an empty list of structures"
    ((defstruct s (f 0 :type (unsigned-byte 8)))
     (defun main () (let ((l (list (make-s :f 3)))) (pop l) (s-f (car l)))))
-   :gives 0 :lisp-signals t
-   :lifts "a check as the program runs that a structure read or written is one, and not NIL")
+   :stops "There is no structure to read the field of." :lisp-signals t)
+  ("a field of the first of an empty list of structures, read and not used"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list (make-s :f 3)))) (pop l) (s-f (car l)) 9)))
+   :stops "The field is read, though nothing uses it." :lisp-signals t)
+  ("a field of the first of an empty list of structures, written"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list (make-s :f 3)))) (pop l) (setf (s-f (car l)) 4) 1)))
+   :stops "There is no structure to write the field of." :lisp-signals t)
+  ("a list put in a field of the first of an empty list of structures"
+   ((defstruct bag (items nil :type list))
+    (defun main () (let ((l (list (make-bag)))) (pop l) (setf (bag-items (car l)) (list 1)) 1)))
+   :stops "There is no structure to write the field of." :lisp-signals t)
+  ("a field of a structure past the end of a list"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list (make-s :f 3)))) (s-f (nth 2 l)))))
+   :stops "There is no structure to read the field of." :lisp-signals t)
+  ("a field of the first of a list of structures that is tested first"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list (make-s :f 3)))) (pop l) (if (car l) (s-f (car l)) 7))))
+   :gives 7)
   ("the first of an empty list as the arm of an IF, in a variable that is tested"
    (let ((l (list 3)) (c 1)) (pop l) (let ((x (if (= c 1) (car l) 0))) (if x 1 2)))
    :gives 2))
