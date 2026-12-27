@@ -25,11 +25,19 @@ itself only where that is a jump. What is left:
   It is still made in a `dotimes` up to the array's own length, and for
   any index the compiler could see to be inside by what it was compared
   with. A program written with care should pay little.
-- **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
-  write the machine's address 0 today. Reading has to give something
-  that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
-  Lisp), and writing has to be refused where the compiler can see it and
-  to stop or do nothing where it can't.
+- **The empty list. Done, but for where NIL can't be carried.** `car`,
+  `cdr`, `pop` and `nth` of an empty list give NIL, as in Common Lisp,
+  and nothing is read; used as a number, or written to, the program
+  stops. What is left: the first of a list of numbers of 16 bits, and
+  what a function or an `if` gives that ends in the first of a list,
+  can't be NIL yet, so those stop for an empty list where Common Lisp
+  would go on, and so does a variable that is given the first of an
+  empty list and is never tested, though it is never used. A number of
+  16 bits or NIL, a result that is known to be tested, and a check where
+  such a variable is used and not where it is given, would lift them.
+- **NIL where a structure is wanted.** A field read or written through
+  NIL, as `(s-f (car xs))` of an empty list of structures, reads and
+  writes the machine's address 0. It has to stop the program.
 - **A number that passes the end of its type. Done.** A sum, a
   difference, a product or a shift up that its type does not hold stops
   the program, as an index outside its array does. A wrap that is meant

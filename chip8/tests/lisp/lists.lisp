@@ -9,7 +9,7 @@
   ("the third of a list"                (let ((xs (list 1 2 3))) (third xs)) 3 12)
   ("a list of 16-bit numbers"           (let ((xs (list 1000 2000))) (+ (first xs) (second xs))) 3000 8)
   ("the cdr of the last cell is nil"    (let ((xs (list 1))) (if (cdr xs) 1 0)) 0 4)
-  ("the car of nil is nought"           (let ((xs (list 1))) (car (cdr xs))) 0 4)
+  ("the car of nil is nil"              (let ((xs (list 1))) (if (car (cdr xs)) 1 0)) 0 4)
   ("null"                               (let ((xs (list 1))) (if (null (cdr xs)) 1 0)) 1 4)
   ("dolist adds a list up"
    (let ((xs (list 1 2 3 4)) (total 0)) (dolist (x xs) (incf total x)) total)
@@ -37,10 +37,10 @@
        (push 9 xs)
        (+ a b (car xs))))
    12 12)
-  ("pop on an empty list gives nought"
+  ("pop on an empty list gives nil"
    (let ((xs (list 5)))
      (pop xs)
-     (pop xs))
+     (if (pop xs) 1 0))
    0 4)
   ("setf of a car"
    (let ((xs (list 1 2 3)))

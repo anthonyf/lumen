@@ -123,7 +123,8 @@
     (defun main ()
       (setq *g* (list 3 4))
       (let ((xs (move *g*))) (+ (car xs) (rd)))))
-   :gives 3 :lisp-gives 6
+   :stops "The variable is empty once it is moved out of, and its first is read as a number."
+   :lisp-gives 6
    :lifts "a call counting as a use of each global variable the function called reads or changes")
   ("a list given anew at the top of a loop, and moved after, each time round"
    ((defvar *kept* nil)
@@ -273,8 +274,8 @@
    :unsafe "The cell popped owns the inner list, which is freed with it, and IN points at it.")
   ("a number put in a list that has been popped empty"
    (let ((xs (list 1)) (ys (list 2))) (pop xs) (setf (car xs) 5) (pop ys) (car ys))
-   :gives 5 :lisp-signals t
-   :lifts "a check as the program runs that a list changed is not empty: see Nothing undefined when a program runs, on the roadmap"))
+   :stops "There is no cell to put it in."
+   :lisp-signals t))
 
 (define-catalog "A borrow that would outlast what it borrows"
   ("part of a list given back from the LET that owns the list"
@@ -345,7 +346,8 @@
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)
     (defun main () (setq *g* (list 3 4)) (stash) (car *g*)))
-   :gives 0 :lisp-gives 3
+   :stops "The variable is empty once it is moved out of, and its first is read as a number."
+   :lisp-gives 3
    :lifts "a call counting as a move of each global variable the function called moves out of and leaves empty"))
 
 (define-catalog "Leaving early"
@@ -541,3 +543,276 @@
    ((defvar *n* 1) (defun f () (when (= *n* 1) 300)) (defun main () (if (f) 1 2)))
    :refused xo-lisp:not-built
    :right 1 :lifts "a number of 16 bits or NIL, which is three bytes"))
+
+;;; The first of an empty list is NIL, as it is in Common Lisp. For a list
+;;; of numbers that is false where it is tested, and what a variable that
+;;; is tested holds; used as a number, it stops the program, where Common
+;;; Lisp signals an error.
+
+(define-catalog "The first of an empty list"
+  ("the first of an empty list as the arm of an IF that a THE says is a number, thrown away"
+   (let ((g (list 4)) (h (list 2))) (pop g) (the (unsigned-byte 8) (if (car h) (car g) 1)) 3)
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("the first of an empty list as the arm of an IF that a THE says is a number, tested"
+   (let ((g (list 4)) (h (list 2))) (pop g) (if (the (unsigned-byte 8) (if (car h) (car g) 1)) 1 2))
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("an IF that a THE says is a number, down the arm that is one"
+   (let ((g (list 4)) (h (list 2))) (pop g) (pop h) (the (unsigned-byte 8) (if (car h) (car g) 1)))
+   :gives 1)
+  ("the first of an empty list that a THE says is a number, thrown away"
+   (let ((g (list 1))) (pop g) (the (unsigned-byte 8) (car g)) 3)
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of an empty list that a THE says is a number, tested"
+   (let ((g (list 1))) (pop g) (if (the (unsigned-byte 8) (car g)) 1 2))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("what is popped from an empty list that a THE says is a number, in a variable that is tested"
+   (let ((g (list 1))) (pop g) (let ((x (the (unsigned-byte 8) (pop g)))) (if x 1 2)))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of a list that a THE says is a number"
+   (let ((g (list 4 5))) (pop g) (+ (the (unsigned-byte 8) (car g)) (if (the (unsigned-byte 8) (car g)) 1 2)))
+   :gives 6)
+  ("the first of an empty list and of another, in a sum that is cut to its bits and only tested"
+   (let ((g (list 1)) (h (list 1))) (pop g) (if (logand (+ (car g) (car h)) 3) 1 2))
+   :stops "Each is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("the first of an empty list and a SETQ, in a sum that is cut to its bits and thrown away"
+   (let ((g (list 1)) (x 2)) (pop g) (logand (+ (car g) (setq x 3)) 255) x)
+   :stops "It is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("a sum of two firsts cut to its bits, last in a LET that owns the list and is thrown away"
+   (let ((acc 0))
+     (dotimes (r 2)
+       (let ((g (list 113 31))) (pop g) (logand (+ (car (cdr g)) (nth 0 g)) 255)))
+     acc)
+   :stops "The LET gives nothing, and the sum is worked as far as its firsts all the same."
+   :lisp-signals t)
+  ("what is popped from an empty list last in a LET that owns it, and thrown away"
+   (let ((n 0)) (dotimes (r 2) (let ((l (list 1))) (pop l) (pop l))) n)
+   :gives 0)
+  ("the first of an empty list in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1))) (pop l) (logand (+ (car l) 1) 255) 3)
+   :stops "It is used as a number, though what is made of it is not wanted."
+   :lisp-signals t)
+  ("what is popped from an empty list in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1))) (pop l) (logand (+ (pop l) 1) 255) 3)
+   :stops "It is used as a number, though what is made of it is not wanted."
+   :lisp-signals t)
+  ("the first of an empty list compared, and the answer thrown away"
+   (let ((l (list 1))) (pop l) (< (car l) 1) 3)
+   :stops "It is used as a number, though the answer is not wanted."
+   :lisp-signals t)
+  ("the first of an empty list in bits that are only tested"
+   (let ((l (list 1))) (pop l) (if (logand (car l) 3) 1 2))
+   :stops "It is used as a number, though only whether the bits are NIL is asked."
+   :lisp-signals t)
+  ("the first of an empty list asked whether it is NIL, and the answer thrown away"
+   (let ((l (list 1))) (pop l) (not (car l)) 3)
+   :gives 3)
+  ("two popped in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1 2 3))) (logand (+ (pop l) (pop l)) 255) (car l))
+   :gives 3)
+  ("the car of an empty list of numbers, tested"
+   ((defun f (xs) (if (car xs) 1 2))
+    (defun main () (let ((l (list 1))) (pop l) (f l))))
+   :gives 2)
+  ("the car of a list whose first is nought, tested"
+   (let ((l (list 0 5))) (if (car l) 1 2))
+   :gives 1)
+  ("the car of NIL written out, tested"
+   (if (car nil) 1 2)
+   :gives 2)
+  ("the car of an empty list of numbers of 16 bits, tested"
+   (let ((l (list 1000))) (+ (if (car l) 1 2) (progn (pop l) (if (car l) 10 20))))
+   :gives 21)
+  ("the car of an empty list of lists"
+   (let ((l (list (list 1 2)))) (pop l) (if (car l) 1 2))
+   :gives 2)
+  ("the cdr of an empty list"
+   (let ((l (list 7))) (pop l) (if (cdr l) 1 2))
+   :gives 2)
+  ("NOT and NULL of the car of a list"
+   (let ((l (list 7))) (+ (if (not (car (cdr l))) 10 20) (if (null (car l)) 1 2)))
+   :gives 12)
+  ("AND of the firsts of two lists, one empty"
+   (let ((l (list 7)) (e (list 1))) (pop e) (if (and (car l) (car e)) 1 2))
+   :gives 2)
+  ("OR of the first of an empty list and a number"
+   (let ((e (list 1))) (pop e) (or (car e) 30))
+   :gives 30)
+  ("OR of the first of a list and a number"
+   (let ((e (list 1))) (or (car e) 30))
+   :gives 1)
+  ("WHEN of the first of an empty list, which gives NIL"
+   (let ((e (list 1))) (pop e) (let ((r (when (car e) 5))) (if r 1 2)))
+   :gives 2)
+  ("SECOND and THIRD past the end, tested"
+   (let ((l (list 7))) (+ (if (second l) 1 2) (if (third l) 10 20) (if (first l) 100 200)))
+   :gives 122)
+  ("NTH past the end, tested"
+   (let ((l (list 7 8))) (+ (if (nth 5 l) 1 2) (if (nth 1 l) 10 20)))
+   :gives 12)
+  ("NTH past the end, in variables that are tested"
+   (let ((l (list 3 4))) (let ((a (nth 1 l)) (b (nth 2 l))) (+ (if a a 100) (if b b 50))))
+   :gives 54)
+  ("a pop of an empty list, tested"
+   (let ((l (list 0 7)) (n 0)) (loop (if (pop l) (incf n) (return n))))
+   :gives 2)
+  ("a pop of an empty list, which stays empty"
+   (let ((l (list 7))) (pop l) (pop l) (pop l) (if l 1 2))
+   :gives 2)
+  ("a pop into a variable that is tested, until the list is empty"
+   (let ((l (list 0 7 9)) (n 0))
+     (loop (let ((x (pop l))) (if x (incf n (+ x 1)) (return n)))))
+   :gives 19)
+  ("a pop into a variable, left by a test when the list is empty"
+   (let ((l (list 3 7 9)) (n 0))
+     (loop (let ((x (pop l))) (unless x (return n)) (incf n x))))
+   :gives 19)
+  ("a pop into a variable set again and again, copied to be tested"
+   (let ((l (list 3 4)) (x 0) (n 0))
+     (loop (setq x (pop l)) (let ((k x)) (when (null k) (return n)) (incf n k))))
+   :gives 7)
+  ("the first of a list given to a parameter that is tested"
+   ((defun f (x) (if x (+ x 1) 0))
+    (defun main () (let ((l (list 3))) (+ (f (car l)) (f (car (cdr l))) (f 5)))))
+   :gives 10)
+  ("the first of an empty list in a variable declared a number or NIL"
+   ((defun f (xs)
+      (let ((x (car xs))) (declare (type (or null (unsigned-byte 8)) x)) (if x x 99)))
+    (defun main () (let ((l (list 1))) (+ (f l) (progn (pop l) (f l))))))
+   :gives 100)
+  ("the first of an empty list in a variable used in a closure after a test"
+   (let ((l (list 3))) (let ((x (car l))) (if x (funcall (lambda (y) (+ x y)) 1) 0)))
+   :gives 4)
+  ("the variable of a DOLIST, tested and used as a number"
+   (let ((l (list 3 0 9)) (n 0)) (dolist (x l) (when x (incf n)) (incf n x)) n)
+   :gives 15)
+  ("DOLIST and LENGTH of an empty list"
+   (let ((l (list 1)) (n 0)) (pop l) (dolist (x l) (incf n)) (+ n (length l)))
+   :gives 0)
+  ("the car of an empty list of numbers, used as a number"
+   ((defun f (xs) (+ 1 (car xs)))
+    (defun main () (let ((l (list 1))) (pop l) (f l))))
+   :stops "NIL is no number." :lisp-signals t)
+  ("a pop of an empty list, used as a number"
+   (let ((l (list 7))) (pop l) (+ 1 (pop l)))
+   :stops "NIL is no number." :lisp-signals t)
+  ("NTH past the end, used as a number"
+   (let ((l (list 7 8))) (+ 1 (nth 5 l)))
+   :stops "NIL is no number." :lisp-signals t)
+  ("a number put in the car of an empty list"
+   (let ((l (list 1))) (pop l) (setf (car l) 5) 3)
+   :stops "There is no cell to put it in." :lisp-signals t)
+  ("a list put in the cdr of an empty list"
+   (let ((l (list 1))) (pop l) (setf (cdr l) nil) 3)
+   :stops "There is no cell to put it in." :lisp-signals t)
+  ("the first of a list in a variable that is tested, and used without the test"
+   (let ((l (list 3 7 9))) (let ((x (car l))) (when x (setf (car l) 1)) (+ x 1)))
+   :refused xo-lisp:type-mismatch
+   :right 4 :lifts "nothing: X may be NIL where it is added to, and is a number only by what the list holds as the program runs")
+  ("the first of an empty list of numbers of 16 bits, in a variable that is tested"
+   (let ((l (list 1000))) (pop l) (let ((x (car l))) (if x 1 2)))
+   :stops "A number of 16 bits or NIL is not held, so the variable is a number."
+   :lisp-gives 2 :lifts "a number of 16 bits or NIL, which is three bytes")
+  ("the first of an empty list given back by a function, and tested by its caller"
+   ((defun f (l) (car l)) (defun main () (let ((l (list 3))) (pop l) (if (f l) 1 2))))
+   :stops "What the function gives is a number, since nothing in it tests it."
+   :lisp-gives 2 :lifts "a function's result being a number or NIL where a caller tests it")
+  ("a SETQ of what is popped, tested, until the list is empty"
+   ((defvar *cur* nil)
+    (defun main ()
+      (let ((n 0) (q (list 1 2))) (loop (unless (setq *cur* (pop q)) (return n)) (incf n)))))
+   :gives 2)
+  ("a SETQ of the first of an empty list, tested, and the variable tested after"
+   (let ((l (list 1)) (x 0)) (pop l) (+ (if (setq x (car l)) 1 2) (if x 10 20)))
+   :gives 22)
+  ("a SETQ of a SETQ of the first of an empty list"
+   (let ((l (list 1)) (x 0) (y 0))
+     (pop l) (setq y (setq x (car l))) (+ (if x 10 20) (if y 1 2)))
+   :gives 22)
+  ("a SETQ of the first of an empty list, tested, of a variable tested nowhere else"
+   (let ((l (list 1)) (x 5)) (pop l) (if (setq x (car l)) 1 2))
+   :gives 2)
+  ("a variable tested, then given the first of an empty list by SETQ and used as a number"
+   (let ((l (list 3 4)) (x 5)) (when x (setq x (nth 3 l)) (+ x 1)))
+   :refused xo-lisp:type-mismatch
+   :wrong "The test was of what it held before: Common Lisp signals where the list is too short.")
+  ("a variable given what is popped by SETQ at the top of a loop, tested, and used as a number"
+   (let ((l (list 3 4 5)) (x 0) (n 0))
+     (loop (setq x (pop l)) (when (null x) (return n)) (incf n x)))
+   :refused xo-lisp:type-mismatch
+   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
+  ("the variable of a DO stepped by what is popped, tested, and used as a number"
+   (let ((l (list 3 4 5)) (n 0)) (do ((x (pop l) (pop l))) ((not x) n) (incf n x)))
+   :refused xo-lisp:type-mismatch
+   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
+  ("a SETQ of the first of an empty list, used as a number"
+   (let ((l (list 1)) (x 0)) (pop l) (+ (if x 10 20) (setq x (pop l))))
+   :refused xo-lisp:type-mismatch
+   :wrong "NIL is no number: Common Lisp signals where the list is empty.")
+  ("an IF with the first of an empty list for an arm, as the test of a WHEN"
+   (let ((l (list 1)) (c 1)) (pop l) (let ((r (when (if (= c 1) (car l) 5) 7))) (if r 1 2)))
+   :gives 2)
+  ("an IF with what is popped from an empty list for an arm, as a test"
+   (let ((l (list 1)) (c 1)) (pop l) (let ((r (if (if (= c 1) (pop l) 5) 7 nil))) (if r 1 2)))
+   :gives 2)
+  ("a LET that ends in an IF with the first of an empty list for an arm, as a test"
+   (let ((l (list 1)) (c 1)) (pop l) (if (let ((q 1)) (if (= c q) (car l) 5)) 1 2))
+   :gives 2)
+  ("a PROGN that ends in an IF with the first of an empty list for an arm, as a test"
+   (let ((l (list 1)) (c 1)) (pop l) (if (progn (incf c) (if (= c 2) (car l) 5)) 1 2))
+   :gives 2)
+  ("an inline function that ends in an IF with the first of an empty list, tested"
+   ((declaim (inline head))
+    (defun head (l) (let ((c 1)) (if (= c 1) (car l) 5)))
+    (defun main () (let ((l (list 1))) (pop l) (if (head l) 1 2))))
+   :gives 2)
+  ("a variable declared a number, given the first of a list, and tested"
+   (let ((l (list 3))) (let ((x (car l))) (declare (type (unsigned-byte 8) x)) (if x (+ x 1) 2)))
+   :gives 4)
+  ("a variable declared a number, given the first of an empty list"
+   (let ((l (list 3)))
+     (pop l)
+     (let ((x (car l))) (declare (type (unsigned-byte 8) x)) (if x (+ x 1) 2)))
+   :stops "It is declared a number, and NIL is none." :lisp-signals t)
+  ("the first of an empty list in a variable, where the list is tested and not the variable"
+   (let ((l (list 1))) (pop l) (let ((x (car l))) (if (null l) 0 (+ x 1))))
+   :stops "A variable that is never tested is a number, and there is none to give it."
+   :lisp-gives 0
+   :lifts "a variable given the first of a list holding a number or NIL though it is not tested, and the program stopping where it is used as a number")
+  ("the first of an empty list given by name to a parameter that is tested"
+   ((defun f (x &key (y 3)) (if y (+ x 1) x))
+    (defun main () (let ((l (list 1))) (pop l) (f 1 :y (car l)))))
+   :stops "What is given by name is not seen to be the first of a list."
+   :lisp-gives 1 :lifts "a parameter given by name being a number or NIL as one given in its place is")
+  ("the first of an empty list copied to a variable that is tested"
+   (let ((l (list 1))) (pop l) (let ((x (car l)) (y 0)) (setq y x) (if y 1 2)))
+   :stops "The variable it is first given to is not tested, and is a number."
+   :lisp-gives 2 :lifts "a variable being tested by a test of what it is copied to")
+  ("the first of an empty list as the key of a CASE"
+   (let ((l (list 1))) (pop l) (case (car l) (1 5) (t 7)))
+   :stops "The key is compared as a number."
+   :lisp-gives 7 :lifts "a CASE on a number or NIL")
+  ("the first of an empty list given for a field that holds a number or NIL"
+   ((defstruct s (f nil :type (or null (unsigned-byte 8))))
+    (defun main () (let ((l (list 1))) (pop l) (let ((s (make-s :f (car l)))) (if (s-f s) 1 2)))))
+   :stops "What a structure is made with is not seen to be the first of a list."
+   :lisp-gives 2 :lifts "the first of a list given to a field where a structure is made, as a SETF of the field takes it")
+  ("the first of an empty list left by RETURN-FROM, and tested"
+   (let ((l (list 1)) (c 2)) (pop l) (if (block b (if (= c 2) (return-from b (car l)) 5)) 1 2))
+   :stops "What a BLOCK gives is a number."
+   :lisp-gives 2 :lifts "what a BLOCK gives being a number or NIL where it is tested")
+  ("a field of the first of an empty list of structures"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list (make-s :f 3)))) (pop l) (s-f (car l)))))
+   :gives 0 :lisp-signals t
+   :lifts "a check as the program runs that a structure read or written is one, and not NIL")
+  ("the first of an empty list as the arm of an IF, in a variable that is tested"
+   (let ((l (list 3)) (c 1)) (pop l) (let ((x (if (= c 1) (car l) 0))) (if x 1 2)))
+   :stops "What the IF gives is a number."
+   :lisp-gives 2 :lifts "what an IF gives being a number or NIL where it is tested"))
