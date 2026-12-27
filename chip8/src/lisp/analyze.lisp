@@ -68,14 +68,6 @@ constant or an address."
 (defun constant-truth (node)
   "Whether NODE is true, and whether that is known now. Only NIL is false,
 so a number is always true."
-  ;; An IF that is only tested is true as the arm that runs is: its arms
-  ;; need not be of one type.
-  (when (conditional-p node)
-    (return-from constant-truth
-      (multiple-value-bind (test known) (constant-truth (conditional-test node))
-        (if known
-            (constant-truth (if test (conditional-then node) (conditional-else node)))
-            (values nil nil)))))
   (multiple-value-bind (value known) (constant-value node)
     (cond ((not known) (values nil nil))
           ((integer-type-p (resolve (node-type node))) (values t t))

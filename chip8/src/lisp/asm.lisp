@@ -123,22 +123,7 @@ instruction holds in itself."
                (cond ((and (consp thing) (eq (first thing) :var))
                       (let* ((var (second thing))
                              (alias (var-alias var)))
-                        (cond ((or (maybe-type-p (var-type var))
-                                   ;; NIL, or what is only ever NIL or
-                                   ;; of no type that is known.
-                                   (and (tvar-p (prune (var-type var)))
-                                        (null-p (place-null var))))
-                               (refuse 'type-mismatch (node-form node)
-                                       "~A is ~:[NIL~;a number or NIL~] here, ~
-                                        and an ASM takes a variable that ~
-                                        holds a number. Where it has been ~
-                                        found not to be NIL, bind the number ~
-                                        to a variable of its own, as in ~
-                                        (let ((n ~:*~:*~A)) ...), and use that."
-                                       (var-name var)
-                                       (maybe-type-p (var-type var))
-                                       :about (var-name var)))
-                              ((literal-p alias)
+                        (cond ((literal-p alias)
                                (constant-operand (literal-value alias) instruction at))
                               (alias (operand (list :node alias) instruction at))
                               ((asm-needs-number-p instruction at)

@@ -412,6 +412,27 @@
       (funcall g a))
     (defun main () (ap (lambda (e) (setq e nil) (if e 1 2)) 3)))
    2)
+  ("a list popped where a test found it not empty, in a function before its caller"
+   ((defun f (xs) (declare (owned xs)) (when xs (pop xs)) (length xs))
+    (defun main () (f (list 1 2 3))))
+   2)
+  ("a list from a function defined later, popped until it is empty"
+   ((defun main ()
+      (let ((r 0) (zs (g 5)))
+        (do () ((null zs)) (incf r (pop zs)))
+        r))
+    (defun g (c) (if (> c 1) (list c c) nil)))
+   10)
+  ("a list from a function defined later, reversed"
+   ((defun f (c) (nreverse (g c)))
+    (defun g (c) (if (> c 1) (list c c 3) nil))
+    (defun main () (car (f 2))))
+   3)
+  ("a list from a function defined later, returned where it is not empty"
+   ((defun f (c) (let ((zs (g c))) (when zs (return-from f zs)) (list 1)))
+    (defun g (c) (if (> c 1) (list c c) nil))
+    (defun main () (+ (length (f 2)) (length (f 0)))))
+   3)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()

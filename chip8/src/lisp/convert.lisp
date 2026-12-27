@@ -922,6 +922,16 @@ the context :EFFECT nothing comes of what its body gives."
                                 (mapcar (lambda (argument) (convert argument :test))
                                         arguments)
                                 (mapcar #'convert arguments)))))
+      ;; POP takes the variable itself, which holds a list, whatever a
+      ;; test has found of it.
+      (when (string= name "%POP")
+        (setf (primitive-arguments node)
+              (mapcar (lambda (argument)
+                        (if (and (primitive-p argument)
+                                 (string= "%VALUE" (primitive-name argument)))
+                            (first (primitive-arguments argument))
+                            argument))
+                      (primitive-arguments node))))
       (funcall (primitive-info-typer info) node)
       ;; What is made of numbers written out is worked out here, as a
       ;; number of whatever size it comes to: (+ 250 10) is 260.
@@ -1106,7 +1116,7 @@ THROUGH once: any one way of knowing it will do."
       (let ((seen '()) (count 0))
         (loop for (var . through) in set
               for few = (remove-duplicates through)
-              unless (or (member var seen) (> (length few) 64) (> count 128))
+              unless (or (member var seen) (> (length few) 64) (>= count 128))
                 collect (progn (push var seen) (incf count)
                                (cons var few))))))
 
@@ -1392,8 +1402,10 @@ one of them, it is moved."
      (let ((last (last (series-forms node))))
        (setf (first last) (give-last (first last) ending)))
      node)
+    ;; What is given to a place, or read where a test found it not to
+    ;; be NIL, is the variable still.
     (primitive
-     (when (string= "%FLOW" (primitive-name node))
+     (when (member (primitive-name node) '("%FLOW" "%VALUE") :test #'string=)
        (setf (first (primitive-arguments node))
              (give-last (first (primitive-arguments node)) ending)))
      node)

@@ -251,16 +251,8 @@ yet be kept as one that gives nothing counts as giving what it gives."
                where it has been found not to be NIL."
               (type-words found)
               :wanted wanted :found found)
-      (refuse 'type-mismatch form
-              "This is ~A, and ~A is wanted.~:[~; A number or NIL can be held ~
-               by a variable, a parameter, a field of a structure and what a ~
-               function gives, and not yet by a list or an array.~]"
+      (refuse 'type-mismatch form "This is ~A, and ~A is wanted."
               (type-words found) (type-words wanted)
-              ;; Of a type that was worked out, as what a list holds is.
-              (or (and (nil-type-p found) (tvar-p (prune wanted))
-                       (number-type-p wanted))
-                  (and (nil-type-p wanted) (tvar-p (prune found))
-                       (number-type-p found)))
               :wanted wanted :found found)))
 
 (defun within-type-p (variable type)
