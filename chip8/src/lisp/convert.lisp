@@ -26,9 +26,9 @@ deep."
   (when *expanded*
     (when (> (incf (first *expanded*)) 200000)
       (refuse 'malformed-form nil
-              "~A is put in place more than 200,000 times in this program: ~
-               it makes more of itself each time, or the program is far ~
-               too big."
+              "Macros, inline functions and types are put in place more ~
+               than 200,000 times here, ~A the last of them: one makes ~
+               more of itself each time, or this is far too big."
               (if (consp form) (first form) form)))))
 
 (defvar *type-depth* 0 "How many types deep the type being read is.")
