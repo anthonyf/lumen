@@ -38,8 +38,10 @@ own, nor the keywords, nor none at all."
                     ((eq (symbol-package name) (find-package '#:keyword)) 1)
                     (t 0))))
     ;; Lisp's own packages take no definitions: SBCL refuses one there
-    ;; whether or not the names it would make are there already.
-    (when (sb-ext:package-locked-p (symbol-package name))
+    ;; whether or not the names it would make are there already. A
+    ;; package that is locked takes them from a program written in it.
+    (when (and (sb-ext:package-locked-p (symbol-package name))
+               (not (eq *package* (symbol-package name))))
       (refuse 'malformed-form form
               "A structure can't be called ~S: no name can be made in the ~
                package it is from. Call it something else."

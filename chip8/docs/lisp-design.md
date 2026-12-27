@@ -322,12 +322,13 @@ Common Lisp has given one. Refused:
 
 `(defun if (x) 5)` used to be taken. A package that shadows such a name
 has a name of its own that is spelled the same, and that one is the
-program's to define as a function, a variable or a structure. Two
-things about types go by how a word is spelled, in whatever package: the
-types `list` and `boolean`, and a type written with what it takes, as
-`(unsigned-byte 8)` is. A `deftype` of the program's that is spelled so,
-in a package that shadows the word, is taken and then never used, since
-what is written still means what it meant.
+program's to define as a function, a variable or a structure. Some
+types go by how they are spelled, in whatever package: `list` and
+`boolean`, and those written with what they take, as `(unsigned-byte 8)`,
+`(or null (unsigned-byte 8))` and `(array ...)` are. A `deftype` of the
+program's that is spelled as one of them, in a package that shadows the
+word, is taken, and is not what is meant where the type is written in
+one of those ways.
 
 ### Inline functions
 
