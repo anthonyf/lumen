@@ -15,7 +15,8 @@
     (unless (and (consp clause) (proper-list-p clause))
       (refuse 'malformed-form clause
               "A clause of COND is a list, of a test and the forms to do ~
-               when it holds, and this is not one.")))
+               when it holds, and ~:[NIL~;this~] is not one."
+              clause)))
   (if (null clauses)
       nil
       (destructuring-bind ((test &rest body) &rest more) clauses
@@ -129,7 +130,8 @@ written here that the key could be."
   (unless (and (consp clause) (proper-list-p clause))
     (refuse 'malformed-form clause
             "A clause of CASE is a list, of what the key is to be and the ~
-             forms to do when it is, and this is not one."))
+             forms to do when it is, and ~:[NIL~;this~] is not one."
+            clause))
   (let ((keys (first clause)))
     (flet ((check (key)
              (cond ((integerp key) key)

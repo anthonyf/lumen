@@ -1024,4 +1024,8 @@
   ("an empty clause of a COND"
    ((defun f (k) (cond (nil k) () (t k)))
     (defun main () (f 5)))
-   xo-lisp:malformed-form))
+   xo-lisp:malformed-form nil "and NIL is not one")
+  ("an empty clause of a CASE"
+   ((defun f (k) (case k (1 2) () (t k)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form nil "and NIL is not one"))
