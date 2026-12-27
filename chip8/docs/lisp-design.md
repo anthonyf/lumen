@@ -220,6 +220,11 @@ out from the whole program, apart from the types.
 A variable that is declared a number, as `(unsigned-byte 8)`, is never
 NIL: given NIL, or what may be NIL, it is refused.
 
+A number is never NIL, so an `if` whose test is a number always runs its
+first arm, and what its second arm gives is nothing to it: `(and a b)`
+of two numbers is a number, as is `(when a b)`, and `(or a b)`. Where the
+test is a number or NIL, or true or false, the `and` may give NIL.
+
 A test that leaves says so for what comes after it, up to the next tag
 of a `tagbody`, which can be come to from elsewhere. The test is one of
 the forms that are run in turn, or the last thing in a `let` or a
@@ -278,11 +283,11 @@ So far:
   variable of its own.
 - What a test finds is kept for 128 variables, and through 64 others at
   most; past that, a variable has to be tested again.
-- An `and` or a `when` gives a number or NIL, though what it tests is a
-  number, which is never NIL, or a constant: `(and a b)` of two numbers
-  is refused where a number is wanted, as is a number or NIL used in the
-  arm of an `(if nil ...)` that never runs. So a number of 16 bits can't
-  be the last part of an `and` either, though the `and` is only tested.
+- A number or NIL used as a number in an arm that never runs, as in
+  `(if nil (+ k 1) 0)`, is refused all the same.
+- An `and` whose last part is a number of 16 bits, and whose other parts
+  are tests, is a number of 16 bits or NIL though the `and` is only
+  tested, and so is refused: `(if (and ok score) 1 2)`.
 - A function whose last form is a number down one path and NIL down
   another gives a number or NIL though no caller looks at it, which
   costs two instructions where it returns.

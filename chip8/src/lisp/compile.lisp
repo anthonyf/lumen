@@ -655,9 +655,15 @@ and each of its variables with what it holds, and without the %FLOW and
            (let ((argument (first (primitive-arguments node))))
              (cond ((not (maybe-type-p (node-type node)))
                     ;; NIL given to a place that holds what NIL is one of.
-                    (when (nil-type-p (node-type argument))
-                      (unify (node-type node) (node-type argument) (node-form node)))
-                    argument)
+                    (cond ((not (nil-type-p (node-type argument))) argument)
+                          ;; NIL as the arm of an IF that gives a number,
+                          ;; whose test is never false: it is never come
+                          ;; to, and stands as nought. See SETTLE-TESTED.
+                          ((number-type-p (node-type node))
+                           (constant 0 (node-type node) (node-form node)))
+                          (t (unify (node-type node) (node-type argument)
+                                    (node-form node))
+                             argument)))
                    ((maybe-type-p (node-type argument)) argument)
                    (t (setf (primitive-data node)
                             (if (nil-type-p (node-type argument)) :none :some))
@@ -667,9 +673,30 @@ and each of its variables with what it holds, and without the %FLOW and
              (if (maybe-type-p (node-type argument)) node argument)))
           (t node))))
 
+(defun settle-tested ()
+  "Have each IF give NIL where its second arm may and its test may be
+false. A test that is a number never is, so (and a b) of two numbers is a
+number, and not a number or NIL. Whether a test is a number, and whether
+it may be NIL, is only known of the whole program, and one IF's answer
+may be another's test, so they are gone through until nothing changes."
+  (let ((left (program-tested *program*)))
+    (loop
+      (let ((before (length left)))
+        (setf left
+              (loop for entry in left
+                    for (test other null) = entry
+                    if (and (nvar-state other)
+                            (not (and (number-type-p (node-type test))
+                                      (not (null-p (null-of test))))))
+                      do (may-be-nil null)
+                    else collect entry))
+        (when (= before (length left)) (return))))
+    (setf (program-tested *program*) '())))
+
 (defun settle-numbers-or-nil (fns)
   "When the whole program has been converted: refuse what does not hold,
 and make each place that holds a number or NIL one of that type."
+  (settle-tested)
   (refuse-declared)
   (refuse-narrowed)
   (refuse-asm)
