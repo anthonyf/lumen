@@ -413,6 +413,21 @@ variable or two items of one list, have to be ones that one type holds.
 -5 and 40000 are not, and are refused: the 40000 used to be read as a
 number with a sign, and so as less than nought.
 
+**Decided.** What a `defconstant` is given is worked out when the program
+is compiled, from numbers, the constants before it, and the arithmetic of
+Common Lisp: `+ - * / floor ceiling truncate round mod rem ash logand
+logior logxor lognot min max 1+ 1- abs`. It is not run as Common Lisp,
+which could do anything, and take for ever doing it. The body of a
+`defmacro` is run as Common Lisp, since that is what a macro is.
+
+**Decided.** The compiler gives a ROM or refuses, whatever it is given.
+A form that holds itself, one nested thousands deep, a macro or a type
+that makes itself without end, and a file that can't be read are each
+refused, and none stops the compiler with an error of Lisp's own. The
+tests hold it to that by damaging programs that are right: see
+`tests/lisp/damage.lisp`. A `defmacro` whose own body never ends is the
+one thing that can keep it for ever.
+
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.
 
