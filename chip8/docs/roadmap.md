@@ -68,6 +68,27 @@ itself only where that is a jump. What is left:
   as the body of a loop is. Left: a loop the program never comes to,
   as one after a `return-from`, is checked too, and refused for what
   would be wrong in it.
+- **Loops refused that are right.** The check of a loop goes by where
+  things are written, and refuses some programs that Common Lisp runs
+  as they are meant:
+  - A variable of a `let` inside a loop, moved in a loop inside that,
+    where the `let` is left by a `return-from` or a `go` forward: the
+    outer loop is refused for a variable that is no longer there. The
+    marks of such a variable have to be dropped where the jump leaves
+    the `let`.
+  - A `go` back to a label that does not pass the label, in a
+    `tagbody` written by hand: the function counts as using each
+    global variable the `go` brings unfilled, whether or not anything
+    after the label reads it, and the `go` is refused for a variable
+    that may be empty even if the label fills it at once.
+  - A function that fills a global variable and then reads it in a
+    loop entered at its test, called after the variable was moved out
+    of.
+  - A loop the program never comes to.
+- **The time the check of loops takes.** A function with very many
+  loops, each moving a variable of its own, takes long to check: 240
+  of them take four seconds. No program that fits in a ROM is near
+  that.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.

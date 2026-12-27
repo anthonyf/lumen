@@ -2559,8 +2559,11 @@ These were settled in the building, and none has been agreed:
   filled. A `go` that comes back to a label by a way that does not
   pass the label, as a `tagbody` written by hand can, brings what it
   has with it: a variable that may be empty where the `go` is may be
-  empty after the label, and if nothing there is known to fill it
-  before it is read, the `go` is refused. A loop that the program
+  empty after the label, and unless the variable is one that is moved
+  at or after the label, and so watched there, the `go` is refused,
+  whatever follows the label. A global variable that such a `go`
+  brings with nothing put in it counts as one the function uses. A
+  loop that the program
   never comes to, as one after a `return-from`, is checked as if it
   did.
 - **Nothing an argument borrows from may be changed by a later argument of
