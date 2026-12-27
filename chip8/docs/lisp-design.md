@@ -2536,9 +2536,11 @@ These were settled in the building, and none has been agreed:
   every function it might be. A function that ends by calling itself
   can't have moved a global variable that it reads the next time
   round, as a loop can't; it fills what it fills on every way through
-  it that ends without that call. Functions that end by calling each
-  other leave moved what any of them does, and are not known to fill
-  anything. A label of a `tagbody` that is only come to from below it
+  it that ends without that call, unless it moves the variable on a
+  way that goes round, when it is taken to leave it moved. Functions
+  that end by calling each other leave moved what any of them does,
+  and what they fill is not always known: it can depend on which of
+  them is called first. A label of a `tagbody` that is only come to from below it
   is not looked at yet: see the roadmap.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
