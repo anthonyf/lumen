@@ -500,7 +500,31 @@ and no more, so that it may wrap where they are all that is kept."
   (let ((*wrapping* nil))
     (gen-effect-1 node)))
 
+(defun masked-p (node)
+  "Whether NODE is a LOGAND that keeps only low bits, perhaps with its
+arguments held in variables of its own."
+  (let ((node (if (and (binding-p node) (binding-held-p node))
+                  (binding-body node)
+                  node)))
+    (and (primitive-p node)
+         (string= "LOGAND" (primitive-name node))
+         (= 2 (length (primitive-arguments node)))
+         (apply #'mask-p (primitive-arguments node)))))
+
+(defun gen-effect-wrapping (node)
+  "Run NODE for what it does, where what it gives would have been wrapped
+and is not wanted: arithmetic that only makes its bits is left out, and
+does not stop the program."
+  (cond ((not (transparent-p node)) (gen-effect node))
+        ((binding-p node)
+         (dolist (var (binding-vars node))
+           (when (var-init var) (gen-effect-wrapping (var-init var))))
+         (gen-effect-wrapping (binding-body node)))
+        (t (mapc #'gen-effect-wrapping (primitive-arguments node)))))
+
 (defun gen-effect-1 (node)
+  (when (masked-p node)
+    (return-from gen-effect-1 (gen-effect-wrapping node)))
   (typecase node
     ((or literal address reference moved))
     (assignment (gen-into (assignment-value node) (assignment-var node)))

@@ -1691,20 +1691,35 @@ seldom what was meant.
 - **Each step has to be a number of the type.** This is stricter than
   Common Lisp, which would give 7 for `(+ 12 (- x))` where `x` is 5 in a
   byte: here `(- x)` is below nought, and a byte holds no such number, so
-  the program stops. Declaring `x` a `(signed-byte 8)` gives 7. The
+  the program stops, unless `x` is known when the program is compiled,
+  when the 7 is worked out then. Declaring `x` a `(signed-byte 8)` gives
+  7 either way. The
   program stops where Common Lisp would have gone on, and never goes on
   with a number Common Lisp would not have had.
 - **What it costs.** After a sum or a difference of bytes without a
-  sign, two instructions, which look at the carry. Four for 16 bits.
-  With a sign, about eight, which compare the signs. One more or one
-  fewer in a register is two. A product is by a routine that looks as
-  it goes. Snake grew from 1467 bytes to 1491.
+  sign, two or three instructions, which look at the carry. Four or
+  five for 16 bits. With a sign, about eight, which compare the signs.
+  One more or one fewer in a register is two. A product is by a routine
+  that looks as it goes, and one of numbers with a sign calls another,
+  so it is one call deeper than it was. The routine where a program
+  stops, about 100 bytes, is in any program with one such check. Snake
+  grew from 1467 bytes to 1491; the tests' programs by an eighth.
 - **It is made wherever it is written**, whether or not what it gives is
-  wanted, as a division is.
+  wanted, as a division is. Under a mask it is not made, wanted or not.
+- **So far**, and all on the side of stopping:
+  - only what is directly under the mask wraps: a `let`, an `if` or a
+    call between the mask and the sum ends it, and so does a mask that
+    is not a number known when the program is compiled;
+  - `(ldb (byte 4 4) n)`, which takes bits above the lowest, checks what
+    `n` is made of;
+  - a number with a sign can be kept to 7 bits or 15 and not to all 8 or
+    16, since the mask would be a number its type does not hold.
 
 **Open.** Leaving the check out where the compiler can see that the
 number stays inside its type, as the counter of a `dotimes` does.
-`coerce` to a narrower type still cuts the number down without a word.
+`coerce` to a narrower type still cuts the number down without a word,
+and to one of the same size with or without a sign reads the same bits
+the other way.
 
 ### Finding out why a program stopped
 

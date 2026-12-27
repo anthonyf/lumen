@@ -1293,7 +1293,31 @@ what Common Lisp gives nor, where the type does not hold that, a stop."
    255)
   ("one fewer, down to nought"
    (let ((n 3)) (dotimes (i 3) (decf n)) n)
-   0))
+   0)
+  ("a known number cut down by COERCE is the cut number in a comparison"
+   (let ((x 513)) (if (< (coerce x '(unsigned-byte 8)) 100) 1 2))
+   1)
+  ("a known number cut down by COERCE is the cut number in a shift"
+   (let ((x 513)) (ash (coerce x '(unsigned-byte 8)) -2))
+   0)
+  ("a known number cut down by COERCE, and made wide again"
+   (let ((x 513)) (coerce (coerce x '(unsigned-byte 8)) '(unsigned-byte 16)))
+   1)
+  ("a known number given a sign by COERCE is below nought"
+   (let ((x 200)) (if (< (coerce x '(signed-byte 8)) 0) 1 2))
+   1)
+  ("a masked sum that is not wanted does not stop the program"
+   ((defun f (a b) (logand (+ a b) 255) 5) (defun main () (f 200 100)))
+   5)
+  ("a masked sum that is not wanted, after what is given back"
+   ((defun f (a b) (prog1 a (logand (+ a b) 255))) (defun main () (f 200 100)))
+   200)
+  ("a masked sum that is not wanted still calls what it is made of"
+   ((defvar *n* 0)
+    (defun g (x) (incf *n*) x)
+    (defun f (a b) (logand (+ (g a) (* (g b) (g b))) 255) *n*)
+    (defun main () (f 200 100)))
+   3))
 
 (defmacro define-too-big-tests (&body tests)
   "Each of TESTS is (name program): it stops for a number too big."
