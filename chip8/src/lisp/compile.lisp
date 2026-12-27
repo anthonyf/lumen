@@ -531,6 +531,18 @@ is given anything."
                           (var-name var) (var-name other)))))))
   (setf (program-narrowed *program*) '()))
 
+(defun refuse-declared ()
+  "Refuse each variable that is declared a number and is given NIL."
+  (loop for (var form definition place) in (reverse (program-declared *program*))
+        do (guarded
+            (let ((*definition* definition) (*place* place))
+              (when (and (null-p (var-null var)) (number-type-p (var-type var)))
+                (refuse 'type-mismatch form
+                        "~A is declared ~A, and is given NIL, or what may be ~
+                         NIL. Declare it (or null ~:*~A) if it is to hold NIL."
+                        (var-name var) (type-words (var-type var)))))))
+  (setf (program-declared *program*) '()))
+
 (defun number-or-nil-p (type null)
   "Whether what is of TYPE, and may be NIL as NULL says, is a number or
 NIL."
@@ -551,8 +563,9 @@ NIL."
   (setf (program-obliged *program*) '()))
 
 (defun refuse-kept ()
-  "Refuse a function that is kept as a value and takes or gives a number
-or NIL that is not declared one: what calls it knows only its type."
+  "Refuse a function that is kept as a value and gives a number or NIL,
+or takes one in a parameter that it does not declare one: what calls it
+knows only its type."
   (loop for (fn form definition place) in (reverse (program-kept *program*))
         do (guarded
             (let ((*definition* definition) (*place* place))
@@ -561,20 +574,22 @@ or NIL that is not declared one: what calls it knows only its type."
                              ;; Kept only where a function that gives
                              ;; nothing is wanted, what it gives is
                              ;; never looked at.
-                             (notevery (lambda (given)
-                                         (and (eq (car given) fn)
-                                              (eq :void (prune (cdr given)))))
-                                       (remove fn (program-given *program*)
-                                               :key #'car :test-not #'eq)))
+                             (let ((given (remove fn (program-given *program*)
+                                                  :key #'car :test-not #'eq)))
+                               (or (null given)
+                                   (notevery (lambda (each)
+                                               (eq :void (prune (cdr each))))
+                                             given))))
                         (some (lambda (var)
                                 (and (null-p (var-null var))
                                      (number-type-p (var-type var))))
                               (fn-parameters fn)))
                 (refuse 'not-built form
                         "A function that is kept as a value can't give a ~
-                         number or NIL yet, nor take one, unless the ~
-                         parameter is declared in the function to be one: ~
-                         (declare (type (or null (unsigned-byte 8)) x)).")))))
+                         number or NIL yet, nor take one in a parameter ~
+                         that the function itself does not declare ~
+                         (or null (unsigned-byte 8)): the type of a function ~
+                         can't say so.")))))
   (setf (program-kept *program*) '()))
 
 (defun as-number-or-nil (type form)
@@ -629,6 +644,7 @@ and each of its variables with what it holds, and without the %FLOW and
 (defun settle-numbers-or-nil (fns)
   "When the whole program has been converted: refuse what does not hold,
 and make each place that holds a number or NIL one of that type."
+  (refuse-declared)
   (refuse-narrowed)
   (refuse-obliged)
   (refuse-kept)

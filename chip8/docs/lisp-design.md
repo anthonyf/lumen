@@ -2133,8 +2133,9 @@ place:
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured
-  by a `lambda` that is kept, held in a list or an array, or given by a
-  function that is kept as a value; a number or NIL compared
+  by a `lambda` that is kept, held in a list or an array, given by a
+  function that is kept as a value, or taken by one in a parameter it
+  does not declare; a number or NIL compared
   with a number; a variable that a `setq` gives NIL, used as a number
   after a test of it and not of a copy.
 

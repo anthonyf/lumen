@@ -119,7 +119,17 @@ instruction holds in itself."
                (cond ((and (consp thing) (eq (first thing) :var))
                       (let* ((var (second thing))
                              (alias (var-alias var)))
-                        (cond ((literal-p alias)
+                        (cond ((or (nil-type-p (var-type var))
+                                   (maybe-type-p (var-type var)))
+                               (refuse 'type-mismatch (node-form node)
+                                       "~A is ~:[NIL~;a number or NIL~] here, ~
+                                        and a number is wanted. Test it ~
+                                        first, and use it where it has been ~
+                                        found not to be NIL."
+                                       (var-name var)
+                                       (maybe-type-p (var-type var))
+                                       :about (var-name var)))
+                              ((literal-p alias)
                                (constant-operand (literal-value alias) instruction at))
                               (alias (operand (list :node alias) instruction at))
                               ((asm-needs-number-p instruction at)
