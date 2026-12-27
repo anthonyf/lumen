@@ -303,9 +303,55 @@ where %POINT last pointed."
   :gives :fresh
   :pure-p t)
 
+(defun gen-index-check (registers length)
+  "Stop the program unless the index in REGISTERS, high byte first, is less
+than LENGTH, how many elements the array has. Nothing is made where the
+index is of a type that can't pass the end. The index is left in VD:VE,
+or in VE, for the stop to show."
+  (let* ((last (- length 1))
+         (high (ldb (byte 8 8) last))
+         (low (ldb (byte 8 0) last))
+         (wide-p (rest registers)))
+    (unless (>= last (if wide-p 65535 255))
+      (use-routine "%STOP")
+      (unless (eql (first (last registers)) +ve+)
+        (emit 'ld (v +ve+) (v (first (last registers)))))
+      (when (and wide-p (not (eql (first registers) +vd+)))
+        (emit 'ld (v +vd+) (v (first registers))))
+      (let ((inside (make-label)))
+        (when wide-p
+          (cond ((zerop high)
+                 (emit 'se (v +vd+) 0)
+                 (emit 'jp '%out-of-bounds))
+                (t
+                 ;; Past the end if the high byte is more than the last
+                 ;; index has, inside if it is less.
+                 (emit 'ld (v +vc+) high)
+                 (emit 'sub (v +vc+) (v +vd+))
+                 (emit 'se 'vf 1)
+                 (emit 'jp '%out-of-bounds)
+                 (emit 'se (v +vc+) 0)
+                 (emit 'jp inside))))
+        (emit 'ld (v +vc+) low)
+        (emit 'sub (v +vc+) (v +ve+))
+        (emit 'se 'vf 1)
+        (emit 'jp (if wide-p '%out-of-bounds '%out-of-bounds-8))
+        (when (and wide-p (plusp high))
+          (emit-label inside))))))
+
 (defun gen-element-address (array index)
-  "Point I at the element of ARRAY numbered INDEX, which is simple."
-  (let ((size (type-size (second (resolve (node-type array))))))
+  "Point I at the element of ARRAY numbered INDEX, which is simple. An
+index outside the array stops the program, or is refused if it is known
+now."
+  (let* ((type (resolve (node-type array)))
+         (size (type-size (second type)))
+         (length (third type)))
+    (multiple-value-bind (value known) (constant-value index)
+      (when (and known (not (< -1 value length)))
+        (refuse 'out-of-bounds (node-form index)
+                "~D is outside the array, which has ~D element~:P, numbered ~
+                 from 0~[~; alone~:;~:* to ~D~]."
+                value length (- length 1))))
     (gen array)
     (multiple-value-bind (value known) (constant-value index)
       (cond (known
@@ -317,6 +363,7 @@ where %POINT last pointed."
                  (emit 'add (v 0) (v +vd+)))))
             (t
              (let ((registers (fetch index (node-size index))))
+               (gen-index-check registers length)
                (dotimes (i size)
                  (emit 'add (v 1) (v (first (last registers))))
                  (emit 'add (v 0) 'vf)

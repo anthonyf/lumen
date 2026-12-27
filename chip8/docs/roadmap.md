@@ -8,8 +8,8 @@ does today, and what of the design it leaves out, is at the end of
 
 The aim: a program the compiler takes can't go wrong as it runs except by
 stopping, at a place the language names and for a reason it gives.
-Running out of memory is one such, and the only one today; an index
-outside its array is to be another. Everything else is either refused
+Running out of memory is one such, and an index outside its array is
+another. Everything else is either refused
 when the program is compiled, or has one meaning that the language gives
 it. No program can write over itself, read what was freed, or be left
 running as something its source doesn't say.
@@ -19,18 +19,12 @@ what the ownership check is for. Arithmetic wraps within its type. The
 stack of return addresses can't overflow, since a function may call
 itself only where that is a jump. What is left:
 
-- **An index outside its array. Decided: it stops the program.** Nothing
-  checks one today, so `aref` and its `setf` reach whatever lies past the
-  array: a wrong index can change any byte of the program. This is the
-  largest gap. An index outside its array is to stop the program, as
-  running out of memory does. It says the most to someone looking for
-  the mistake, and costs a comparison and a jump at each use. Wrapping
-  the index into the array, or holding it at the last element, would be
-  cheaper or no clearer, and would let the mistake go unseen.
-- **A check left out where it isn't needed.** The compiler drops it where
-  it can see the index is inside: a constant index, a `dotimes` up to the
-  array's own length, an index of a type too small to pass the end. A
-  program written with care should pay little.
+- **A check of an index left out where it isn't needed.** An index
+  outside its array stops the program, and the check is left out for a
+  constant index and for an index of a type too small to pass the end.
+  It is still made in a `dotimes` up to the array's own length, and for
+  any index the compiler could see to be inside by what it was compared
+  with. A program written with care should pay little.
 - **The empty list.** `car`, `cdr` and their `setf` on `nil` read and
   write the machine's address 0 today. Reading has to give something
   that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
@@ -45,7 +39,7 @@ itself only where that is a jump. What is left:
   a byte, and 2 less 3 makes 255. Common Lisp gives 260 and -1, or
   signals an error where the type is declared, so a program that wraps
   does not give what its forms give there. A wrap is seldom meant.
-  Stopping the program, as an index outside its array is to, would say
+  Stopping the program, as an index outside its array does, would say
   where the mistake is, at the cost of a test of the carry after each
   sum, difference and product that the compiler can't see to be inside
   its type. To settle: whether it stops; how a wrap that is meant is
@@ -55,12 +49,8 @@ itself only where that is a jump. What is left:
   known, as it would be for an index.
 - **`asm`.** A form in assembly can do anything, and is outside the aim: a
   program that has none is what the promise is made to.
-- **How a program stops.** One place it goes to, as for running out of
-  memory, which leaves in a register what went wrong, so that the
-  emulator and a test can say which it was.
-- **Tests** of each: an index one past the end, and far past it, read and
-  written; the same where the check is left out; `car` and `setf` of `car`
-  of `nil`; a division by nought, of each width. Programs made at
+- **Tests** of each: `car` and `setf` of `car` of `nil`; a division by
+  nought, of each width. Programs made at
   random, once there is a system that makes them, are the check on the
   whole: one that runs has to give what its forms give as Common Lisp,
   taken as a number of the type the program gives, since arithmetic here

@@ -1570,7 +1570,29 @@ stack of return addresses can't overflow: see "Return addresses".
   allocates nothing. It clears the screen, draws a code for what went wrong
   in the machine's own font, which takes no room in the ROM, and then jumps
   to itself for ever, so that what it drew stays on the screen.
-- **The code says the size of the block that was wanted.**
+- **The code says why, and a number that goes with it.** A 1, and the
+  size of the block that was wanted. The same routine is where a program
+  stops for any other reason the language gives: see "An index outside
+  its array". Why is left in `VB` and the number in `VD` and `VE`, for the
+  emulator and for a test to read.
+
+### An index outside its array
+
+**Decided.** It stops the program, as running out of memory does. An
+`aref`, or a `setf` of one, with an index that is not less than the
+number of elements the array has goes to the routine where a program
+stops, which draws a 2 and the index. Nothing past the array is read or
+written.
+
+- **An index that is known when the program is compiled is not checked
+  as it runs.** One inside the array needs no check, and one outside it
+  is refused.
+- **Nor is one of a type that can't pass the end**: a number of 8 bits
+  into an array of 256 elements or more.
+- **Any other costs a comparison and a jump**, four instructions for an
+  index of 8 bits, each time it is used. Leaving the check out where the
+  compiler can see the index is inside, as in a `dotimes` up to the
+  array's own length, is on the roadmap.
 
 **Decided.** To find out why:
 
@@ -2023,7 +2045,8 @@ test is adding a line:
   `#'name` is, and takes no memory. An inline function that passes on a
   `lambda` it was given makes a closure of it there.
 - The heap: a free list for each size, the pointer that moves up, and the
-  halt when memory runs out, which draws the size that was wanted.
+  halt when memory runs out, which draws the size that was wanted. An
+  index outside its array halts there too.
 - Cons cells and lists, structures, arrays of numbers, quoted lists of
   numbers as constants in the ROM.
 - Ownership and borrowing: `move`, `owned`, `mutable`, the freeing put in

@@ -56,32 +56,29 @@
   (subn vc v0)
   (ret))
 
-(define-routine "%BUMP" ()
-  ;; Take VD:VE bytes from the pointer that moves up: the block into V0:V1.
-  ;; If there is no room, stop, and show how many bytes were wanted.
-  %bump
-  (ld i %heap-top)
-  (ld v1 [i])
-  (ld i #.+bumped-block+)
-  (ld [i] v1)
-  (add v1 ve)
-  (add v0 vf)
-  (se vf 0)
-  (jp %out-of-memory)
-  (add v0 vd)
-  (se vf 0)
-  (jp %out-of-memory)
-  (ld i %heap-top)
-  (ld [i] v1)
-  (ld i #.+bumped-block+)
-  (ld v1 [i])
-  (ret)
-  %heap-top
-  (bytes (:high %heap-start) (:low %heap-start))
+;;; --- Where a program stops ----------------------------------------------
+;;;
+;;; A program that can't go on stops in one place, which says why. VB is
+;;; why: 1 for no memory left, 2 for an index outside its array. VD:VE is
+;;; the number that goes with it: how many bytes were wanted, or the index.
+;;; Both are drawn, the reason first, and the machine is left going round
+;;; at %HALTED with the registers as they are, for whoever looks.
+
+(define-routine "%STOP" ()
+  %out-of-bounds-8
+  (ld vd 0)
+  %out-of-bounds
+  (ld vb 2)
+  (jp %stop)
   %out-of-memory
+  (ld vb 1)
+  %stop
   (cls)
   (ld v0 0)
   (ld v1 0)
+  (ld f vb)
+  (drw v0 v1 5)
+  (add v0 10)
   (ld vc vd)
   (shr vc vc) (shr vc vc) (shr vc vc) (shr vc vc)
   (ld f vc)
@@ -103,6 +100,29 @@
   (drw v0 v1 5)
   %halted
   (jp %halted))
+
+(define-routine "%BUMP" (:needs ("%STOP"))
+  ;; Take VD:VE bytes from the pointer that moves up: the block into V0:V1.
+  ;; If there is no room, stop, and show how many bytes were wanted.
+  %bump
+  (ld i %heap-top)
+  (ld v1 [i])
+  (ld i #.+bumped-block+)
+  (ld [i] v1)
+  (add v1 ve)
+  (add v0 vf)
+  (se vf 0)
+  (jp %out-of-memory)
+  (add v0 vd)
+  (se vf 0)
+  (jp %out-of-memory)
+  (ld i %heap-top)
+  (ld [i] v1)
+  (ld i #.+bumped-block+)
+  (ld v1 [i])
+  (ret)
+  %heap-top
+  (bytes (:high %heap-start) (:low %heap-start)))
 
 (defun call-entry (routine label)
   "Call LABEL, which is a way into ROUTINE."

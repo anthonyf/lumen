@@ -77,6 +77,7 @@ used outside it afterwards.")
   (calls-too-deep "The longest chain of calls is more than the machine holds."
    (chain calls-chain))
   (not-constant "A number that goes into an instruction is not known when compiled.")
+  (out-of-bounds "An index that is known when compiled is outside its array.")
   (too-many "A limit of the design is passed."
    (limit too-many-limit) (count too-many-count))
   (too-big "The program, or a part kept together, doesn't fit.")
