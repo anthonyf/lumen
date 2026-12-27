@@ -269,6 +269,7 @@ program has been read, whether or not anything calls it."
       (flet ((parameter (name)
                (unless (and name (symbolp name) (not (keywordp name)))
                  (refuse 'malformed-form form "~S can't be a parameter." name))
+               (check-variable-name name form)
                (make-var :name name :kind :parameter :fn fn)))
         (cond ((named-p item "&OPTIONAL") (setf state :optional))
               ((named-p item "&KEY") (setf state :key))
@@ -472,6 +473,87 @@ or a size, or puts a function in place."
 (defvar *macros* (make-hash-table :test #'equal)
   "The macros that come with the language: name -> function of the form.")
 
+;;; --- Names that are Common Lisp's ---------------------------------------
+
+;;; A program can't give a meaning of its own to a name that Common Lisp
+;;; has given one. What is defined for the whole program can't have a name
+;;; of Common Lisp's at all, whatever it is there: SBCL does not let a
+;;; program define one either. A parameter or a variable of a LET can't be
+;;; called by a constant or a variable of Common Lisp's, and may be called
+;;; LIST: variables and functions are named apart, as they are there. A package that
+;;; shadows a name has a name of its own, spelled the same, and that one
+;;; is the program's to define.
+
+(defun lisp-own (name)
+  "NAME, if it is a symbol of Common Lisp's."
+  (and (symbolp name)
+       (multiple-value-bind (symbol status)
+           (find-symbol (symbol-name name) '#:common-lisp)
+         (and (eq status :external) (eq symbol name) symbol))))
+
+(defun lisp-kind (own)
+  "What the symbol OWN, of Common Lisp's, is there: for a refusal to say."
+  (cond ((constantp own) "constant")
+        ((special-operator-p own) "special form")
+        ((macro-function own) "macro")
+        ((fboundp own) "function")
+        ((boundp own) "variable")
+        ((or (find-class own nil)
+             (ignore-errors (sb-ext:valid-type-specifier-p own)))
+         "type")
+        (t "name")))
+
+(defun check-variable-name (name form &key global)
+  "Refuse NAME as a variable of the program's, if it is a variable or a
+constant of Common Lisp's; or, where GLOBAL, any name of Common Lisp's,
+which a program can't define there either."
+  (when (and global (keywordp name))
+    (refuse 'malformed-form form
+            "~S is a keyword, which is itself and can't be a variable. ~
+             Call it something else."
+            name))
+  (let ((own (lisp-own name)))
+    (when (and own (or global (constantp own) (boundp own)))
+      (refuse 'malformed-form form
+              "~A is a ~A of Common Lisp's, and can't be a variable ~:[~;of ~
+               the whole program ~]here. Call it something else."
+              name
+              (if (or (constantp own) (boundp own))
+                  (if (constantp own) "constant" "variable")
+                  (lisp-kind own))
+              (and global (not (or (constantp own) (boundp own))))))))
+
+(defun check-function-name (name form)
+  "Refuse NAME, or the NAME of (SETF NAME), as a function or macro of the
+program's, if it is a name of Common Lisp's: a program can't define one
+there either."
+  (let* ((name (if (consp name) (second name) name))
+         (own (lisp-own name)))
+    (when own
+      (refuse 'malformed-form form
+              "~A is a ~A of Common Lisp's, and can't be defined here. ~
+               Call it something else."
+              name
+              (cond ((special-operator-p own) "special form")
+                    ((macro-function own) "macro")
+                    ((fboundp own) "function")
+                    (t (lisp-kind own)))))))
+
+(defun check-type-name (name form)
+  "Refuse NAME as a type of the program's, if it is a name of Common
+Lisp's."
+  (let ((own (lisp-own name)))
+    (when own
+      (refuse 'malformed-form form
+              "~A is a ~A of Common Lisp's, and can't be defined here. ~
+               Call it something else."
+              name
+              (if (or (find-class own nil)
+                      (ignore-errors (sb-ext:valid-type-specifier-p own))
+                      (member own '(mod eql and or not member satisfies values)))
+                  "type"
+                  (lisp-kind own))))))
+
 (defmacro define-macro (name lambda-list &body body)
   "A macro of the language, written as DEFMACRO writes one."
   (let ((form (gensym "FORM")))
@@ -635,7 +717,8 @@ whether the LAMBDA came with the language."
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
                  ((and (not library)
-                       (check-not-global parameter form "a parameter")))
+                       (progn (check-variable-name parameter form)
+                              (check-not-global parameter form "a parameter"))))
                  ((member (symbol-name parameter)
                           '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
                             "&ALLOW-OTHER-KEYS" "&WHOLE" "&ENVIRONMENT")
@@ -1476,6 +1559,7 @@ two bytes or NIL can't be held yet."
                                           (keywordp name) (eq name t))
                                   (refuse 'malformed-form form
                                           "~S is not a variable and its value." item))
+                                (check-variable-name name form)
                                 (make-var :name name :kind :local :fn *fn*
                                           :init (convert init :any))))))
       (declare-variables declarations vars form)
@@ -2111,6 +2195,7 @@ refused unless that is a function."
             ;; where the LAMBDA was.
             (let ((new (loop for parameter in parameters
                              for argument in arguments
+                             do (check-variable-name parameter form)
                              collect (make-var :name parameter :kind :local :fn *fn*
                                                :init (convert argument :any)))))
               (multiple-value-bind (declarations forms) (parse-body body)
