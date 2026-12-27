@@ -962,7 +962,7 @@
    ((defun f (k) (case k (1 10) ((2 3) 20) (nil 30) (() 40) (otherwise 50)))
     (defun main () (+ (f 1) (f 2) (f 3) (f 0))))
    100)
-  ("a key that the type of what is tested can't hold is never met"
+  ("a key past what a number of 8 bits holds is never met"
    ((defun f (k) (case k (300 3) (-1 4) (t 1)))
     (defun main () (+ (f 44) (* 10 (f 255)))))
    11)
@@ -975,7 +975,7 @@
   ("a variable as the key of a CASE"
    ((defun f (k) (let ((j 5)) (case k (j 2) (t 3))))
     (defun main () (f 5)))
-   xo-lisp:not-built nil "only a number can")
+   xo-lisp:not-built nil "only a whole number can")
   ("a constant as the key of a CASE"
    ((defconstant up 5)
     (defun f (k) (case k (up 2) (t 3)))
@@ -984,9 +984,17 @@
   ("a keyword as the key of a CASE"
    ((defun f (k) (case k (1 2) (:otherwise 3)))
     (defun main () (f 5)))
-   xo-lisp:not-built nil "write T or OTHERWISE alone")
+   xo-lisp:not-built nil "begins with T or OTHERWISE itself")
   ("T in a list as the key of a CASE"
    ((defun f (k) (case k (1 2) ((t) 3)))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "begins with T alone")
+  ("NIL in a list as the key of a CASE"
+   ((defun f (k) (case (when (> k 1) k) ((nil) 1) (t 2)))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "Test it with IF or COND")
+  ("a number that is not whole as the key of a CASE"
+   ((defun f (k) (case k (1.0 2) (t 3)))
     (defun main () (f 5)))
    xo-lisp:not-built)
   ("a clause for whatever is left that is not the last"
@@ -1004,7 +1012,7 @@
   ("keys of a CASE in a list that doesn't end"
    ((defun f (k) (case k ((1 . 2) 3) (t 1)))
     (defun main () (f 5)))
-   xo-lisp:not-built)
+   xo-lisp:malformed-form)
   ("a clause of a COND that is no list, after a clause of T"
    ((defun f (k) (cond ((= k 1) 2) (t 3) 5))
     (defun main () (f 5)))

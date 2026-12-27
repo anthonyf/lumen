@@ -15,8 +15,7 @@
     (unless (and (consp clause) (proper-list-p clause))
       (refuse 'malformed-form clause
               "A clause of COND is a list, of a test and the forms to do ~
-               when it holds, and ~S is not one."
-              clause)))
+               when it holds, and this is not one.")))
   (if (null clauses)
       nil
       (destructuring-bind ((test &rest body) &rest more) clauses
@@ -130,23 +129,30 @@ written here that the key could be."
   (unless (and (consp clause) (proper-list-p clause))
     (refuse 'malformed-form clause
             "A clause of CASE is a list, of what the key is to be and the ~
-             forms to do when it is, and ~S is not one."
-            clause))
+             forms to do when it is, and this is not one."))
   (let ((keys (first clause)))
     (flet ((check (key)
-             (unless (integerp key)
-               (refuse 'not-built clause
-                       "~S can't be what the key of a CASE is: only a ~
-                        number can, yet. What is written there is not ~
-                        worked out, so the name of a variable or of a ~
-                        constant would not stand for its value, in Common ~
-                        Lisp either: write the number, or a COND that ~
-                        tests with =.~@[ For whatever is left, write T ~
-                        or OTHERWISE alone, not in a list.~]"
-                       key
-                       (and (symbolp key) key
-                            (or (eq key t) (named-p key "OTHERWISE")))))
-             key))
+             (cond ((integerp key) key)
+                   ;; NIL and T are values, and the key could be one.
+                   ((member key '(nil t))
+                    (refuse 'not-built clause
+                            "~S, in a list, is a clause of a CASE for when ~
+                             the key is ~:*~S itself, and only a whole ~
+                             number can be what the key is, yet. Test it ~
+                             with IF or COND.~@[ For whatever is left, the ~
+                             clause begins with T alone, not in a list.~]"
+                            key key))
+                   (t
+                    (refuse 'not-built clause
+                            "~S can't be what the key of a CASE is: only a ~
+                             whole number can, yet. What is written there ~
+                             is not worked out, so the name of a variable ~
+                             or of a constant would not stand for its ~
+                             value, in Common Lisp either: write the ~
+                             number, or a COND that tests with =.~@[ For ~
+                             whatever is left, the clause begins with T or ~
+                             OTHERWISE itself.~]"
+                            key (named-p key "OTHERWISE"))))))
       (cond ((and (symbolp keys) keys
                   (or (eq keys t)
                       (and (not (keywordp keys)) (named-p keys "OTHERWISE"))))
@@ -156,8 +162,12 @@ written here that the key could be."
                         to be the last one."
                        keys))
              t)
-            ((and (listp keys) (proper-list-p keys)) (mapcar #'check keys))
-            (t (list (check keys)))))))
+            ((not (listp keys)) (list (check keys)))
+            ((proper-list-p keys) (mapcar #'check keys))
+            (t (refuse 'malformed-form clause
+                       "The keys of a clause of a CASE are a list that ends, ~
+                        and ~S is not one."
+                       keys))))))
 
 (define-macro case (key &rest clauses)
   (let ((value (gensym "KEY")))
