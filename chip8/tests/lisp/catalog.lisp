@@ -131,8 +131,176 @@
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main ()
       (let ((xs nil)) (dotimes (i 2) (setq xs (list i)) (keep (move xs))) (car *kept*))))
+   :gives 1)
+  ("a list moved in a loop, and read the next time round before it is given anew"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 9)) (s 0))
+        (dotimes (i 2) (setq s (+ s (car xs))) (keep (move xs)) (setq s (+ s 1)))
+        s)))
    :refused xo-lisp:used-after-move :about xs
-   :right 1 :lifts "following the loop round: the variable is given a new list before every move")
+   :differs "The second time round XS holds nothing, and its first would be NIL."
+   :lisp-gives 20)
+  ("a list moved in a loop, given anew on one side of an IF at the top"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 9)))
+        (dotimes (i 2) (when (= i 1) (setq xs (list i))) (keep (move xs)))
+        (car *kept*))))
+   :refused xo-lisp:used-after-move :about xs
+   :right 1 :lifts "a check that follows what a number is known to be")
+  ("a list moved in a loop and read after the loop"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs nil))
+        (dotimes (i 2) (setq xs (list i)) (keep (move xs)))
+        (if xs 1 2))))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "XS holds nothing once the loop is done, and Common Lisp still has the list."
+   :lisp-gives 1)
+  ("a TAGBODY with the same tag twice"
+   ((defun main () (let ((i 0)) (tagbody again (setq i (+ i 1)) again (when (< i 3) (go again))) i)))
+   :refused xo-lisp:malformed-form
+   :wrong "A GO could mean either place.")
+  ("a list moved before a loop whose first label is only come to from below"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (i 0) (s 0))
+        (setq s (keep (move xs)))
+        (tagbody (go b) a (setq s (+ s 1)) b (when (< i 3) (setq i (+ i 1)) (go a)))
+        s)))
+   :gives 4)
+  ("a list moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (i 0) (s 0))
+        (tagbody (go test)
+         body (setq s (+ s (keep (move xs))))
+         test (when (< i 3) (setq i (+ i 1)) (go body)))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "The second time round XS holds nothing, and KEEP would read the first of nothing."
+   :lisp-gives 3)
+  ("a list filled and moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (i 0) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (tagbody (go test)
+         body (setq xs (list i 9)) (setq s (+ s (keep (move xs))))
+         test (when (< i 3) (setq i (+ i 1)) (go body)))
+        s)))
+   :gives 6)
+  ("a global variable moved out of by a function called after a label that is only come to from below"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (let ((r 0))
+        (setq *g* (list 1 2))
+        (tagbody (go start) body (stash) (go end) start (go body) end)
+        (+ r (car *g*)))))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "STASH leaves the variable empty, and its first would be NIL."
+   :lisp-gives 1)
+  ("a list moved in a loop, and given anew the next time round only if it is empty"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (dotimes (i 3) (when (null xs) (setq xs (list i))) (setq s (+ s (keep (move xs)))))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "XS holds nothing each time round, where Common Lisp still has the first list."
+   :lisp-gives 0)
+  ("a list read at a label that a jump comes back to without passing where the list is filled"
+   ((defvar *k* nil)
+    (defun sum (xs) (let ((s 0)) (dolist (x xs) (setq s (+ s x))) s))
+    (defun main ()
+      (let ((x (list 5 6)) (s 0))
+        (dotimes (i 2)
+          (tagbody
+             (when (= i 1) (go c))
+             (setq x (list 7 8))
+           b (setq s (+ s (sum x)))
+             (go e)
+           c (go b)
+           e)
+          (setq *k* (move x)))
+        s)))
+   :refused xo-lisp:used-after-move :about x
+   :differs "The second time round the jump to B passes over the filling, and X holds nothing."
+   :lisp-gives 30)
+  ("a list moved before a label that is only come to from below, and read at a label before it that the program comes back to"
+   ((defun sum (xs) (let ((s 0)) (dolist (x xs) (setq s (+ s x))) s))
+    (defun keep (xs) (declare (owned xs)) (car xs))
+    (defun f (p)
+      (let ((x (list 5 6)) (s 0) (m 0))
+        (tagbody
+           (when (= p 1) (go b))
+           (setq s (+ s (keep (move x))))
+           (go a2)
+         b (setq s (+ s (* 10 (sum x))))
+           (go tt)
+         a (go tt)
+         a2 (go a)
+         tt (setq m (+ m 1)) (when (< m 2) (go b)))
+        s))
+    (defun main () (f 0)))
+   :refused xo-lisp:used-after-move :about x
+   :differs "X is moved, and then the program comes back to B, which reads it."
+   :lisp-gives 115)
+  ("a function left from a label that is only come to from below, called after a global variable is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun f ()
+      (let ((m 0)) (tagbody (go tt) b (return-from f 1) tt (setq m (+ m 1)) (go b)) 0))
+    (defun main () (setq *g* (list 1 2)) (stash) (f) (length *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "F puts nothing in the variable, which is still empty after it."
+   :lisp-gives 2)
+  ("a global variable read after a label that is only come to from below, in a function called after it is moved out of"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun f ()
+      (let ((s 0) (m 0))
+        (tagbody (go tt) b (setq s (+ s (length *g*))) tt (setq m (+ m 1)) (when (< m 2) (go b)))
+        s))
+    (defun main () (setq *g* (list 1 2)) (stash) (f)))
+   :refused xo-lisp:used-after-move :about *g*
+   :differs "F reads the variable, which is empty."
+   :lisp-gives 2)
+  ("a loop that moves a list twice, after the function has returned"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun f (x) (declare (owned x)) (return-from f 0) (dotimes (i 2) (keep (move x))) 1)
+    (defun main () (f (list 1))))
+   :refused xo-lisp:used-after-move :about x
+   :right 0 :lifts "a check that knows the program never comes to a loop, as it knows of what is not a loop")
+  ("a list moved in a loop inside another, and given anew at the top of the outer one"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs nil) (s 0))
+        (dotimes (j 2)
+          (setq xs (list 7))
+          (setq s (+ s (car xs)))
+          (dotimes (i 2) (setq xs (list i)) (keep (move xs))))
+        s)))
+   :gives 14)
+  ("a list moved in a loop inside another, and read at the top of the outer one"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 7)) (s 0))
+        (dotimes (j 2)
+          (setq s (+ s (car xs)))
+          (dotimes (i 2) (setq xs (list i)) (keep (move xs))))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "The second time round the outer loop XS holds nothing."
+   :lisp-gives 8)
   ("a new cell put before a list that a variable still owns"
    (let ((xs (list 1 2))) (let ((ys (cons 0 xs))) (+ (car ys) (car xs))))
    :refused xo-lisp:move-missing :about xs
@@ -487,16 +655,14 @@
       (let ((s 0))
         (dotimes (i 3) (setq *g* (list i 4)) (stash) (setq s (+ s (car *k*))))
         s)))
-   :refused xo-lisp:used-after-move :about *g*
-   :right 3 :lifts "a check of a loop that sees a variable filled, the next time round, before it is read")
+   :gives 3)
   ("a global variable filled at the top of a loop, and moved out of after"
    ((defvar *g* nil) (defvar *k* nil)
     (defun main ()
       (let ((s 0))
         (dotimes (i 3) (setq *g* (list i 4)) (setq *k* (move *g*)) (setq s (+ s (car *k*))))
         s)))
-   :refused xo-lisp:used-after-move :about *g*
-   :right 3 :lifts "a check of a loop that sees a variable filled, the next time round, before it is read")
+   :gives 3)
   ("a function kept as a value that moves out of a global variable, and the variable read after it is called"
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)

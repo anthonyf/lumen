@@ -1060,7 +1060,33 @@
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)
     (defun main () (setq *g* (list 3 4)) (dotimes (i 2) (stash)) (car *k*)))
-   xo-lisp:used-after-move *g* "is moved by STASH, which is called here, inside a loop")
+   xo-lisp:used-after-move *g* "holds nothing where STASH is called here")
+  ("a global variable read at the top of a loop that a function called moves it in"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (setq *g* (list 3 4))
+      (let ((s 0)) (dotimes (i 2) (setq s (+ s (car *g*))) (setq *g* (list i)) (stash)) s)))
+   xo-lisp:used-after-move *g*
+   "is moved by STASH, which is called here, inside a loop, and once the loop has gone round")
+  ("a list read at the top of a loop that it is moved in"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (s 0))
+        (dotimes (i 3) (setq s (+ s (car xs))) (setq xs (list i)) (keep (move xs)))
+        s)))
+   xo-lisp:used-after-move xs "is moved here, inside a loop, and once the loop has gone round")
+  ("a global variable read after a loop that a function called moves it in"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main () (dotimes (i 3) (setq *g* (list i)) (stash)) (car *g*)))
+   xo-lisp:used-after-move *g* "inside a loop")
+  ("a global variable read after a call to a function with a loop that moves it"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun work () (dotimes (i 3) (setq *g* (list i)) (stash)) 0)
+    (defun main () (work) (car *g*)))
+   xo-lisp:used-after-move *g* "WORK, which is called at")
   ("a global variable given to a function to keep, by a function called, and read after"
    ((defvar *g* nil)
     (defun eat (l) (declare (owned l)) (car l))
@@ -1122,6 +1148,52 @@
       (car *k*)))
    3))
 
+(define-run-tests
+  ("a global variable filled at the top of a loop, and moved out of by a function called after"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (let ((s 0))
+        (dotimes (i 3) (setq *g* (list i 4)) (stash) (setq s (+ s (car *k*))))
+        s)))
+   3)
+  ("a list filled at the top of a loop and moved after, in a loop written with tags"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (i 0) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (tagbody
+         top
+           (setq xs (list i))
+           (setq s (+ s (keep (move xs))))
+           (setq i (+ i 1))
+           (when (< i 4) (go top)))
+        s)))
+   6)
+  ("a global variable a function with a loop leaves moved, given something new by the caller"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun work () (dotimes (i 3) (setq *g* (list i)) (stash)) 0)
+    (defun main () (work) (setq *g* (list 5)) (+ (car *g*) (car *k*))))
+   7))
+
+(define-leak-tests
+  ("a global variable filled at the top of a loop and moved out of by a function called, each time round"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun stash () (setq *k* (move *g*)) 0)
+    (defun main ()
+      (dotimes (i rounds) (setq *g* (list 3 4 5)) (stash))
+      (car *k*)))
+   3)
+  ("a list filled at the top of a loop and given to a function to keep, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (dotimes (i rounds) (setq xs (list 3 4)) (setq s (keep (move xs))))
+        s)))
+   3))
+
 (define-test "a mistake in a function called does not hide the mistakes of what calls it"
   (let ((refusals (xo-lisp:check-program
                    '((defun f (n) (let ((xs (list 1 2)) (k nil)) (setq k (move xs)) (+ n (car xs))))
@@ -1144,3 +1216,36 @@
       (let ((text (princ-to-string condition)))
         ;; The form is written out, and the sentence goes on after it.
         (values (and (search "*G*). Call SHOW before that" text) t) text)))))
+
+(define-refusal-tests
+  ("a list read after a loop it is moved in, by a function it is given to"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun len (xs) (length xs))
+    (defun main ()
+      (let ((g (list 1)))
+        (dotimes (i 2) (setq g (list i)) (keep (move g)))
+        (len g))))
+   xo-lisp:used-after-move g "it would hold nothing where it is used at (")
+  ("a list moved before a loop that is entered from below, and moved in it"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (ys (list 3)) (i 0) (s 0))
+        (dotimes (j 2) (setq s (+ s (keep (move ys)))))
+        (tagbody (go b)
+         a (setq s (+ s 1))
+         b (setq s (+ s (keep (move xs))))
+           (when (< i 3) (setq i (+ i 1)) (go a)))
+        s)))
+   xo-lisp:used-after-move ys))
+
+(define-leak-tests
+  ("a list filled and moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (i 0) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (tagbody (go test)
+         body (setq xs (list 3 9 9)) (setq s (keep (move xs)))
+         test (when (< i rounds) (setq i (+ i 1)) (go body)))
+        s)))
+   3))

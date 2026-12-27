@@ -1685,9 +1685,14 @@ no value of its own."
             (and (node-p last) (surely-leaves-p last))))))
 
 (define-special "TAGBODY" (form context)
-  (let* ((new (loop for item in (rest form)
+  (let* ((new (loop for (item . more) on (rest form)
                     when (tag-p item)
-                      collect (cons item (make-label "TAG"))))
+                      do (when (member item more)
+                           (refuse 'malformed-form form
+                                   "~A is a tag of this TAGBODY twice, and ~
+                                    a GO could mean either."
+                                   item))
+                      and collect (cons item (make-label "TAG"))))
          (*tags* (append new *tags*))
          ;; What a test that leaves has found holds until the next tag,
          ;; which can be come to from elsewhere.
