@@ -550,6 +550,17 @@
 ;;; Lisp signals an error.
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list as the arm of an IF that a THE says is a number, thrown away"
+   (let ((g (list 4)) (h (list 2))) (pop g) (the (unsigned-byte 8) (if (car h) (car g) 1)) 3)
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("the first of an empty list as the arm of an IF that a THE says is a number, tested"
+   (let ((g (list 4)) (h (list 2))) (pop g) (if (the (unsigned-byte 8) (if (car h) (car g) 1)) 1 2))
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("an IF that a THE says is a number, down the arm that is one"
+   (let ((g (list 4)) (h (list 2))) (pop g) (pop h) (the (unsigned-byte 8) (if (car h) (car g) 1)))
+   :gives 1)
   ("the first of an empty list that a THE says is a number, thrown away"
    (let ((g (list 1))) (pop g) (the (unsigned-byte 8) (car g)) 3)
    :stops "The THE says there is a number, and there is none."
