@@ -55,6 +55,23 @@ something in.")
   "FN -> the functions still being checked that what is noted of FN waits
 on: FN ends by calling them, or by calling what does.")
 (defvar *moved-by* nil "An entry of *MOVED* -> the function whose call it is of.")
+
+;;; A variable that is moved in a loop holds nothing the next time round.
+;;; That is no harm if something new is put in it before it is read, so
+;;; it is not refused where the loop goes round: each label that is come
+;;; back to puts a mark in *MOVED* for each variable that could be moved,
+;;; which stays until something is put in the variable, and a read while
+;;; the mark is there is noted. What was moved where the loop goes round
+;;; is noted too, and the two are put together when the function has been
+;;; gone through.
+
+(defvar *round-marks* nil "VAR -> the marks for it, one for each label come back to.")
+(defvar *round-jumps* '()
+  "(label entries marks) for each jump back: ENTRIES are those of *MOVED*
+for what was moved there and not at the label, and MARKS the marks that
+were there.")
+(defvar *round-reads* '() "(mark . form) for each read with MARK there.")
+(defvar *round-calls* '() "Those of *CALLS-MADE* that this function made with marks there.")
 (defvar *unchecked* '() "The functions that are not to be checked.")
 (defvar *calls-made* '()
   "(caller called moved unfilled form definition place) for each call:
@@ -469,6 +486,9 @@ from at once has the root :DEAD: it would be gone before the borrow."
            (setf (gethash var *entries*) (list :entry var)))))
 
 (defun mark-p (entry) (consp (car entry)))
+(defun round-mark-p (entry) (and (mark-p entry) (eq :round (first (car entry)))))
+(defun round-marks-here ()
+  (loop for entry in *moved* when (round-mark-p entry) collect (car entry)))
 
 (defun check-alive (var form)
   (let ((entry (and (listp *moved*) (assoc var *moved*))))
@@ -490,14 +510,21 @@ from at once has the root :DEAD: it would be gone before the borrow."
     ;; is the caller's to have something in it.
     (let ((mark (entry-mark var)))
       (when (and mark (listp *moved*) (assoc mark *moved*))
-        (pushnew var (gethash *fn* *needs*))))))
+        (pushnew var (gethash *fn* *needs*))))
+    ;; Nor since the loop last came round.
+    (when (and *round-marks* (listp *moved*))
+      (dolist (mark (gethash var *round-marks*))
+        (when (assoc mark *moved*)
+          (push (cons mark form) *round-reads*))))))
 
 (defun unmark (var)
   (when (listp *moved*)
-    (let ((mark (entry-mark var)))
+    (let ((mark (entry-mark var))
+          (rounds (and *round-marks* (gethash var *round-marks*))))
       (setf *moved* (remove-if (lambda (entry)
                                  (or (eq (car entry) var)
-                                     (and mark (eq (car entry) mark))))
+                                     (and mark (eq (car entry) mark))
+                                     (member (car entry) rounds)))
                                *moved*))))
   (setf *surely* (remove var *surely*)))
 
@@ -945,6 +972,8 @@ given only by putting the other arguments in it."
                                     ;; A loop may come back here, so nothing
                                     ;; is certain.
                                     (setf *surely* '())
+                                    (when (come-back-to-p item node)
+                                      (mark-round item))
                                     (setf (gethash item *label-states*)
                                           (list :seen *moved*))
                                     item))))
@@ -1040,24 +1069,99 @@ given only by putting the other arguments in it."
         (ecase (first state)
           (:pending (push (cons moved surely) (rest (gethash label *label-states*))))
           (:seen
-           (dolist (entry moved)
-             (unless (or (mark-p entry) (assoc (car entry) (second state)))
-               (refuse 'used-after-move (cdr entry)
-                       "~A is moved ~:[here~;~:*by ~A, which is called here~], ~
-                        inside a loop, and the next time round it would hold ~
-                        nothing. Put something new in it before the loop ~
-                        goes round, or ~:[move it~;make the call~] after the ~
-                        loop."
-                       (var-name (car entry))
-                       (let ((by (and *moved-by* (gethash entry *moved-by*))))
-                         (and by (fn-name by)))
-                       (and *moved-by* (gethash entry *moved-by*))
-                       :moved-at (cdr entry) :about (var-name (car entry)))))))))
+           ;; Whether what is moved here is read the next time round,
+           ;; before something new is put in it, is seen at the end.
+           (push (list label
+                       (remove-if (lambda (entry)
+                                    (or (mark-p entry)
+                                        (assoc (car entry) (second state))))
+                                  moved)
+                       (round-marks-here))
+                 *round-jumps*)))))
     (setf *moved* :dead)
     (if releases
         (make-series :forms (append releases (list node)) :type (node-type node)
                      :form (node-form node))
         node)))
+
+;;; --- What is moved where a loop goes round ------------------------------
+
+(defun come-back-to-p (label tags)
+  "Whether something at or after LABEL in TAGS jumps to it."
+  (labels ((jumps-p (node)
+             (or (and (jump-p node) (eq label (jump-label node)))
+                 (let ((found nil))
+                   (map-children (lambda (child)
+                                   (when (jumps-p child) (setf found t))
+                                   child)
+                                 node)
+                   found))))
+    (some (lambda (item) (and (node-p item) (jumps-p item)))
+          (member label (tags-items tags)))))
+
+(defun mark-round (label)
+  "Put in *MOVED* a mark for each variable that could be moved before the
+program comes back to LABEL."
+  (when (and *round-marks* (listp *moved*))
+    (dolist (var (append (loop for entry in *scope*
+                               when (eq (first entry) :owner) collect (second entry))
+                         (remove-if-not #'entry-mark
+                                        (program-global-order *program*))))
+      (let ((mark (list :round label var)))
+        (push mark (gethash var *round-marks*))
+        (push (list mark) *moved*)))))
+
+(defun settle-rounds ()
+  "The function has been gone through. Gives mark -> the entry of *MOVED*
+for the move, for each variable that may hold nothing where its mark is,
+since it was moved before the loop came round. Refuses a read of one, and
+puts one with what was moved where a call was made."
+  (let ((empty (make-hash-table :test #'eq)))
+    (flet ((mark-of (label var)
+             (find label (gethash var *round-marks*) :key #'second)))
+      (loop for (label entries) in *round-jumps*
+            do (dolist (entry entries)
+                 (let ((mark (mark-of label (car entry))))
+                   (if mark
+                       (unless (gethash mark empty)
+                         (setf (gethash mark empty) entry))
+                       (refuse 'used-after-move (cdr entry)
+                               "~A is moved here, inside a loop, and the next ~
+                                time round it would hold nothing. Put ~
+                                something new in it before the loop goes ~
+                                round, or move it after the loop."
+                               (var-name (car entry))
+                               :moved-at (cdr entry) :about (var-name (car entry)))))))
+      ;; What is empty where one loop goes round is empty where another
+      ;; does, if nothing was put in it between.
+      (loop while (let ((grown nil))
+                    (loop for (label nil marks) in *round-jumps*
+                          do (dolist (other marks)
+                               (let ((entry (gethash other empty))
+                                     (mark (mark-of label (third other))))
+                                 (when (and entry mark (not (gethash mark empty)))
+                                   (setf (gethash mark empty) entry
+                                         grown t)))))
+                    grown)))
+    (loop for (mark . form) in (reverse *round-reads*)
+          do (let ((entry (gethash mark empty)))
+               (when entry
+                 (let ((by (and *moved-by* (gethash entry *moved-by*)))
+                       (name (var-name (third mark))))
+                   (refuse 'used-after-move (cdr entry)
+                           "~A is moved ~:[here~;~:*by ~A, which is called here~], ~
+                            inside a loop, and once the loop has gone round ~
+                            it would hold nothing where it is used at ~S. Put ~
+                            something new in it before that, or ~:[move it~;~
+                            make the call~] after the loop."
+                           name (and by (fn-name by)) form by
+                           :moved-at (cdr entry) :about name)))))
+    (dolist (call *round-calls*)
+      (dolist (mark (eighth call))
+        (let ((entry (gethash mark empty)))
+          (when (and entry (not (assoc (car entry) (third call))))
+            (push entry (third call))))))
+    empty))
 
 ;;; --- What a call does to the global variables ---------------------------
 
@@ -1094,12 +1198,15 @@ something."
             ((eq kind :working) (pushnew called (gethash *fn* *waits*)))))
     (dolist (other (gethash called *waits*))
       (pushnew other (gethash *fn* *waits*)))
-    (push (list *fn* called
-                (remove-if #'mark-p *moved*)
-                (loop for entry in *moved*
-                      when (mark-p entry) collect (second (car entry)))
-                form *definition* *place*)
-          *calls-made*)
+    (let ((call (list *fn* called
+                      (remove-if #'mark-p *moved*)
+                      (loop for entry in *moved*
+                            when (and (mark-p entry) (eq :entry (first (car entry))))
+                              collect (second (car entry)))
+                      form *definition* *place*
+                      (round-marks-here))))
+      (push call *calls-made*)
+      (when (eighth call) (push call *round-calls*)))
     ;; Whether one it may put something in is still empty is not known.
     (setf *surely* (set-difference *surely* (gethash called *assigns*)))
     (mapc #'unmark (gethash called *fills*))
@@ -1111,21 +1218,33 @@ something."
 
 (defun note-end (fn)
   "FN's body has been checked, and the state is that where it returns."
-  (when *entries*
-    (when (listp *moved*)
-      (let ((owning (remove-if-not #'entry-mark
-                                   (program-global-order *program*))))
-        (setf (gethash fn *leaves*)
-              (remove-if-not (lambda (var) (assoc var *moved*)) owning))
-        (setf (gethash fn *fills*)
-              (remove-if (lambda (var)
-                           (or (assoc var *moved*)
-                               (assoc (entry-mark var) *moved*)
-                               ;; What it ends by calling may yet move it.
-                               (gethash fn *waits*)))
-                         owning))))
+  (let ((empty (settle-rounds)))
+    (when *entries*
+      (when (listp *moved*)
+        (let* ((owning (remove-if-not #'entry-mark
+                                      (program-global-order *program*)))
+               ;; What may hold nothing since a loop came round.
+               (round (remove-if-not
+                       (lambda (var)
+                         (some (lambda (mark)
+                                 (and (gethash mark empty) (assoc mark *moved*)))
+                               (gethash var *round-marks*)))
+                       owning)))
+          (setf (gethash fn *leaves*)
+                (remove-if-not (lambda (var)
+                                 (or (assoc var *moved*) (member var round)))
+                               owning))
+          (setf (gethash fn *fills*)
+                (remove-if (lambda (var)
+                             (or (assoc var *moved*)
+                                 (member var round)
+                                 (assoc (entry-mark var) *moved*)
+                                 ;; What it ends by calling may yet move it.
+                                 (gethash fn *waits*)))
+                           owning)))))
     ;; What ends by calling FN leaves what FN leaves.
-    (maphash (lambda (other waits)
+    (when *entries*
+     (maphash (lambda (other waits)
                (when (member fn waits)
                  (setf (gethash other *waits*) (remove fn waits))
                  (unless (eq other fn)
@@ -1134,7 +1253,7 @@ something."
                    (setf (gethash other *fills*)
                          (set-difference (gethash other *fills*)
                                          (gethash fn *leaves*))))))
-             *waits*)))
+             *waits*))))
 
 (defun check-calls ()
   "Refuse each call to a function that uses a global variable which was
@@ -1354,6 +1473,8 @@ gives back."
            (*classes* (make-hash-table :test #'eq))
            (*transit* (make-hash-table :test #'eq))
            (*label-states* (make-hash-table :test #'eq))
+           (*round-marks* (make-hash-table :test #'eq))
+           (*round-jumps* '()) (*round-reads* '()) (*round-calls* '())
            ;; Nothing has been put in any global variable yet.
            (*moved* (and *entries*
                          (loop for var in (program-global-order *program*)

@@ -2536,6 +2536,14 @@ These were settled in the building, and none has been agreed:
   every function it might be. A function that ends by calling itself
   can't have moved a global variable that it reads the next time
   round, as a loop can't.
+- **A variable moved in a loop has to be filled before it is read
+  again.** It holds nothing the next time round. That is refused where
+  something reads the variable, once the loop has gone round, before
+  anything new is put in it: at the top of the loop, after the loop,
+  or in a function that is called. A loop that fills the variable at
+  the top and moves it after is taken. It is worked out by the order
+  things are written in and not by what numbers are, so a variable
+  filled on one side of an `if` is not known to be filled.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.
