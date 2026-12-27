@@ -23,7 +23,7 @@
     (unless (proper-list-p parameters)
       (refuse 'malformed-form form
               "A LAMBDA takes a list of parameters first."))
-    (check-lambda-parameters parameters form)
+    (check-lambda-parameters parameters form (lambda-library-p form))
     (let* ((fn (make-fn :name (make-symbol (format nil "a LAMBDA~@[ in ~A~]"
                                                    *definition*))
                         :label (make-label "F") :place *place* :converted-p t))

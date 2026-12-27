@@ -1701,6 +1701,15 @@
       (if (some h (list a)) (setq *s* (+ *s* 1)) nil))
     (defun main () (mapc #'f (list 5 6)) *s*))
    xo-lisp:not-built *g*)
+  ("a LAMBDA kept as the value of a parameter left out, where the library makes the call"
+   ((defvar *g* 1)
+    (defvar *s* 0)
+    (defun rd () *g*)
+    (defun f (a &optional (h (lambda (*g*) (+ (rd) 0))))
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) h))
+      (setq *s* (+ *s* (funcall h a))))
+    (defun main () (mapc #'f (list 5 6)) *s*))
+   xo-lisp:not-built *g*)
   ("a LET of a global variable whose name is in no package"
    ((defvar #1=#:g 1)
     (defun rd () #1#)
