@@ -19,12 +19,16 @@ signalled.")
 (defvar *places* nil "form -> where it was written, for those that are known.")
 
 (defun call-guarded (function)
-  (if *collecting*
-      (handler-case (funcall function)
-        (xo-lisp-error (condition)
-          (push condition *refusals*)
-          nil))
-      (funcall function)))
+  ;; What is put in place is counted for each thing that is guarded, a
+  ;; definition or a function: one that is refused for it leaves the next
+  ;; with a count of its own.
+  (let ((*expanded* (and *expanded* (list 0))))
+    (if *collecting*
+        (handler-case (funcall function)
+          (xo-lisp-error (condition)
+            (push condition *refusals*)
+            nil))
+        (funcall function))))
 
 (defmacro guarded (&body body)
   "Do BODY. A refusal in it is signalled, or, while refusals are gathered,
@@ -165,11 +169,19 @@ form of the program is not run as Common Lisp, which could do anything."
                      "~S is not a number that is known when the program is compiled."
                      form))
            (too-big (form)
+             ;; A number that is too big is not written out again.
              (refuse 'not-constant whole
-                     "~S is more than a constant can be worked out through: ~
-                      nothing on the way may be past 128 bits, nor a shift ~
-                      up or a power be of more than 64."
-                     form))
+                     "~:[~S~;A number written here~*~] is more than a ~
+                      constant can be worked out through: nothing on the ~
+                      way may be past 128 bits, nor a shift up be of more ~
+                      than 64, nor a power of more than 64 either way."
+                     (realp form) form))
+           (one-step (function form arguments)
+             (let ((result (handler-case (apply function arguments)
+                             (error () (no)))))
+               (unless (realp result) (no))
+               (unless (constant-sized-p result) (too-big form))
+               result))
            (value (form)
              (cond ((realp form)
                     (unless (constant-sized-p form) (too-big form))
@@ -201,11 +213,15 @@ form of the program is not run as Common Lisp, which could do anything."
                                     (<= (second arguments) 64)
                                     (<= -64 (second arguments) 64))
                           (too-big form)))
-                      (let ((result (handler-case (apply function arguments)
-                                      (error () (no)))))
-                        (unless (realp result) (no))
-                        (unless (constant-sized-p result) (too-big form))
-                        result)))
+                      ;; More than two are taken two at a time, so that
+                      ;; what they come to on the way is looked at too.
+                      (if (and (cddr arguments)
+                               (member function '(+ - * / min max gcd lcm
+                                                  logand logior logxor)))
+                          (reduce (lambda (so-far next)
+                                    (one-step function form (list so-far next)))
+                                  arguments)
+                          (one-step function form arguments))))
                    (t (no)))))
     (let ((result (value form)))
       (unless (integerp result)
