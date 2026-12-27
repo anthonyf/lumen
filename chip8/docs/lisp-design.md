@@ -400,6 +400,12 @@ addresses to return to.
 **Decided.** Arithmetic wraps within its type on overflow. There are no
 bignums: anything larger than 16 bits can be a library, if it is ever needed.
 
+**Decided.** A number written in a program has to be one that some type
+holds, from -32768 to 65535, and one outside that is refused, in a form
+and in a quoted list alike. It used to be cut down to its low 16 bits,
+so that `(= k 65541)` held for a `k` of 5. What a program works out
+wraps; what it writes is what it means.
+
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.
 
