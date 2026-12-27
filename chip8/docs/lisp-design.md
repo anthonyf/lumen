@@ -2160,6 +2160,15 @@ place:
   called did not see, and that gave another answer. What comes with the
   language has variables of its own, and is not held to this. What would
   lift it is on the roadmap, under "A global variable that is bound".
+- A `case` with a key that is not a number: a symbol, a keyword or a
+  character. In Common Lisp the keys are what is written, not worked
+  out, so such a clause is for that symbol and never for a number. Here
+  it used to be read as a variable and compared, which gave another
+  answer, and `:otherwise` was taken for `otherwise`. Symbols are not
+  values yet, so there is nothing such a key could be the same as, and
+  the clause is refused, since it is most often a mistake: the name of
+  a constant, which would not stand for its number in Common Lisp
+  either.
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured
