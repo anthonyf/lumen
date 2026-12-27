@@ -954,3 +954,66 @@
     (values (and (= 1 (length refusals))
                  (typep (first refusals) 'xo-lisp:unknown-name))
             (format nil "~{~A~^; ~}" refusals))))
+
+;;; --- What a CASE is for is written, not worked out ------------------------
+
+(define-run-tests
+  ("the keys of a CASE: one, several, none, and whatever is left"
+   ((defun f (k) (case k (1 10) ((2 3) 20) (nil 30) (() 40) (otherwise 50)))
+    (defun main () (+ (f 1) (f 2) (f 3) (f 0))))
+   100)
+  ("a key that the type of what is tested can't hold is never met"
+   ((defun f (k) (case k (300 3) (-1 4) (t 1)))
+    (defun main () (+ (f 44) (* 10 (f 255)))))
+   11)
+  ("the same key twice: the first clause is the one"
+   ((defun f (k) (case k (1 5) (1 6) (t 7)))
+    (defun main () (f 1)))
+   5))
+
+(define-refusal-tests
+  ("a variable as the key of a CASE"
+   ((defun f (k) (let ((j 5)) (case k (j 2) (t 3))))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "only a number can")
+  ("a constant as the key of a CASE"
+   ((defconstant up 5)
+    (defun f (k) (case k (up 2) (t 3)))
+    (defun main () (f 5)))
+   xo-lisp:not-built)
+  ("a keyword as the key of a CASE"
+   ((defun f (k) (case k (1 2) (:otherwise 3)))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "write T or OTHERWISE alone")
+  ("T in a list as the key of a CASE"
+   ((defun f (k) (case k (1 2) ((t) 3)))
+    (defun main () (f 5)))
+   xo-lisp:not-built)
+  ("a clause for whatever is left that is not the last"
+   ((defun f (k) (case k (t 2) (1 3)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form nil "has to be the last one")
+  ("OTHERWISE before another clause"
+   ((defun f (k) (case k (otherwise 2) (1 3)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form)
+  ("a clause of a CASE that is no list"
+   ((defun f (k) (case k 5 (1 3)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form)
+  ("keys of a CASE in a list that doesn't end"
+   ((defun f (k) (case k ((1 . 2) 3) (t 1)))
+    (defun main () (f 5)))
+   xo-lisp:not-built)
+  ("a clause of a COND that is no list, after a clause of T"
+   ((defun f (k) (cond ((= k 1) 2) (t 3) 5))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form nil "A clause of COND is a list")
+  ("a clause of a COND that is no list"
+   ((defun f (k) (cond 5 (t k)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form)
+  ("an empty clause of a COND"
+   ((defun f (k) (cond (nil k) () (t k)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form))
