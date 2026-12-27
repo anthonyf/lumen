@@ -2555,7 +2555,14 @@ These were settled in the building, and none has been agreed:
   side of an `if` is not known to be filled. A label that is only come
   to from below it, as the body of a loop that is entered at its test,
   is taken as a loop is: whatever is moved where the jump back is made
-  may be empty there.
+  may be empty there, and no global variable is known to have been
+  filled. A `go` that comes back to a label by a way that does not
+  pass the label, as a `tagbody` written by hand can, brings what it
+  has with it: a variable that may be empty where the `go` is may be
+  empty after the label, and if nothing there is known to fill it
+  before it is read, the `go` is refused. A loop that the program
+  never comes to, as one after a `return-from`, is checked as if it
+  did.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.
