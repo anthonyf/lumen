@@ -169,7 +169,14 @@ instruction holds in itself."
                  (multiple-value-bind (number known) (constant-value target)
                    (cond (label (emit 'ld 'i (list 'long label)))
                          ;; A number that is known is an address written out.
-                         (known (emit 'ld 'i (list 'long (ldb (byte 16 0) number))))
+                         (known
+                          (unless (and (typep number '(integer 0 65535))
+                                       (not (eq :boolean (resolve (node-type target)))))
+                            (refuse 'malformed-form (node-form node)
+                                    "I is pointed at an address, from 0 to ~
+                                     65535, and ~S is not one."
+                                    (node-form target)))
+                          (emit 'ld 'i (list 'long number)))
                          ((reference-p target)
                           (point-at-var (reference-var target)))
                          (t (refuse 'not-built (node-form target)
@@ -218,6 +225,17 @@ instruction holds in itself."
                               (not (var-registers (second thing)))
                               (not (asm-needs-number-p instruction at)))
                      (in-memory (second thing) instruction at)))))
+      ;; An instruction that fills a run of registers changes those between
+      ;; the ones it names, and which variables are in them is not told
+      ;; here: every variable fetched from memory is put back.
+      (when (some (lambda (instruction)
+                    (and (consp instruction)
+                         (or (named-p (first instruction) "LOAD")
+                             (and (named-p (first instruction) "LD")
+                                  (symbolp (third instruction))
+                                  (named-p (third instruction) "[I]")))))
+                  (assembly-forms node))
+        (dolist (entry loaded) (pushnew (car entry) written)))
       (dolist (instruction (assembly-forms node))
         ;; A skip goes over one instruction of the machine's. What is
         ;; written after it has to be one, and not several.
@@ -258,6 +276,10 @@ instruction holds in itself."
                      what is written after this one is made of several: a ~
                      register has to be loaded for it first. Write a jump ~
                      over it, or load the register before the skip."))))
+      (when after-skip-p
+        (refuse 'malformed-form (node-form node)
+                "A skip can't be the last instruction of an ASM: what it ~
+                 would go over is not written here."))
       (dolist (var written)
         (let ((register (cdr (assoc var loaded))))
           (emit 'ld 'i (var-address var))

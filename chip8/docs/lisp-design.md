@@ -1833,7 +1833,8 @@ registers, so like `wait` they are small functions and not inline.
 - **A skip** goes over one instruction of the machine's. Where what is
   written after it comes to several, as pointing `I` from a variable does,
   or an instruction that a number has to be put in a register for, it is
-  refused.
+  refused. So is a skip that ends an `asm`: what it would go over is not
+  written there.
 
 **Open.**
 
