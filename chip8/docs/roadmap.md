@@ -46,10 +46,12 @@ itself only where that is a jump. What is left:
   refused before; and what such a call put in the variable was never
   freed when the caller gave it something new, which it is now. Left:
   it is worked out for whole functions, so a function that fills the
-  variable on only one way through it is not known to have; and a
-  variable that is moved in a loop has to be filled again before the
-  loop goes round, by a call as by `(move x)`, though it be filled at
-  the top of the loop before anything reads it.
+  variable on only one way through it is not known to have.
+- **A variable moved in a loop. Done.** It had to be given something new
+  before the loop went round, though it was filled at the top of the
+  loop before anything read it. Now it is refused only if something
+  reads it, once the loop has gone round, before it is filled: in the
+  loop, after it, or in a function called.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.

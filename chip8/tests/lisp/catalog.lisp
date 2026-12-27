@@ -131,8 +131,59 @@
     (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
     (defun main ()
       (let ((xs nil)) (dotimes (i 2) (setq xs (list i)) (keep (move xs))) (car *kept*))))
+   :gives 1)
+  ("a list moved in a loop, and read the next time round before it is given anew"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 9)) (s 0))
+        (dotimes (i 2) (setq s (+ s (car xs))) (keep (move xs)) (setq s (+ s 1)))
+        s)))
    :refused xo-lisp:used-after-move :about xs
-   :right 1 :lifts "following the loop round: the variable is given a new list before every move")
+   :differs "The second time round XS holds nothing, and its first would be NIL."
+   :lisp-gives 20)
+  ("a list moved in a loop, given anew on one side of an IF at the top"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 9)))
+        (dotimes (i 2) (when (= i 1) (setq xs (list i))) (keep (move xs)))
+        (car *kept*))))
+   :refused xo-lisp:used-after-move :about xs
+   :right 1 :lifts "a check that follows what a number is known to be")
+  ("a list moved in a loop and read after the loop"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs nil))
+        (dotimes (i 2) (setq xs (list i)) (keep (move xs)))
+        (if xs 1 2))))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "XS holds nothing once the loop is done, and Common Lisp still has the list."
+   :lisp-gives 1)
+  ("a list moved in a loop inside another, and given anew at the top of the outer one"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs nil) (s 0))
+        (dotimes (j 2)
+          (setq xs (list 7))
+          (setq s (+ s (car xs)))
+          (dotimes (i 2) (setq xs (list i)) (keep (move xs))))
+        s)))
+   :gives 14)
+  ("a list moved in a loop inside another, and read at the top of the outer one"
+   ((defvar *kept* nil)
+    (defun keep (xs) (declare (owned xs)) (setq *kept* (move xs)) 0)
+    (defun main ()
+      (let ((xs (list 7)) (s 0))
+        (dotimes (j 2)
+          (setq s (+ s (car xs)))
+          (dotimes (i 2) (setq xs (list i)) (keep (move xs))))
+        s)))
+   :refused xo-lisp:used-after-move :about xs
+   :differs "The second time round the outer loop XS holds nothing."
+   :lisp-gives 8)
   ("a new cell put before a list that a variable still owns"
    (let ((xs (list 1 2))) (let ((ys (cons 0 xs))) (+ (car ys) (car xs))))
    :refused xo-lisp:move-missing :about xs
@@ -433,16 +484,14 @@
       (let ((s 0))
         (dotimes (i 3) (setq *g* (list i 4)) (stash) (setq s (+ s (car *k*))))
         s)))
-   :refused xo-lisp:used-after-move :about *g*
-   :right 3 :lifts "a check of a loop that sees a variable filled, the next time round, before it is read")
+   :gives 3)
   ("a global variable filled at the top of a loop, and moved out of after"
    ((defvar *g* nil) (defvar *k* nil)
     (defun main ()
       (let ((s 0))
         (dotimes (i 3) (setq *g* (list i 4)) (setq *k* (move *g*)) (setq s (+ s (car *k*))))
         s)))
-   :refused xo-lisp:used-after-move :about *g*
-   :right 3 :lifts "a check of a loop that sees a variable filled, the next time round, before it is read")
+   :gives 3)
   ("a function kept as a value that moves out of a global variable, and the variable read after it is called"
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)
