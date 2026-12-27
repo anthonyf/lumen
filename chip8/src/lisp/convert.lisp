@@ -1003,7 +1003,14 @@ that says."
              (binding (null-of (binding-body node)))
              (series (and (series-forms node)
                           (null-of (first (last (series-forms node))))))
-             (assignment (null-of (assignment-value node)))
+             ;; What a SETQ gives is what was given to the variable, and
+             ;; not whatever else the variable may hold.
+             (assignment
+              (let ((value (assignment-value node)))
+                (if (and (primitive-p value) (string= "%FLOW" (primitive-name value)))
+                    (let ((given (first (primitive-arguments value))))
+                      (if (nil-type-p (node-type given)) t (null-of given)))
+                    (null-of value))))
              (primitive (if (string= "%FLOW" (primitive-name node))
                             (primitive-data node)
                             (node-null node)))
@@ -1129,10 +1136,15 @@ and those that are not where it is false."
 (defun not-nil-by-1 (test)
   (typecase test
     ;; What is always true is never false, and NIL never true.
-    (literal (if (or (eq t (node-null test))
-                     (not (constant-truth test)))
-                 (values :all '())
-                 (values '() :all)))
+    ;; Nothing is asked of its type that would settle it: a number that
+    ;; is written may yet turn out one of 16 bits.
+    (literal (cond ((eq t (node-null test)) (values :all '()))
+                   ((number-type-p (node-type test)) (values '() :all))
+                   ((eq :boolean (prune (node-type test)))
+                    (if (eql 0 (literal-value test))
+                        (values :all '())
+                        (values '() :all)))
+                   (t (values '() '()))))
     (reference
      (let ((var (reference-var test)))
        (if (member (var-kind var) '(:local :parameter))

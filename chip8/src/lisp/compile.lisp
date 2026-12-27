@@ -629,6 +629,19 @@ knows only its type."
   "NODE with the type of a number or NIL wherever that is what it gives,
 and each of its variables with what it holds, and without the %FLOW and
 %VALUE in it that do nothing."
+  ;; A SETQ of a variable that holds a number or NIL, where what is given
+  ;; is a number, gives that number.
+  (when (and (assignment-p node)
+             (not (null-p (null-of node)))
+             (number-or-nil-p (var-type (assignment-var node))
+                              (place-null (assignment-var node)))
+             (number-type-p (node-type node)))
+    (let ((type (node-type node)))
+      (map-children #'settle-node node)
+      (setf (node-type node) (as-number-or-nil type (node-form node)))
+      (return-from settle-node
+        (make-primitive :name "%VALUE" :arguments (list node) :type type
+                        :form (node-form node)))))
   (map-children #'settle-node node)
   (when (binding-p node)
     (dolist (var (binding-vars node)) (settle-var var (node-form node))))
