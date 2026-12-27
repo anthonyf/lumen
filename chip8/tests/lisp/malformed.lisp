@@ -357,6 +357,9 @@ as malformed, in words that have SAYS in them."
   ("a structure called by a name in a package that takes no more names"
    ((defstruct sb-ext:word (x 0 :type (unsigned-byte 8))) (defun main () 1))
    xo-lisp:malformed-form nil "no name can be made in the package")
+  ("a structure called by a name in such a package, where all it would define is there"
+   ((defstruct sb-ext:weak-pointer (value 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "no name can be made in the package")
   ("a global variable called by a keyword"
    ((defvar :k 1) (defun main () 1))
    xo-lisp:malformed-form nil "is a keyword")
