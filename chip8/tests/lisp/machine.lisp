@@ -259,7 +259,7 @@
     (defvar *s* dot) (defvar *x* 5) (defvar *y* 6) (defvar *z* 1)
     (defun main ()
       (asm (ld *y* 9) (ld *z* 4) (add *x* *y*) (ld i *s*) (add *y* *z*) (drw *x* *y* 1))
-      (+ *x* (* 10 *y*) (* 100 *z*))))
+      (logand (+ *x* (* 10 *y*) (* 100 *z*)) 255)))
    32))
 
 (define-run-tests
