@@ -2148,8 +2148,8 @@ place:
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
 - A `let`, a `let*`, a `dotimes`, a `dolist` or a `do` that binds a
-  variable with the name of a global variable, one that `defvar`
-  defined, wherever in the program that is; and a parameter, of a
+  variable with the name of a global variable, one that `defvar` or
+  `defparameter` defined, wherever in the program that is; and a parameter, of a
   function or of a `lambda`, with such a name. In Common Lisp the global
   variable itself has the new value for as long as the forms run, in
   every function they call, and has its old one again afterwards. It
