@@ -436,13 +436,18 @@ Otherwise go on."
            (gen-test-value node label sense))))
     (conditional
      ;; (if a b c) as a test: AND and OR come to this.
-     (let ((else (make-label)) (end (make-label)))
-       (gen-test (conditional-test node) else nil)
-       (gen-test (conditional-then node) label sense)
-       (emit 'jp end)
-       (emit-label else)
-       (gen-test (conditional-else node) label sense)
-       (emit-label end)))
+     (multiple-value-bind (truth known) (constant-truth (conditional-test node))
+       (if known
+           ;; Only the arm that can run has places for its variables.
+           (gen-test (if truth (conditional-then node) (conditional-else node))
+                     label sense)
+           (let ((else (make-label)) (end (make-label)))
+             (gen-test (conditional-test node) else nil)
+             (gen-test (conditional-then node) label sense)
+             (emit 'jp end)
+             (emit-label else)
+             (gen-test (conditional-else node) label sense)
+             (emit-label end)))))
     (t (gen-test-value node label sense))))
 
 (defun gen-test-value (node label sense)
@@ -871,6 +876,40 @@ makes the code that jumps on it."
                (setf (node-type node) type))))
   :folder (folder #'ash)
   :generator #'gen-shift
+  :pure-p t)
+
+;;; What is given to a place that holds a number or NIL, and one of those
+;;; read as the number it has been found to be. The byte that says which
+;;; comes first. SETTLE-NODE leaves only those that do something.
+(define-primitive "%FLOW" (1)
+  :generator (lambda (node)
+               (let ((argument (first (primitive-arguments node))))
+                 (ecase (primitive-data node)
+                   (:some (gen argument)
+                    (emit 'ld (v 1) (v 0))
+                    (emit 'ld (v 0) 1))
+                   (:none (gen-effect argument)
+                    (load-constant 0 2)))))
+  ;; While the program is converted, a number is what it is.
+  :teller (lambda (node)
+            (let ((argument (first (primitive-arguments node))))
+              (cond ((eq (primitive-data node) :none)
+                     ;; NIL, if working it out does nothing.
+                     (if (literal-p argument) (values 0 t) (values nil nil)))
+                    ((or (eq (primitive-data node) :some)
+                         (eq t (null-of argument)))
+                     (values nil nil))
+                    (t (constant-value argument))))))
+
+(define-primitive "%VALUE" (1)
+  :generator (lambda (node)
+               (gen (first (primitive-arguments node)))
+               (emit 'ld (v 0) (v 1)))
+  :teller (lambda (node)
+            (let ((argument (first (primitive-arguments node))))
+              (if (maybe-type-p (node-type argument))
+                  (values nil nil)
+                  (constant-value argument))))
   :pure-p t)
 
 (define-primitive "COERCE" (1)

@@ -154,10 +154,34 @@
    ((defun f (a &optional (b 10) (c 100)) (+ a b c))
     (defun main () (f 1 2)))
    103)
-  ("an optional parameter with no value is nought"
-   ((defun f (a &optional b) (+ a b))
-    (defun main () (f 5)))
-   5)
+  ("an optional parameter with no value is NIL"
+   ((defun f (a &optional b) (if b (+ a 1) a))
+    (defun main () (+ (f 5) (f 5 t))))
+   11)
+  ("NIL written first in an OR is passed over"
+   ((defun main () (or nil 6)))
+   6)
+  ("a form that is a number or NIL can be worked out for what it does"
+   ((defvar *g* 1)
+    (defun f (c) (cond ((= c 1) (setq *g* 7)) ((= c 2) (setq *g* 8))))
+    (defun main () (f 2) *g*))
+   8)
+  ("a function left early with nothing, that ends with a number, can be called for what it does"
+   ((defvar *g* 1)
+    (defun f (c) (when c (return-from f)) (setq *g* 9))
+    (defun main () (f nil) (f t) *g*))
+   9)
+  ("a TAGBODY that every way out of leaves is never NIL"
+   ((defvar *c* 0)
+    (defun main ()
+      (block b
+        (+ 1 (tagbody
+                (incf *c*)
+                (if (= *c* 1) (return-from b 3) (return-from b 4)))))))
+   3)
+  ("a loop that is only left by RETURN gives what is returned"
+   ((defun main () (let ((i 0)) (loop (when (= i 7) (return i)) (incf i)))))
+   7)
   ("key parameters"
    ((defun f (a &key (x 1) (y 2)) (+ a (* x 10) y))
     (defun main () (f 100 :y 5)))
@@ -199,7 +223,370 @@
      (- (+ a b c d e f g) 20000))
    9000))
 
+;;; A number or NIL. What a place is given says what it holds, and one
+;;; that is given a number and NIL holds either: it is tested, and where
+;;; it has been found not to be NIL it is the number.
+(define-run-tests
+  ("a function that gives a number or NIL, tested and then used"
+   ((defun f (c) (when c 5))
+    (defun main () (let ((v (f t))) (if v (+ v 1) 0))))
+   6)
+  ("the same, when it gives NIL"
+   ((defun f (c) (when c 5))
+    (defun main () (let ((v (f nil))) (if v (+ v 1) 0))))
+   0)
+  ("the same, with the function written after the call"
+   ((defun main () (let ((v (g 1))) (if v 1 2)))
+    (defun g (k) (when (< k 2) 0)))
+   1)
+  ("nought is a number, and true, where NIL could be"
+   ((defvar *c* 1)
+    (defun main () (if (when (= *c* 1) 0) 1 2)))
+   1)
+  ("a variable that is NIL and then a number"
+   ((defun main ()
+      (let ((found nil))
+        (dolist (x (list 1 2 3)) (when (= x 2) (setq found x)))
+        (if found (+ found 4) 0))))
+   6)
+  ("a variable that is a number and then NIL"
+   ((defun main () (let ((n 5)) (setq n nil) (if n 1 2))))
+   2)
+  ("a global variable that is a number and then NIL"
+   ((defvar *g* 10)
+    (defun main () (setq *g* nil) (if *g* 1 2)))
+   2)
+  ("a loop that may come to its end, left with a number"
+   ((defun index-of (xs v)
+      (let ((i 0)) (dolist (x xs) (when (= x v) (return i)) (incf i))))
+    (defun main ()
+      (let ((at (index-of (list 5 6 7) 7))
+            (not-there (index-of (list 5 6 7) 9)))
+        (+ (if at (+ at 2) 99) (if not-there 100 0)))))
+   4)
+  ("a number or NIL, with OR to say what NIL is to be"
+   ((defun main ()
+      (+ 1 (or (dolist (x (list 1 2 3)) (when (> x 5) (return x))) 9))))
+   10)
+  ("an optional parameter that is given or not"
+   ((defun f (a &optional b) (if b (+ a b) a))
+    (defun main () (+ (f 1) (f 2 3))))
+   6)
+  ("the greatest of a list, starting from NIL"
+   ((defun main ()
+      (let ((best nil))
+        (dolist (x (list 3 9 4))
+          (when (or (null best) (> x best)) (setq best x)))
+        (or best 0))))
+   9)
+  ("AND tests a variable for what comes after it"
+   ((defun f (c) (when c 7))
+    (defun main () (let ((v (f t))) (if (and v (> v 5)) 1 2))))
+   1)
+  ("a number or NIL kept in another variable where it is a number"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)) (y nil))
+        (when x (setq y x))
+        (if y (+ y 1) 0))))
+   2)
+  ("a number below nought, or NIL"
+   ((defun main () (let ((x (if (= 1 1) -3 nil))) (if x x 0))))
+   -3)
+  ("a number or NIL that is declared"
+   ((defun f (x) (declare (type (or null (unsigned-byte 8)) x)) (if x x 1))
+    (defun main () (+ (f nil) (f 0))))
+   1)
+  ("NIL compared with a number or NIL"
+   ((defun main () (let ((x (when (= 1 1) 0))) (if (eq x nil) 2 1))))
+   1)
+  ("NIL compared with a number is not it, nought either"
+   ((defun main () (if (eq nil 0) 1 2)))
+   2)
+  ("a function that gives a number or NIL, defined after what uses it"
+   ((defvar *c* 1)
+    (defun main () (let ((r (f))) (if r (+ r 1) 0)))
+    (defun f () (when (= *c* 1) 7)))
+   8)
+  ("NIL through two functions defined later is still NIL"
+   ((defun main () (let ((x (c))) (setq x nil) (if x 1 2)))
+    (defun c () (b))
+    (defun b () 5))
+   2)
+  ("a variable that only ever holds NIL is false"
+   ((defun main () (let ((x nil)) (if (or x nil) 1 2))))
+   2)
+  ("a function given what it gave"
+   ((defun f (x) x)
+    (defun main () (f (f 3))))
+   3)
+  ("a function given the NIL it gave"
+   ((defun f (x) x)
+    (defun main () (if (f (f nil)) 1 2)))
+   2)
+  ("a number or NIL given a number where it was found not to be NIL"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if x (progn (setq x 5) (+ x 1)) 0))))
+   6)
+  ("a number or NIL tested again after it is given NIL"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if (and x (progn (setq x nil) t)) (if x 1 2) 3))))
+   2)
+  ("a number or NIL after a test for NIL that leaves"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f t))) (when (null k) (return-from main 0)) (+ k 1))))
+   6)
+  ("a number or NIL walked along in a loop"
+   ((defun nx (k) (when (< k 3) (+ k 1)))
+    (defun main ()
+      (let ((x (nx 0)) (s 0))
+        (loop (let ((k x))
+                (when (null k) (return s))
+                (incf s k)
+                (setq x (nx k)))))))
+   6)
+  ("a field of a structure that is a number or NIL"
+   ((defstruct cell (v nil :type (or null (unsigned-byte 8))))
+    (defun main ()
+      (let ((c (make-cell :v 6)) (d (make-cell)))
+        (let ((k (cell-v c)) (m (cell-v d)))
+          (+ (if k (+ k 1) 0) (if m 100 0))))))
+   7)
+  ("a LAMBDA called where it is written, whose parameter is given NIL"
+   ((defvar *c* 1)
+    (defun main ()
+      (funcall (lambda (x) (when (= *c* 2) (setq x nil)) (if x 1 2)) 0)))
+   1)
+  ("a LAMBDA called where it is written, given a number or NIL"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main () (funcall (lambda (x) (if x (+ x 1) 2)) (mb 1))))
+   6)
+  ("an arm that can't run, with a variable of its own, in a test"
+   ((defvar *c* 1)
+    (defun main () (if (and nil (let ((u *c*)) u)) 1 2)))
+   2)
+  ("a list that starts as NIL, tested, used and emptied"
+   ((defun main ()
+      (let ((xs nil) (s 0))
+        (dotimes (i 4)
+          (if xs (progn (incf s (car xs)) (setq xs nil)) (setq xs (list i))))
+        s)))
+   2)
+  ("a function kept where one that gives nothing is wanted, ending in WHEN"
+   ((defvar *n* 0) (defvar *h* nil)
+    (declaim (type (function ((unsigned-byte 8))) *h*))
+    (defun tick (k) (when (> k 1) (setq *n* k)))
+    (defun main () (setq *h* #'tick) (funcall *h* 2) *n*))
+   2)
+  ("a test for NIL that leaves, within a LET"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f t)))
+        (let ((q 1)) (when (null k) (return-from main q)))
+        (+ k 1))))
+   6)
+  ("a long chain of variables, each known through the one before"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main ()
+      (let* ((a0 (mb 2)) (a1 (or a0 (mb 1))) (a2 (or a1 (mb 1))) (a3 (or a2 (mb 1))) (a4 (or a3 (mb 1))) (a5 (or a4 (mb 1))) (a6 (or a5 (mb 1))) (a7 (or a6 (mb 1))) (a8 (or a7 (mb 1))) (a9 (or a8 (mb 1))) (a10 (or a9 (mb 1))) (a11 (or a10 (mb 1))) (a12 (or a11 (mb 1))) (a13 (or a12 (mb 1))) (a14 (or a13 (mb 1))) (a15 (or a14 (mb 1))) (a16 (or a15 (mb 1))) (a17 (or a16 (mb 1))) (a18 (or a17 (mb 1))) (a19 (or a18 (mb 1))) (a20 (or a19 (mb 1))) (a21 (or a20 (mb 1))) (a22 (or a21 (mb 1))) (a23 (or a22 (mb 1))) (a24 (or a23 (mb 1))) (a25 (or a24 (mb 1))) (a26 (or a25 (mb 1))) (a27 (or a26 (mb 1))) (a28 (or a27 (mb 1))))
+        (if a28 1 2))))
+   1)
+  ("nought or NIL as a test is true"
+   ((defvar *c* 1)
+    (defun main () (if (or (when (= *c* 2) 3) 0) 1 2)))
+   1)
+  ("a list made within a test is freed"
+   ((defun mk (i) (list i i))
+    (defun main ()
+      (let ((n 0))
+        (dotimes (k 250)
+          (dotimes (i 40) (when (and (> i 3) (mk i)) (incf n))))
+        n)))
+   40)
+  ("a LAMBDA whose type says a number, that gives its own variable NIL"
+   ((declaim (inline ap))
+    (defun ap (g a)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
+      (funcall g a))
+    (defun main () (ap (lambda (e) (setq e nil) (if e 1 2)) 3)))
+   2)
+  ("a list popped where a test found it not empty, in a function before its caller"
+   ((defun f (xs) (declare (owned xs)) (when xs (pop xs)) (length xs))
+    (defun main () (f (list 1 2 3))))
+   2)
+  ("a list from a function defined later, popped until it is empty"
+   ((defun main ()
+      (let ((r 0) (zs (g 5)))
+        (do () ((null zs)) (incf r (pop zs)))
+        r))
+    (defun g (c) (if (> c 1) (list c c) nil)))
+   10)
+  ("a list from a function defined later, reversed"
+   ((defun f (c) (nreverse (g c)))
+    (defun g (c) (if (> c 1) (list c c 3) nil))
+    (defun main () (car (f 2))))
+   3)
+  ("a list from a function defined later, returned where it is not empty"
+   ((defun f (c) (let ((zs (g c))) (when zs (return-from f zs)) (list 1)))
+    (defun g (c) (if (> c 1) (list c c) nil))
+    (defun main () (+ (length (f 2)) (length (f 0)))))
+   3)
+  ("what a SETQ of a number gives is a number, though the variable may hold NIL"
+   ((defun main ()
+      (let ((best nil) (r 0))
+        (dolist (x (list 3 9 4))
+          (when (or (null best) (> x best)) (incf r (setq best x))))
+        r)))
+   12)
+  ("what a SETQ of a number gives is a number, where the variable is declared a number or NIL"
+   ((defun f (c)
+      (let ((k nil) (m 0))
+        (declare (type (or null (unsigned-byte 8)) k))
+        (setq m (setq k c))
+        (+ m (if k k 100))))
+    (defun main () (f 5)))
+   10)
+  ("what a SETQ of what may be NIL gives may be NIL, where the variable is declared so"
+   ((defun g (c) (when (> c 0) c))
+    (defun f (c)
+      (let ((k 1))
+        (declare (type (or null (unsigned-byte 8)) k))
+        (if (setq k (g c)) 1 2)))
+    (defun main () (+ (f 0) (* 10 (f 3)))))
+   12)
+  ("a variable that starts as a number written out, tested, and then given one of 16 bits"
+   ((defun main ()
+      (let ((lives 3) (score 0))
+        (dotimes (i 4) (unless (null lives) (setq score (+ score 1))))
+        (setq lives 300)
+        (if (> lives 255) score 0))))
+   4)
+  ("a function kept in a variable that is tested, and called with more than a byte"
+   ((defun inc (n) (+ n 1))
+    (defun main ()
+      (let ((h #'inc) (r 0))
+        (when h (setq r 1))
+        (if (> (inc 300) 300) r 0))))
+   1)
+  ("two that are neither NIL"
+   ((defun f (c) (when c 3))
+    (defun main ()
+      (let ((x (f t)) (y (f t)))
+        (if (or (null x) (null y)) 0 (+ x y)))))
+   6)
+  ("a main that gives a number"
+   ((defvar *g* 1)
+    (defun main () (when (= *g* 1) 5)))
+   5)
+  ("a main that gives NIL"
+   ((defvar *g* 2)
+    (defun main () (when (= *g* 1) 5)))
+   nil))
+
 (define-refusal-tests
+  ("a parameter left out with no value, used as a number"
+   ((defun f (a &optional b) (+ a b))
+    (defun main () (f 5)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL, used as a number"
+   ((defun f (c) (when c 5))
+    (defun main () (+ 1 (f t))))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL, used as a number after it is given a new value"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1))) (when x (setq x nil) (+ x 1)))))
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL given NIL within the test that finds it is not"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (if (and x (progn (setq x nil) t)) (+ x 1) 3))))
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL used past a loop that the test for NIL only leaves"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f nil))) (when (null k) (loop (return))) (+ k 1))))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL used at a tag that is gone to past the test"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f nil)) (s 0))
+        (tagbody (go a)
+           (when (null k) (return-from main 9))
+         a (setq s (+ k 1)))
+        s)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL in the type of a list"
+   ((defun main ()
+      (let ((v nil))
+        (declare (type (list (or null (unsigned-byte 8))) v))
+        (if v 1 2))))
+   xo-lisp:not-built nil "not yet by a list")
+  ("a function kept as a value that gives a number or NIL"
+   ((defun mb (k) (when (= k 1) 0))
+    (defun main ()
+      (let ((f #'mb))
+        (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+        (funcall f 1))))
+   xo-lisp:not-built nil "kept as a value can't give or take a number or NIL")
+  ("a LAMBDA given NIL where the type of the function says a number"
+   ((declaim (inline ap))
+    (defun ap (g a)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
+      (funcall g a))
+    (defun main () (ap (lambda (e) (if e 1 7)) nil)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("NIL given to what goes into an instruction"
+   ((defun main () (buzz nil) 7))
+   xo-lisp:type-mismatch nil "N is NIL here, and an ASM takes a variable that holds a number")
+  ("NIL given to a function that puts it into an instruction"
+   ((defun f (n) (buzz n) 7)
+    (defun main () (f nil)))
+   xo-lisp:type-mismatch nil "N is NIL here")
+  ("a number or NIL, or a test, as a test"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main ()
+      (let ((d (mb 2)) (y 3)) (if (or d (> y 0)) 1 2))))
+   xo-lisp:type-mismatch)
+  ("a number or NIL given to what goes into an instruction"
+   ((defun main ()
+      (let ((d nil))
+        (declare (type (or null (unsigned-byte 8)) d))
+        (buzz d)
+        7)))
+   xo-lisp:type-mismatch nil "N is a number or NIL here")
+  ("a global variable declared a number that starts as NIL"
+   ((defvar *g* nil)
+    (declaim (type (unsigned-byte 8) *g*))
+    (defun main () (setq *g* 4) (+ *g* 1)))
+   xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
+  ("a variable declared a number, and given NIL"
+   ((defun f (x) (declare (type (unsigned-byte 8) x)) (if x 1 2))
+    (defun main () (f nil)))
+   xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
+  ("a number or NIL given NIL beside the variable it is known through"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (let ((none (null x)) (z (progn (setq x nil) 1)))
+          (if none z (+ x 1))))))
+   xo-lisp:type-mismatch nil "so a test doesn't make it a number")
+  ("a number or NIL in a list"
+   ((defun main ()
+      (let ((v (list (when (= 1 1) 1) 2)))
+        (if (car v) 1 2))))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("a number or NIL known through a variable, after it is given a new value"
+   ((defun main ()
+      (let ((x (when (= 1 1) 1)))
+        (let ((none (null x)))
+          (setq none nil)
+          (if none 0 (+ x 1))))))
+   xo-lisp:type-mismatch nil "NONE is given a new value")
+  ("a number of two bytes or NIL"
+   ((defun f (c) (when c 300))
+    (defun main () (if (f t) 1 2)))
+   xo-lisp:not-built nil "the number is one of 16 bits")
   ("a function that waits on itself is refused"
    ((defun sum-to (n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
     (defun main () (sum-to 5)))

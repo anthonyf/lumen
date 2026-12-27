@@ -53,6 +53,40 @@ itself only where that is a jump. What is left:
   taken as a number of the type the program gives, since arithmetic here
   wraps and there it doesn't.
 
+## Types that have others within them
+
+**Begun.** Every type was its own: a number, a list of some type, a
+structure, a function, true or false. NIL is let into several of them by
+a rule of its own.
+
+A hierarchy of types, as Common Lisp has: `nil` is a list, so that
+`(typep nil 'list)` is true; a number is an integer of some width, and
+all of them are numbers; a structure can include another (`:include`)
+and be given where the other is wanted.
+
+Done: a place can hold "a number or NIL", which is what `(when c 5)`, a
+parameter left out, and a `dolist` that a `return` leaves all are in
+Common Lisp. A place that is found to hold one is given a byte more,
+which says which; a place that only ever holds a number costs nothing
+more. See the design.
+
+Still to do, of the number or NIL:
+
+- a number of 16 bits or NIL, which is three bytes and more than a
+  value takes anywhere so far;
+- a variable that is given NIL by a `setq`, known not to be NIL from a
+  test to the next `setq` of it, and not only through a copy;
+- a global variable known not to be NIL by a test;
+- a number or NIL captured by a closure, held in a list or an array, and
+  taken or given by a function that is kept as a value;
+- a number or NIL compared with a number;
+- an `and` or a `when` whose test is a number or a constant, which is
+  known to give a number, or to give NIL, and not either;
+- a function that is only ever called for what it does, not made to give
+  a number or NIL that nobody looks at.
+
+After it: a structure that includes another, and `typep`.
+
 ## Maps
 
 A map from keys to values, as a hash table is in Common Lisp. The language
