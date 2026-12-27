@@ -354,6 +354,45 @@
         (let ((k (cell-v c)) (m (cell-v d)))
           (+ (if k (+ k 1) 0) (if m 100 0))))))
    7)
+  ("a LAMBDA called where it is written, whose parameter is given NIL"
+   ((defvar *c* 1)
+    (defun main ()
+      (funcall (lambda (x) (when (= *c* 2) (setq x nil)) (if x 1 2)) 0)))
+   1)
+  ("a LAMBDA called where it is written, given a number or NIL"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main () (funcall (lambda (x) (if x (+ x 1) 2)) (mb 1))))
+   6)
+  ("an arm that can't run, with a variable of its own, in a test"
+   ((defvar *c* 1)
+    (defun main () (if (and nil (let ((u *c*)) u)) 1 2)))
+   2)
+  ("a list that starts as NIL, tested, used and emptied"
+   ((defun main ()
+      (let ((xs nil) (s 0))
+        (dotimes (i 4)
+          (if xs (progn (incf s (car xs)) (setq xs nil)) (setq xs (list i))))
+        s)))
+   2)
+  ("a function kept where one that gives nothing is wanted, ending in WHEN"
+   ((defvar *n* 0) (defvar *h* nil)
+    (declaim (type (function ((unsigned-byte 8))) *h*))
+    (defun tick (k) (when (> k 1) (setq *n* k)))
+    (defun main () (setq *h* #'tick) (funcall *h* 2) *n*))
+   2)
+  ("a test for NIL that leaves, within a LET"
+   ((defun f (c) (when c 5))
+    (defun main ()
+      (let ((k (f t)))
+        (let ((q 1)) (when (null k) (return-from main q)))
+        (+ k 1))))
+   6)
+  ("a long chain of variables, each known through the one before"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main ()
+      (let* ((a0 (mb 2)) (a1 (or a0 (mb 1))) (a2 (or a1 (mb 1))) (a3 (or a2 (mb 1))) (a4 (or a3 (mb 1))) (a5 (or a4 (mb 1))) (a6 (or a5 (mb 1))) (a7 (or a6 (mb 1))) (a8 (or a7 (mb 1))) (a9 (or a8 (mb 1))) (a10 (or a9 (mb 1))) (a11 (or a10 (mb 1))) (a12 (or a11 (mb 1))) (a13 (or a12 (mb 1))) (a14 (or a13 (mb 1))) (a15 (or a14 (mb 1))) (a16 (or a15 (mb 1))) (a17 (or a16 (mb 1))) (a18 (or a17 (mb 1))) (a19 (or a18 (mb 1))) (a20 (or a19 (mb 1))) (a21 (or a20 (mb 1))) (a22 (or a21 (mb 1))) (a23 (or a22 (mb 1))) (a24 (or a23 (mb 1))) (a25 (or a24 (mb 1))) (a26 (or a25 (mb 1))) (a27 (or a26 (mb 1))) (a28 (or a27 (mb 1))))
+        (if a28 1 2))))
+   1)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()
@@ -413,7 +452,11 @@
       (let ((f #'mb))
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 1))))
-   xo-lisp:not-built nil "kept as a value can't take or give a number or NIL")
+   xo-lisp:not-built nil "kept as a value can't give a number or NIL")
+  ("a variable declared a number, and given NIL"
+   ((defun f (x) (declare (type (unsigned-byte 8) x)) (if x 1 2))
+    (defun main () (f nil)))
+   xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
   ("a number or NIL given NIL beside the variable it is known through"
    ((defun main ()
       (let ((x (when (= 1 1) 1)))
@@ -435,7 +478,7 @@
   ("a number of two bytes or NIL"
    ((defun f (c) (when c 300))
     (defun main () (if (f t) 1 2)))
-   xo-lisp:not-built nil "only a number of 8 bits or NIL")
+   xo-lisp:not-built nil "the number is one of 16 bits")
   ("a function that waits on itself is refused"
    ((defun sum-to (n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
     (defun main () (sum-to 5)))

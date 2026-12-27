@@ -217,8 +217,13 @@ or NIL may be defined after the one that calls it, and a variable may be
 given its NIL after its number. Whether a place may hold NIL is worked
 out from the whole program, apart from the types.
 
+A variable that is declared a number, as `(unsigned-byte 8)`, is never
+NIL: given NIL, or what may be NIL, it is refused.
+
 A test that leaves says so for what comes after it, up to the next tag
-of a `tagbody`, which can be come to from elsewhere:
+of a `tagbody`, which can be come to from elsewhere. The test is one of
+the forms that are run in turn, or the last thing in a `let` or a
+`progn` that is one:
 
 ```lisp
 (let ((at (position-of 7 xs)))
@@ -257,10 +262,13 @@ So far:
   what it holds in a `let` first.
 - A `lambda` that is kept can't capture a variable that holds a number or
   NIL: a closure captures only numbers so far.
-- A list or an array holds numbers, or lists, and not a number or NIL;
-  nor does a function that is kept as a value take or give one. A
+- A list or an array holds numbers, or lists, and not a number or NIL. A
   variable, a parameter, a field of a structure, and what a function
   that is called by name gives can.
+- A function that is kept as a value can't give a number or NIL, unless
+  it is kept only where a function that gives nothing is wanted. It
+  takes one only in a parameter that the function itself declares
+  `(or null (unsigned-byte 8))`: the type of a function can't say so.
 - A number or NIL is compared with NIL, by `eq`, `null` or `not`, and not
   with a number: `(= x 5)` is refused until `x` is tested.
 - A function whose last form is a number down one path and NIL down
@@ -2125,8 +2133,8 @@ place:
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured
-  by a `lambda` that is kept, held in a list or an array, or taken or
-  given by a function that is kept as a value; a number or NIL compared
+  by a `lambda` that is kept, held in a list or an array, or given by a
+  function that is kept as a value; a number or NIL compared
   with a number; a variable that a `setq` gives NIL, used as a number
   after a test of it and not of a copy.
 

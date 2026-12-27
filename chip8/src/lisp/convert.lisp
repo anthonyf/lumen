@@ -116,6 +116,13 @@ string before the forms is taken for documentation and dropped."
             (t (return))))
     (values declarations body)))
 
+(defun declare-type (var type form)
+  "VAR is declared, at FORM, to be of TYPE. One declared a number is never
+NIL: that is looked at when the whole program has been converted."
+  (when (number-type-p type)
+    (setf (var-declared var) form))
+  (unify (with-own-widths type) (var-type var) form))
+
 (defun declare-variables (declarations vars form)
   "Tell VARS what DECLARATIONS say of them."
   (dolist (declaration declarations)
@@ -134,8 +141,7 @@ string before the forms is taken for documentation and dropped."
                (let ((type (parse-type (second declaration) declaration)))
                  (each (cddr declaration)
                        (lambda (var)
-                         (unify (with-own-widths type) (var-type var)
-                                declaration)))))
+                         (declare-type var type declaration)))))
               ((named-p word "OWNED")
                (each (rest declaration)
                      (lambda (var) (setf (var-ownership var) :owned))))
@@ -147,8 +153,7 @@ string before the forms is taken for documentation and dropped."
                (let ((type (parse-type word declaration)))
                  (each (rest declaration)
                        (lambda (var)
-                         (unify (with-own-widths type) (var-type var)
-                                declaration)))))
+                         (declare-type var type declaration)))))
               (t (refuse 'malformed-form declaration
                          "There is no declaration ~A." word)))))))
 
@@ -1090,9 +1095,24 @@ those found not to be NIL here."
               (member (primitive-name node) '("%VALUE" "%FLOW") :test #'string=))
          (read-of (first (primitive-arguments node))))))
 
+(defun tidy-not-nil (set)
+  "SET, of (var . through), with each variable once and each of its
+THROUGH once: any one way of knowing it will do."
+  (if (eq set :all)
+      :all
+      (let ((seen '()))
+        (loop for (var . through) in set
+              unless (member var seen)
+                collect (progn (push var seen)
+                               (cons var (remove-duplicates through)))))))
+
 (defun not-nil-by (test)
   "Two values: the variables that are not NIL where the node TEST is true,
 and those that are not where it is false."
+  (multiple-value-bind (then else) (not-nil-by-1 test)
+    (values (tidy-not-nil then) (tidy-not-nil else))))
+
+(defun not-nil-by-1 (test)
   (typecase test
     (literal (if (eq t (node-null test))
                  (values :all '())
@@ -1101,8 +1121,13 @@ and those that are not where it is false."
      (let ((var (reference-var test)))
        (if (member (var-kind var) '(:local :parameter))
            (if (var-init var)
-               ;; It is true as what it was first given was.
-               (multiple-value-bind (then else) (not-nil-by (var-init var))
+               ;; It is true as what it was first given was, which is
+               ;; worked out once.
+               (multiple-value-bind (then else)
+                   (values-list
+                    (or (var-truth var)
+                        (setf (var-truth var)
+                              (multiple-value-list (not-nil-by (var-init var))))))
                  (flet ((through (set)
                           (if (eq set :all)
                               '()
@@ -1162,6 +1187,11 @@ comes to its end. WITHIN are the tags of its own that it may go to."
 (defun narrow-after (node)
   "From here on in the forms that are converted in turn, the variables
 that NODE has found not to be NIL for what comes after it."
+  (loop (cond ((and (binding-p node) (not (binding-block-p node)))
+               (setf node (binding-body node)))
+              ((and (series-p node) (series-forms node))
+               (setf node (first (last (series-forms node)))))
+              (t (return))))
   (when (conditional-p node)
     (multiple-value-bind (then else) (not-nil-by (conditional-test node))
       (when (and (listp else) (goes-elsewhere-p (conditional-then node)))
@@ -1397,7 +1427,7 @@ function it is put in place in do not."
                                  form))))
       (cond ((not (fourth record)) body)
             (t
-;; Something for the variable to start with, of whatever
+             ;; Something for the variable to start with, of whatever
              ;; type the block's value turns out to be: it is always
              ;; given that value before it is read.
              (setf (var-init var) (constant 0 (var-type var) form)
@@ -1405,8 +1435,7 @@ function it is put in place in do not."
              (let* ((value-p (not (eq context :effect)))
                     (type (if value-p (var-type var) :void)))
                (when value-p (setf body (flow-to body var form)))
-               (progn
-                (make-binding
+               (make-binding
                 :vars (list var) :form form :type type :block-p t
                 :body (make-series
                        :form form :type type
@@ -1421,7 +1450,7 @@ function it is put in place in do not."
                                     ;; A move, so that a block can give
                                     ;; back what it owns.
                                     (make-moved :var var :form form
-                                                :type (var-type var))))))))))))
+                                                :type (var-type var)))))))))))
 
 (define-special "RETURN-FROM" (form context)
   (with-parts (name &optional value) ((rest form) form)
@@ -1838,7 +1867,7 @@ refused unless that is a function."
             (let ((new (loop for parameter in parameters
                              for argument in arguments
                              collect (make-var :name parameter :kind :local :fn *fn*
-                                               :init (convert argument)))))
+                                               :init (convert argument :any)))))
               (multiple-value-bind (declarations forms) (parse-body body)
                 (declare-variables declarations new form)
                 ;; What the inline function says it takes, the LAMBDA takes.
@@ -1852,8 +1881,8 @@ refused unless that is a function."
                         for type in (second declared)
                         do (unify type (var-type var) form)))
                 (dolist (var new)
-                  (unify (var-type var) (node-type (var-init var))
-                         (node-form (var-init var))))
+                  (setf (var-init var)
+                        (flow-to (var-init var) var (node-form (var-init var)))))
                 (let ((node (let ((*vars* (append (mapcar (lambda (var)
                                                             (cons (var-name var) var))
                                                           (reverse new))
