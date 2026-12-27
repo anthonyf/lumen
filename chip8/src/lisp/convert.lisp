@@ -269,6 +269,7 @@ program has been read, whether or not anything calls it."
       (flet ((parameter (name)
                (unless (and name (symbolp name) (not (keywordp name)))
                  (refuse 'malformed-form form "~S can't be a parameter." name))
+               (check-variable-name name form)
                (make-var :name name :kind :parameter :fn fn)))
         (cond ((named-p item "&OPTIONAL") (setf state :optional))
               ((named-p item "&KEY") (setf state :key))
@@ -471,6 +472,56 @@ or a size, or puts a function in place."
 
 (defvar *macros* (make-hash-table :test #'equal)
   "The macros that come with the language: name -> function of the form.")
+
+;;; --- Names that are Common Lisp's ---------------------------------------
+
+;;; A program can't give a meaning of its own to a name that Common Lisp
+;;; has given one: a variable or a constant of its, a function, a macro or
+;;; a special form, or a type. Common Lisp does not let a program do so
+;;; either, and one that did would not mean here what its forms mean
+;;; there. Variables and functions are named apart, as they are there: a
+;;; variable may be called LIST, and a function may not. A package that
+;;; shadows a name has a name of its own, spelled the same, and that one
+;;; is the program's to define.
+
+(defun lisp-own (name)
+  "NAME, if it is a symbol of Common Lisp's."
+  (and (symbolp name)
+       (multiple-value-bind (symbol status)
+           (find-symbol (symbol-name name) '#:common-lisp)
+         (and (eq status :external) (eq symbol name) symbol))))
+
+(defun check-variable-name (name form)
+  "Refuse NAME as a variable of the program's, if it is a variable or a
+constant of Common Lisp's."
+  (let ((own (lisp-own name)))
+    (when (and own (or (constantp own) (boundp own)))
+      (refuse 'malformed-form form
+              "~A is a ~:[variable~;constant~] of Common Lisp's, and can't ~
+               be a variable here. Call it something else."
+              name (constantp own)))))
+
+(defun check-function-name (name form)
+  "Refuse NAME, or the NAME of (SETF NAME), as a function or macro of the
+program's, if it is a function, a macro or a special form of Common Lisp's."
+  (let ((own (lisp-own (if (consp name) (second name) name))))
+    (when (and own (or (special-operator-p own) (macro-function own) (fboundp own)))
+      (refuse 'malformed-form form
+              "~A is a ~:[function~;~:[macro~;special form~]~] of Common ~
+               Lisp's, and can't be defined here. Call it something else."
+              (if (consp name) (second name) name)
+              (or (special-operator-p own) (macro-function own))
+              (special-operator-p own)))))
+
+(defun check-type-name (name form)
+  "Refuse NAME as a type of the program's, if it is a type of Common Lisp's."
+  (let ((own (lisp-own name)))
+    (when (and own (or (find-class own nil)
+                       (ignore-errors (sb-ext:valid-type-specifier-p own))))
+      (refuse 'malformed-form form
+              "~A is a type of Common Lisp's, and can't be defined here. ~
+               Call it something else."
+              name))))
 
 (defmacro define-macro (name lambda-list &body body)
   "A macro of the language, written as DEFMACRO writes one."
@@ -1453,6 +1504,7 @@ two bytes or NIL can't be held yet."
                                           (keywordp name) (eq name t))
                                   (refuse 'malformed-form form
                                           "~S is not a variable and its value." item))
+                                (check-variable-name name form)
                                 (make-var :name name :kind :local :fn *fn*
                                           :init (convert init :any))))))
       (declare-variables declarations vars form)
@@ -2083,6 +2135,7 @@ refused unless that is a function."
             ;; where the LAMBDA was.
             (let ((new (loop for parameter in parameters
                              for argument in arguments
+                             do (check-variable-name parameter form)
                              collect (make-var :name parameter :kind :local :fn *fn*
                                                :init (convert argument :any)))))
               (multiple-value-bind (declarations forms) (parse-body body)

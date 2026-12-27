@@ -297,6 +297,30 @@ given: there is no third part to a parameter, as Common Lisp's
 `supplied-p` is. Where it matters, the parameter names a value that no
 caller would give.
 
+### Names
+
+**Decided.** Functions and variables are named apart, as in Common Lisp:
+a variable may be called `list` or `count`, and a function and a variable
+may have one name.
+
+**Decided.** A program can't give a meaning of its own to a name that
+Common Lisp has given one. Refused:
+
+- **a variable** (`defvar`, `defparameter`, `defconstant`, `defsprite`, a
+  parameter, a `let`) called by a constant or a variable of Common
+  Lisp's: `t`, `pi`, `*package*`;
+- **a function or a macro** (`defun`, `defmacro`, a function that `setf`
+  calls) called by a function, a macro or a special form of Common
+  Lisp's: `car`, `when`, `if`, and `gensym`, which the language does not
+  have;
+- **a type** (`deftype`, and `defstruct` already) called by a type of
+  Common Lisp's.
+
+Common Lisp does not let a program do these either, and one that did
+would not mean here what its forms mean there. `(defun if (x) 5)` used to
+be taken. A package that shadows such a name has a name of its own that
+is spelled the same, and that one is the program's to define.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program

@@ -489,6 +489,7 @@ planes."
   (with-parts (name &rest rows) ((rest form) form)
     (unless (and name (symbolp name) rows)
       (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
+    (check-variable-name name form)
     (let ((*definition* name))
       (multiple-value-bind (bytes count planes) (sprite-bytes rows form)
         (let ((label (make-label "SPRITE"))
