@@ -310,8 +310,8 @@ Common Lisp has given one. Refused:
   Lisp's, whatever that name is there: a function or a macro (`defun`,
   `defmacro`, a function that `setf` calls), a variable (`defvar`,
   `defparameter`, `defconstant`, `defsprite`), a type (`deftype`), and a
-  structure, with what it defines: `(defstruct make (array ...))` would
-  define `make-array`. So `car`, `when`, `if`, `pi`, `mod`, `declare`,
+  structure, with what it defines there: `(defstruct make (array ...))`
+  would define `make-array`, and `(defstruct tree ...)` `copy-tree`. So `car`, `when`, `if`, `pi`, `mod`, `declare`,
   and `gensym`, which the language does not have, can't be defined.
   Common Lisp does not let a program define these either.
 - **a parameter, or a variable of a `let` or of a loop,** called by a
@@ -322,9 +322,11 @@ Common Lisp has given one. Refused:
 
 `(defun if (x) 5)` used to be taken. A package that shadows such a name
 has a name of its own that is spelled the same, and that one is the
-program's to define as a function or a variable. The types `list` and
-`boolean` are known by how they are spelled, so a type of the program's
-can't be called by them in any package.
+program's to define as a function or a variable. The words that types
+are written with (`list`, `boolean`, `unsigned-byte`, `or`, `array` and
+the rest) are known by how they are spelled: a type of the program's
+that is spelled as one of them, in a package that shadows it, is taken
+and then never used, since the word still means what it meant.
 
 ### Inline functions
 

@@ -348,6 +348,18 @@ as malformed, in words that have SAYS in them."
   ("a structure with a reader that is a special form of Common Lisp's"
    ((defstruct unwind (protect 0 :type (unsigned-byte 8))) (defun main () 1))
    xo-lisp:malformed-form nil "UNWIND-PROTECT is a special form of Common Lisp's")
+  ("a structure that Common Lisp would give a copier of its own name"
+   ((defstruct tree (x 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "COPY-TREE is a function of Common Lisp's")
+  ("a structure that Common Lisp would give a test of its own name"
+   ((defstruct alpha-char (x 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "ALPHA-CHAR-P is a function of Common Lisp's")
+  ("a structure called by a name in a package that takes no more names"
+   ((defstruct sb-ext:word (x 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "no name can be made in the package")
+  ("a global variable called by a keyword"
+   ((defvar :k 1) (defun main () 1))
+   xo-lisp:malformed-form nil "is a keyword")
   ("a function called by a name of Common Lisp's that is no function there"
    ((defun otherwise (x) x) (defun main () (otherwise 1)))
    xo-lisp:malformed-form nil "OTHERWISE is a name of Common Lisp's")
