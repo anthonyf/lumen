@@ -397,7 +397,9 @@ language. A library would compile to the same code with more calls, and each
 call takes time, and one of the few places the machine has for the
 addresses to return to.
 
-**Decided.** Arithmetic wraps within its type on overflow. There are no
+**Decided.** A sum, a difference, a product or a shift up that its type
+does not hold stops the program, and does not wrap: see "A number too big
+for its type". There are no
 bignums: anything larger than 16 bits can be a library, if it is ever needed.
 
 **Decided.** A number written in a program has to be one that some type
@@ -405,15 +407,12 @@ holds, from -32768 to 65535, and one outside that is refused, in a form
 and in a quoted list alike. So is a `defconstant` that comes to such a
 number, though what it is worked out from may be more. It used to
 be cut down to its low 16 bits, so that `(= k 65541)` held for a `k` of 5.
-What a program works out as it runs wraps. What the compiler works out
-ahead for it, as `(+ 65535 6)`, wraps where it stands alone, and is
-refused where it meets another number that no type holds with it, which
-any number does with 65541. What a program writes is what it means.
-
-**Open.** That is not one rule. `(- (+ 65535 6) 6)` is 65535 in Common
-Lisp and was 65535 here until it was refused, and `(+ 65535 6)` alone is
-5 here and 65541 there. It belongs with the question of whether a sum
-past its type should stop the program: see the roadmap.
+What the compiler works out ahead for a program is worked out as Common
+Lisp does, with numbers of any size on the way: `(+ 12 (- x))` is 7 where
+`x` is known to be 5. If what it comes to is more than its type holds, as
+`(+ 65535 6)` is, the program stops there when it runs, and where it
+meets another number that no type holds with it, which any number does
+with 65541, it is refused. What a program writes is what it means.
 
 **Decided.** Numbers that are met in one place have to be ones that one
 type holds: two values of one variable, two items of one list, the two
@@ -1672,6 +1671,41 @@ that was to be divided. It used to give 0 for numbers of 8 bits and
 - **It is made wherever it is written**, whether or not what it gives is
   wanted, as reading an element of an array is.
 
+### A number too big for its type
+
+**Decided.** It stops the program. `+`, `-`, `*`, `ash` up, `incf`,
+`decf`, `1+` and `1-` that come to a number their type does not hold go to
+the routine where a program stops, which draws a 4. Arithmetic used to
+wrap: 250 and 10 made 4 in a byte. Common Lisp gives 260, and a wrap is
+seldom what was meant.
+
+- **A wrap that is meant is written as Common Lisp writes it**, by
+  keeping the low bits: `(logand (+ a b) 255)`, or
+  `(ldb (byte 8 0) (+ a b))`, which is the same. Under a `logand` with
+  a number known not to be below nought, `+`, `-`, `*`, `ash` up and the
+  other `log` functions are the machine's own and are not checked,
+  however they are nested: their low bits are the same whether or not
+  they wrapped. The mask need not be the whole of the type:
+  `(logand (+ x 1) 15)` goes round at 16. This costs nothing, and gives
+  what the same form gives in Common Lisp.
+- **Each step has to be a number of the type.** This is stricter than
+  Common Lisp, which would give 7 for `(+ 12 (- x))` where `x` is 5 in a
+  byte: here `(- x)` is below nought, and a byte holds no such number, so
+  the program stops. Declaring `x` a `(signed-byte 8)` gives 7. The
+  program stops where Common Lisp would have gone on, and never goes on
+  with a number Common Lisp would not have had.
+- **What it costs.** After a sum or a difference of bytes without a
+  sign, two instructions, which look at the carry. Four for 16 bits.
+  With a sign, about eight, which compare the signs. One more or one
+  fewer in a register is two. A product is by a routine that looks as
+  it goes. Snake grew from 1467 bytes to 1491.
+- **It is made wherever it is written**, whether or not what it gives is
+  wanted, as a division is.
+
+**Open.** Leaving the check out where the compiler can see that the
+number stays inside its type, as the counter of a `dotimes` does.
+`coerce` to a narrower type still cuts the number down without a word.
+
 ### Finding out why a program stopped
 
 **Decided.** To find out why:
@@ -2071,8 +2105,8 @@ test is adding a line:
 - **Each of the ten core forms**, alone and with the others.
 - **Each rule of ownership**, by a program that keeps it and runs, and by
   one that breaks it and is refused.
-- **Each type of number**, at its edges: wrapping, carrying from the low
-  byte to the high, comparing signed numbers either side of nought.
+- **Each type of number**, at its edges: stopping where it is passed,
+  wrapping under a `logand`, carrying from the low byte to the high, comparing signed numbers either side of nought.
 - **Calls of every kind**: by name, through a value, tail calls, a chain as
   deep as the machine holds and one deeper that is refused, recursion of
   each shape that is refused, loops of tail calls through several
@@ -2116,7 +2150,8 @@ test is adding a line:
 
 - The ten core forms and the macros on them, `&optional` and `&key`, inline
   functions, `defmacro`, `defconstant`, `defvar`.
-- The four integers, worked out and checked; arithmetic that wraps;
+- The four integers, worked out and checked; arithmetic that stops the
+  program past its type, and wraps where it is asked to;
   multiplication, division of numbers without a sign, shifts by a constant.
 - No recursion, with the loop shown; tail calls as jumps, with their
   arguments moved all at once; the count of calls against sixteen.
