@@ -73,7 +73,9 @@ nothing or can't be done there."
                               (setf (cdr (nthcdr (1- i) node)) (cdr cell))))
                    (:twice (setf (cdr cell) (cons (copy-tree (car cell)) (cdr cell))))
                    (:wrap (setf (car cell) (list (car cell))))
-                   (:splice (if (consp (car cell))
+                   (:splice (if (and (consp (car cell))
+                                     (handler-case (list-length (car cell))
+                                       (error () nil)))
                                 (let ((inner (copy-tree (car cell))))
                                   (setf (car cell) (car inner)
                                         (cdr cell) (append (cdr inner) (cdr cell))))
@@ -94,11 +96,13 @@ did: the error of Lisp's own, or that it went on too long."
              (sb-ext:timeout () "It was still compiling after 30 seconds."))
     #-sbcl (compile-them)))
 
+(defvar *damaging* nil "True while programs that were damaged are compiled.")
+
 (defun damage-program (forms &key (every 1) (offset 0))
   "Compile FORMS changed in one place, for one change in EVERY of all there
 are. Gives back those that stopped the compiler, each (what-it-did way
 damage), and how many were tried."
-  (let ((stopped '()) (tried 0) (count offset))
+  (let ((stopped '()) (tried 0) (count offset) (*damaging* t))
     (dolist (way (places forms))
       (dolist (damage *damages*)
         (when (zerop (mod (incf count) every))
@@ -121,7 +125,8 @@ damage), and how many were tried."
          (progn
            (setf (symbol-function 'xo-lisp:compile-program)
                  (lambda (forms &rest more)
-                   (when (small-p forms 400)
+                   ;; Those that a test damaged are not right to begin with.
+                   (when (and (not *damaging*) (small-p forms 400))
                      (let ((key (prin1-to-string forms)))
                        (unless (gethash key seen)
                          (setf (gethash key seen) t)
