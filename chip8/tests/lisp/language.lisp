@@ -393,6 +393,16 @@
       (let* ((a0 (mb 2)) (a1 (or a0 (mb 1))) (a2 (or a1 (mb 1))) (a3 (or a2 (mb 1))) (a4 (or a3 (mb 1))) (a5 (or a4 (mb 1))) (a6 (or a5 (mb 1))) (a7 (or a6 (mb 1))) (a8 (or a7 (mb 1))) (a9 (or a8 (mb 1))) (a10 (or a9 (mb 1))) (a11 (or a10 (mb 1))) (a12 (or a11 (mb 1))) (a13 (or a12 (mb 1))) (a14 (or a13 (mb 1))) (a15 (or a14 (mb 1))) (a16 (or a15 (mb 1))) (a17 (or a16 (mb 1))) (a18 (or a17 (mb 1))) (a19 (or a18 (mb 1))) (a20 (or a19 (mb 1))) (a21 (or a20 (mb 1))) (a22 (or a21 (mb 1))) (a23 (or a22 (mb 1))) (a24 (or a23 (mb 1))) (a25 (or a24 (mb 1))) (a26 (or a25 (mb 1))) (a27 (or a26 (mb 1))) (a28 (or a27 (mb 1))))
         (if a28 1 2))))
    1)
+  ("a number or NIL, or a test, as a test"
+   ((defun mb (k) (when (= k 1) 5))
+    (defun main ()
+      (let ((d (mb 2)) (y 3))
+        (+ (if (or d (> y 0)) 1 2) (if (not (or d (> y 5))) 10 20)))))
+   11)
+  ("nought or NIL as a test is true"
+   ((defvar *c* 1)
+    (defun main () (if (or (when (= *c* 2) 3) 0) 1 2)))
+   1)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()
@@ -453,6 +463,28 @@
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 1))))
    xo-lisp:not-built nil "kept as a value can't give a number or NIL")
+  ("a LAMBDA given NIL where the type of the function says a number"
+   ((declaim (inline ap))
+    (defun ap (g a)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
+      (funcall g a))
+    (defun main () (ap (lambda (e) (if e 1 7)) nil)))
+   xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
+  ("NIL given to what goes into an instruction"
+   ((defun main () (buzz nil) 7))
+   xo-lisp:type-mismatch nil "N is NIL here, and a number is wanted")
+  ("a number or NIL given to what goes into an instruction"
+   ((defun main ()
+      (let ((d nil))
+        (declare (type (or null (unsigned-byte 8)) d))
+        (buzz d)
+        7)))
+   xo-lisp:type-mismatch nil "N is a number or NIL here, and a number is wanted")
+  ("a global variable declared a number that starts as NIL"
+   ((defvar *g* nil)
+    (declaim (type (unsigned-byte 8) *g*))
+    (defun main () (setq *g* 4) (+ *g* 1)))
+   xo-lisp:type-mismatch nil "is declared (unsigned-byte 8), and is given NIL")
   ("a variable declared a number, and given NIL"
    ((defun f (x) (declare (type (unsigned-byte 8) x)) (if x 1 2))
     (defun main () (f nil)))

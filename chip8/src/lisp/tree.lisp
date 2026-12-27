@@ -36,6 +36,8 @@
   (closures '())                              ; a CLOSURE for each LAMBDA kept
   (narrowed '())                              ; (VAR through form definition
                                               ; place): see REFUSE-NARROWED
+  (declared '())                              ; (VAR form definition place):
+                                              ; each declared a number
   (obliged '())                               ; (node form definition place):
                                               ; see OBLIGE
   (kept '())                                  ; (FN form definition place):

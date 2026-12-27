@@ -120,7 +120,8 @@ string before the forms is taken for documentation and dropped."
   "VAR is declared, at FORM, to be of TYPE. One declared a number is never
 NIL: that is looked at when the whole program has been converted."
   (when (number-type-p type)
-    (setf (var-declared var) form))
+    (setf (var-declared var) form)
+    (push (list var form *definition* *place*) (program-declared *program*)))
   (unify (with-own-widths type) (var-type var) form))
 
 (defun declare-variables (declarations vars form)
@@ -614,8 +615,23 @@ once. It takes none that can be left out or are given by name."
         ((gethash head (program-macros program))
          (let ((*expansions* (1+ *expansions*)))
            (convert (expand (gethash head (program-macros program)) form) context)))
+        ;; Only an IF is a test made of tests: any other form that is
+        ;; tested gives what it gives.
         ((gethash name *specials*)
-         (funcall (gethash name *specials*) form context))
+         (funcall (gethash name *specials*) form
+                  (if (and (eq context :test) (string/= name "IF")) :any context)))
+        ;; An OR that is only tested need not give the value that was
+        ;; true, so its parts need not be of one type: (or n flag).
+        ((and (eq context :test) (string= name "OR") (gethash name *macros*)
+              (proper-list-p form))
+         (convert (stands-for
+                   (labels ((either (parts)
+                              (cond ((null parts) nil)
+                                    ((null (rest parts)) (first parts))
+                                    (t `(if ,(first parts) t ,(either (rest parts)))))))
+                     (either (rest form)))
+                   form)
+                  :test))
         ((gethash name *macros*)
          (convert (expand (gethash name *macros*) form) context))
         ((gethash name *primitives*)
@@ -1100,11 +1116,14 @@ those found not to be NIL here."
 THROUGH once: any one way of knowing it will do."
   (if (eq set :all)
       :all
-      (let ((seen '()))
+      ;; No more is kept than a function written by hand would need:
+      ;; what is left out is only not known, and so tested again.
+      (let ((seen '()) (count 0))
         (loop for (var . through) in set
-              unless (member var seen)
-                collect (progn (push var seen)
-                               (cons var (remove-duplicates through)))))))
+              for few = (remove-duplicates through)
+              unless (or (member var seen) (> (length few) 32) (> count 64))
+                collect (progn (push var seen) (incf count)
+                               (cons var few))))))
 
 (defun not-nil-by (test)
   "Two values: the variables that are not NIL where the node TEST is true,
@@ -1114,9 +1133,11 @@ and those that are not where it is false."
 
 (defun not-nil-by-1 (test)
   (typecase test
-    (literal (if (eq t (node-null test))
+    ;; What is always true is never false, and NIL never true.
+    (literal (if (or (eq t (node-null test))
+                     (not (constant-truth test)))
                  (values :all '())
-                 (values '() '())))
+                 (values '() :all)))
     (reference
      (let ((var (reference-var test)))
        (if (member (var-kind var) '(:local :parameter))
@@ -1223,16 +1244,23 @@ two bytes or NIL can't be held yet."
       (multiple-value-bind (not-nil-then not-nil-else) (not-nil-by test)
         (let ((then (convert-narrowed not-nil-then then inner))
               (else (convert-narrowed not-nil-else else inner)))
-          (if (eq context :effect)
+          (case context
+            (:effect
               (make-conditional :test test :then then :else else :form form
-                                :type :void)
+                                :type :void))
+            ;; Only tested, its arms need not be of one type: (or n flag)
+            ;; is true as either is.
+            (:test
+              (make-conditional :test test :then then :else else :form form
+                                :type :boolean))
+            (t
               ;; What the IF gives is a place that each arm gives to.
               (let ((type (make-tvar))
                     (null (make-nvar)))
                 (make-conditional :test test
                                   :then (flow then type null form)
                                   :else (flow else type null form)
-                                  :form form :type type :null null))))))))
+                                  :form form :type type :null null)))))))))
 
 (define-special "LET" (form context)
   (unless (and (rest form) (proper-list-p (second form)))
@@ -1879,7 +1907,7 @@ refused unless that is a function."
                             function (length (second declared)) (length new)))
                   (loop for var in new
                         for type in (second declared)
-                        do (unify type (var-type var) form)))
+                        do (declare-type var type form)))
                 (dolist (var new)
                   (setf (var-init var)
                         (flow-to (var-init var) var (node-form (var-init var)))))
