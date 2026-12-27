@@ -1615,6 +1615,30 @@
     (defun rd () *g*)
     (defun main () (+ (let ((*g* 3)) (setq *g* 5) (rd)) (rd))))
    15)
+  ("a LET that gives a global that holds a number NIL, which is tested"
+   ((defvar *g* 10)
+    (defun rd () (if *g* 1 2))
+    (defun main () (+ (let (*g*) (rd)) (* 10 (rd)))))
+   12)
+  ("the same, of a variable that holds NIL"
+   ((defvar *g* 10)
+    (defun main () (let ((n nil)) (let ((*g* n)) (if *g* 1 2)))))
+   2)
+  ("the same, NIL quoted"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* 'nil)) (if *g* 1 2))))
+   2)
+  ("a LET that gives NIL to a global only known later to hold a number"
+   ((defvar *g*)
+    (defun main () (setg) (let ((*g* nil)) (if *g* 1 2)))
+    (defun setg () (setq *g* 10)))
+   2)
+  ("a LET that gives a global what may be NIL, read by a function it calls"
+   ((defvar *g* 10)
+    (defun pick (c) (when (> c 0) c))
+    (defun rd () (let ((g *g*)) (if g g 100)))
+    (defun main () (+ (let ((*g* (pick 0))) (rd)) (let ((*g* (pick 7))) (rd)) (rd))))
+   117)
   ("a LET of a global in a LET of it"
    ((defvar *g* 10)
     (defun rd () *g*)
@@ -1704,10 +1728,11 @@
       (block out (app (lambda (x) (when (= x 2) (return-from out 0)))))
       (rd)))
    xo-lisp:not-built nil "the block OUT is outside it")
-  ("a LET that gives a global that holds a number NIL"
+  ("a LET that gives a global NIL, where the global is used as a number"
    ((defvar *g* 10)
-    (defun main () (let (*g*) (if *g* 1 2))))
-   xo-lisp:type-mismatch *g* "gives it NIL")
+    (defun rd () (+ *g* 1))
+    (defun main () (let ((*g* nil)) (rd))))
+   xo-lisp:type-mismatch nil "a number is wanted")
   ("a parameter with the name of a global defined after it"
    ((defun rd () *g*)
     (defun f (*g*) (rd))
@@ -1723,24 +1748,6 @@
    ((defvar *g* 10)
     (defun main () (let ((*g* (list 1))) *g*)))
    xo-lisp:type-mismatch)
-  ("a LET that gives a global that holds a number what is NIL"
-   ((defvar *g* 10)
-    (defun main () (let ((n nil)) (let ((*g* n)) (if *g* 1 2)))))
-   xo-lisp:type-mismatch *g* "gives it NIL")
-  ("the same, NIL quoted"
-   ((defvar *g* 10)
-    (defun main () (let ((*g* 'nil)) (if *g* 1 2))))
-   xo-lisp:type-mismatch *g* "gives it NIL")
-  ("a LET that gives NIL to a global only known later to hold a number"
-   ((defvar *g*)
-    (defun main () (setg) (let ((*g* nil)) (if *g* 1 2)))
-    (defun setg () (setq *g* 10)))
-   xo-lisp:type-mismatch *g* "gives it NIL")
-  ("the same, of a variable that holds NIL"
-   ((defvar *g*)
-    (defun main () (setg) (let ((n nil)) (let ((*g* n)) (if *g* 1 2))))
-    (defun setg () (setq *g* 10)))
-   xo-lisp:type-mismatch *g* "gives it NIL")
   ("a LET of a global given what is not of its type shows the LET"
    ((defvar *g* 10)
     (defun main () (let ((*g* (= 1 2))) *g*)))
@@ -1760,13 +1767,6 @@
   ("what the compiler writes round a LET of a global can't be written"
    (%rebound (a) 1)
    xo-lisp:malformed-form nil "the compiler's own"))
-
-(define-test "a LET that gives a number global NIL is refused once"
-  (let ((refusals (xo-lisp:check-program
-                   '((defvar *g* 10)
-                     (defun main () (let ((*g* nil)) (if *g* 1 2)))))))
-    (values (= 1 (length refusals))
-            (format nil "~{~A~^; ~}" refusals))))
 
 (define-test "a LET that gives NIL to a global known later to hold a list is refused once for that"
   (let ((refusals (xo-lisp:check-program

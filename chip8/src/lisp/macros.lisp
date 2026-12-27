@@ -24,7 +24,10 @@
         (t `(if ,(first forms) (and ,@(rest forms)) nil))))
 
 (define-macro or (&rest forms)
-  (cond ((null forms) nil)
+  ;; NIL written out is never the value while a form comes after it.
+  (cond ((and (rest forms) (member nil (butlast forms)))
+         `(or ,@(remove nil (butlast forms)) ,@(last forms)))
+        ((null forms) nil)
         ((null (rest forms)) (first forms))
         (t (let ((value (gensym "VALUE")))
              `(let ((,value ,(first forms)))
@@ -347,11 +350,13 @@ PART."
                          collect
                          (if (cond ((null node) nil)
                                    ((consp part) t)
-                                   ((reference-p node)
+                                   ;; A variable, though a test has
+                                   ;; found it not to be NIL.
+                                   ((read-of node)
                                     (or (some (lambda (each)
                                                 (and each
                                                      (surely-changes-p
-                                                      (reference-var node)
+                                                      (read-of node)
                                                       each)))
                                               later)
                                         ;; A call may change a global
@@ -360,7 +365,7 @@ PART."
                                         (and (some (lambda (each)
                                                      (and each
                                                           (changes-p
-                                                           (reference-var node)
+                                                           (read-of node)
                                                            each)))
                                                    later)
                                              (push (cons node (remove nil later))
@@ -369,7 +374,7 @@ PART."
                                              (or function-p
                                                  (eq :global
                                                      (var-kind
-                                                      (reference-var node))))
+                                                      (read-of node))))
                                              (push node cautious))))
                                    ;; The amount is the last thing worked
                                    ;; out: what is not a variable is read
@@ -418,11 +423,11 @@ PART."
                   (dolist (var vars)
                     (cond ((member (var-init var) cautious)
                            (push (list binding var
-                                       (reference-var (var-init var)) '())
+                                       (read-of (var-init var)) '())
                                  (program-read-first *program*)))
                           ((assoc (var-init var) unsure)
                            (push (list binding var
-                                       (reference-var (var-init var))
+                                       (read-of (var-init var))
                                        (rest (assoc (var-init var) unsure)))
                                  (program-read-first *program*)))))
                   binding)

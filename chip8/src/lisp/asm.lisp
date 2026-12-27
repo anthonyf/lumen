@@ -45,6 +45,10 @@
                              (when (and (zerop at)
                                         (apply #'named-p (first instruction) *asm-writers*))
                                (setf (var-assigned-p var) t))
+                             ;; It has to hold a number, and never NIL:
+                             ;; see REFUSE-ASM.
+                             (push (list var form *definition* *place*)
+                                   (program-asm-vars *program*))
                              (list :var var)))
                           ((apply #'named-p thing *asm-words*) thing)
                           ((known (program-constants *program*) thing)
