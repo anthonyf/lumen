@@ -145,7 +145,7 @@ or wrote in place of a part of it."
                               (cons first rest)))))))
       (written form))))
 
-(defun small-enough-p (thing &optional (limit 200000))
+(defun small-enough-p (thing &optional (limit 30000))
   "Whether THING is made of no more than LIMIT conses. Each is counted
 with no table of those met, so that one that holds itself, which is met
 without end, is not small enough."
@@ -162,17 +162,29 @@ without end, is not small enough."
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
 and after them can come keywords for the slots of CLASS."
-  (let* ((cut (position-if (lambda (argument) (member argument *refusal-keys*))
-                           arguments))
-         (for-message (if cut (subseq arguments 0 cut) arguments))
-         (initargs (and cut (subseq arguments cut))))
-    (apply #'error class
-           :form (as-written form) :definition *definition* :place *place*
-           :within (as-written *within*)
-           ;; A form that holds itself can be written out, and has an end.
-           :message (let ((*print-circle* t))
-                      (apply #'format nil control (mapcar #'as-written for-message)))
-           initargs)))
+  ;; The keywords are the pairs at the end. One of them that the program
+  ;; wrote, and that the message is to show, is no keyword of these: so
+  ;; if the message is left short of what it shows, fewer pairs are taken.
+  (let ((cut (length arguments)))
+    (loop while (and (>= cut 2)
+                     (member (nth (- cut 2) arguments) *refusal-keys*))
+          do (decf cut 2))
+    (loop
+      (let ((message (handler-case
+                         ;; A form that holds itself can be written out,
+                         ;; and has an end.
+                         (let ((*print-circle* t))
+                           (apply #'format nil control
+                                  (mapcar #'as-written (subseq arguments 0 cut))))
+                       (error () nil))))
+        (when (or message (>= cut (length arguments)))
+          (return
+            (apply #'error class
+                   :form (as-written form) :definition *definition* :place *place*
+                   :within (as-written *within*)
+                   :message (or message control)
+                   (subseq arguments cut))))
+        (incf cut 2)))))
 
 (defun not-built (form what)
   "Refuse FORM, which is of the design and not yet of the compiler. WHAT
