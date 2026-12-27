@@ -9,6 +9,14 @@
   `(if ,test nil (progn ,@body)))
 
 (define-macro cond (&rest clauses)
+  ;; Every clause is looked at, those after a clause of T as well, which
+  ;; are never come to.
+  (dolist (clause clauses)
+    (unless (and (consp clause) (proper-list-p clause))
+      (refuse 'malformed-form clause
+              "A clause of COND is a list, of a test and the forms to do ~
+               when it holds, and ~:[NIL~;this~] is not one."
+              clause)))
   (if (null clauses)
       nil
       (destructuring-bind ((test &rest body) &rest more) clauses
@@ -114,19 +122,67 @@
               (go ,top)))
          ,@result))))
 
+(defun case-keys (clause last-p)
+  "The numbers that CLAUSE of a CASE is for, or T if it is for whatever is
+left. LAST-P is whether it is the last clause. The keys of a CASE are not
+worked out: they are what is written, and a number is all that can be
+written here that the key could be."
+  (unless (and (consp clause) (proper-list-p clause))
+    (refuse 'malformed-form clause
+            "A clause of CASE is a list, of what the key is to be and the ~
+             forms to do when it is, and ~:[NIL~;this~] is not one."
+            clause))
+  (let ((keys (first clause)))
+    (flet ((check (key)
+             (cond ((integerp key) key)
+                   ;; NIL and T are values, and the key could be one.
+                   ((member key '(nil t))
+                    (refuse 'not-built clause
+                            "~S, in a list, is a clause of a CASE for when ~
+                             the key is ~:*~S itself, and only a whole ~
+                             number can be what the key is, yet. Test it ~
+                             with IF or COND.~@[ For whatever is left, the ~
+                             clause begins with T alone, not in a list.~]"
+                            key key))
+                   (t
+                    (refuse 'not-built clause
+                            "~S can't be what the key of a CASE is: only a ~
+                             whole number can, yet. What is written there ~
+                             is not worked out, so the name of a variable ~
+                             or of a constant would not stand for its ~
+                             value, in Common Lisp either: write the ~
+                             number, or a COND that tests with =.~@[ For ~
+                             whatever is left, the clause begins with T or ~
+                             OTHERWISE itself.~]"
+                            key (named-p key "OTHERWISE"))))))
+      (cond ((and (symbolp keys) keys
+                  (or (eq keys t)
+                      (and (not (keywordp keys)) (named-p keys "OTHERWISE"))))
+             (unless last-p
+               (refuse 'malformed-form clause
+                       "The clause of a CASE for whatever is left, ~S, has ~
+                        to be the last one."
+                       keys))
+             t)
+            ((not (listp keys)) (list (check keys)))
+            ((proper-list-p keys) (mapcar #'check keys))
+            (t (refuse 'malformed-form clause
+                       "The keys of a clause of a CASE are a list that ends, ~
+                        and ~S is not one."
+                       keys))))))
+
 (define-macro case (key &rest clauses)
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
-       (cond ,@(loop for (keys . forms) in clauses
+       (cond ,@(loop for (clause . more) on clauses
+                     for keys = (case-keys clause (null more))
                      ;; A clause with no forms gives NIL, where one of a
                      ;; COND gives what its test gives.
-                     for body = (or forms '(nil))
-                     collect (cond ((or (eq keys t) (named-p keys "OTHERWISE"))
-                                    `(t ,@body))
-                                   ((listp keys)
-                                    `((or ,@(mapcar (lambda (k) `(= ,value ,k)) keys))
-                                      ,@body))
-                                   (t `((= ,value ,keys) ,@body))))))))
+                     for body = (or (rest clause) '(nil))
+                     collect (if (eq keys t)
+                                 `(t ,@body)
+                                 `((or ,@(mapcar (lambda (k) `(= ,value ,k)) keys))
+                                   ,@body)))))))
 
 (define-function-macro 1+ (n) `(+ ,n 1))
 (define-function-macro 1- (n) `(- ,n 1))
