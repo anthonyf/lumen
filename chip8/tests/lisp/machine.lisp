@@ -184,3 +184,43 @@
     (defun call-it (f s) (funcall f s))
     (defun main () (call-it #'sprite-rows ball)))
    3))
+
+;;; --- Pointing I where a variable says ---------------------------------------
+
+(define-run-tests
+  ("a sprite that a variable holds, drawn on both planes, touches nothing"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp)) (if (draw-on 3 sp x y) 1 2))
+    (defun main () (dr dot 5 6)))
+   2)
+  ("a sprite that a variable holds, drawn twice on both planes, touches itself"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp))
+      (draw-on 3 sp x y)
+      (if (draw-on 3 sp x y) 1 2))
+    (defun main () (dr dot 5 6)))
+   1)
+  ("a sprite in a global variable, drawn on both planes"
+   ((defsprite dot "#.......")
+    (defvar *s* dot)
+    (defun main () (if (draw-on 3 *s* 5 6) 1 2)))
+   2)
+  ("pointing I where a variable says leaves V0 as it was"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp))
+      (asm (ld v0 7) (ld i sp) (drw x y 1)))
+    (defun main () (dr dot 5 6)))
+   7)
+  ("a sprite and where it goes, all in global variables"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6)
+    (defun main () (draw *s* *x* *y*) (if (draw *s* *x* *y*) 1 2)))
+   1))
+
+(define-refusal-tests
+  ("I pointed at what has to be worked out"
+   ((defsprite dot "#.......")
+    (defvar *p* 1)
+    (defun main ()
+      (asm (ld i (if (< *p* 2) dot dot)) (drw v0 v0 1) (ld v0 vf))))
+   xo-lisp:not-built nil "Give it to a variable outside the ASM"))

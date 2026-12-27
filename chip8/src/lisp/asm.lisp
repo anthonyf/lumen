@@ -154,8 +154,38 @@ instruction holds in itself."
                                   (second thing)))
                       (label (constant-address target)))
                  (cond (label (emit 'ld 'i (list 'long label)))
-                       (t (gen target)
-                          (point))))))
+                       ((reference-p target)
+                        (point-at-var (reference-var target)))
+                       (t (refuse 'not-built (node-form target)
+                                  "I can only be pointed where a variable ~
+                                   says, or at something with a name: working ~
+                                   this out here would change registers that ~
+                                   the instructions round it are using. Give ~
+                                   it to a variable outside the ASM.")))))
+             (point-at-var (var)
+               ;; The address goes straight from where the variable is to
+               ;; where %REPOINT reads it, so that no register the
+               ;; instructions are using is changed: not V0 and V1, which
+               ;; %POINT takes it in.
+               (let ((registers (var-registers var)))
+                 (unless (and registers
+                              (= (second registers) (+ 1 (first registers))))
+                   (let ((pair (sort (list (scratch '(ld i)) (scratch '(ld i))) #'<)))
+                     (unless (= (second pair) (+ 1 (first pair)))
+                       (refuse 'too-many (node-form node)
+                               "Pointing I where ~A says needs two registers ~
+                                to work in, and too many of the variables in ~
+                                this ASM are kept in memory."
+                               (var-name var) :limit 3))
+                     (setf lent (append pair lent))
+                     (load-var var (first pair))
+                     (setf registers pair)))
+                 (use-routine "%POINT")
+                 (emit 'ld 'i '%point-address)
+                 (emit 'save (v (first registers)) (v (second registers)))
+                 (repoint)
+                 (setf free (append lent free)
+                       lent '()))))
       ;; Variables kept in memory are fetched before anything, so that the
       ;; fetching doesn't disturb I between two instructions.
       (dolist (instruction (assembly-forms node))
