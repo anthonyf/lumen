@@ -37,10 +37,32 @@ itself only where that is a jump. What is left:
   is looked at as the program runs, and stops it if it is NIL, as Common
   Lisp signals an error. It was refused before, which turned away right
   programs. A test still makes it a number at no cost.
-- **A global variable read after a function moves out of it.** The
+- **A global variable read after a function moves out of it. Done.** The
   variable is empty then, where Common Lisp still has the list:
-  `(car *g*)` gives NIL and not the element. It has to be refused, or
-  the call has to count as the move.
+  `(car *g*)` gave NIL and not the element. A call now counts as a move
+  of each global variable the function called may leave empty, and a
+  function that reads a global variable can't be called while it is
+  moved. A call that fills the variable again is seen too, which was
+  refused before; and what such a call put in the variable was never
+  freed when the caller gave it something new, which it is now. Left:
+  it is worked out for whole functions, so a function that fills the
+  variable on only one way through it is not known to have, though it
+  read the variable only on that way; functions that end by
+  calling each other are not always known to fill what they do; and a
+  function that ends by calling itself, and moves the variable before
+  it does, is taken to leave it moved though it fills it on every way
+  out; and a
+  variable that is moved in a loop has to be filled again before the
+  loop goes round, by a call as by `(move x)`, though it be filled at
+  the top of the loop before anything reads it.
+- **A label of a `tagbody` that is only come to from below it.** What
+  follows a label that nothing falls into, and that no `go` before it
+  jumps to, is taken for what the program never comes to, though a
+  `go` after it comes back to it. Nothing there is checked: a variable
+  moved there is read after as NIL, and the compiler stops with an
+  error of its own if a variable was moved before. The loops of the
+  language all test at the top, so it takes a `tagbody` written by
+  hand.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.
