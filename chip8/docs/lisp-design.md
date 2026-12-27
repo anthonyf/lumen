@@ -1852,6 +1852,22 @@ though Common Lisp leaves before it adds.
 What is only given on is not looked at: put in another variable, given
 to a function, given back, or tested.
 
+### NIL where a structure is used
+
+**Decided.** It stops the program, with a 7 for why. The first of an
+empty list of structures is NIL, as is what `nth` gives past the end and
+what `pop` gives of an empty list, and a global variable that is to hold
+a structure starts as NIL. Reading a field of it, or writing one, is an
+error in Common Lisp, and there is nothing at NIL to read: so wherever a
+field is read or written the structure is looked at first, which is a
+call and four instructions. A field that is read and not used is still
+read, since the program is to stop there. A structure that a test has
+found is one is read as any other:
+
+```lisp
+(if (car xs) (s-f (car xs)) 0)
+```
+
 It was refused where the program was compiled, until the refusals came
 to turn away programs that were right: a variable that a loop gives what
 it pops and then tests, and the first of a list in a variable that is

@@ -89,9 +89,11 @@ itself only where that is a jump. What is left:
   loops, each moving a variable of its own, takes long to check: 240
   of them take four seconds. No program that fits in a ROM is near
   that.
-- **NIL where a structure is wanted.** A field read or written through
-  NIL, as `(s-f (car xs))` of an empty list of structures, reads and
-  writes the machine's address 0. It has to stop the program.
+- **NIL where a structure is wanted. Done.** A field read or written
+  through NIL, as `(s-f (car xs))` of an empty list of structures, read
+  and wrote the machine's address 0. It stops the program now, as it
+  signals an error in Common Lisp. Left: leaving the check out where
+  the structure is known not to be NIL.
 - **A number that passes the end of its type. Done.** A sum, a
   difference, a product or a shift up that its type does not hold stops
   the program, as an index outside its array does. A wrap that is meant

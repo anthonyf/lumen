@@ -312,7 +312,9 @@ other refusal is the compiler's mistake."
       () :refused)
     ;; It read or wrote the first of an empty list, as a number: right, if
     ;; that is an error in Common Lisp.
-    ((or xo-lisp/tests::nothing-there xo-lisp/tests::nil-as-number) () :stopped)
+    ((or xo-lisp/tests::nothing-there xo-lisp/tests::nil-as-number
+         xo-lisp/tests::no-structure)
+     () :stopped)
     (error (condition) (values :broke (princ-to-string condition)))))
 
 (defun check (number)
