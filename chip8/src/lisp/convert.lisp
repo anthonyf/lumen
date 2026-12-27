@@ -1171,7 +1171,12 @@ that says."
               (let ((value (assignment-value node)))
                 (if (and (primitive-p value) (string= "%FLOW" (primitive-name value)))
                     (let ((given (first (primitive-arguments value))))
-                      (if (nil-type-p (node-type given)) t (null-of given)))
+                      (cond ((nil-type-p (node-type given)) t)
+                            ;; The first of a list is NIL if the variable
+                            ;; turns out to hold a number or NIL.
+                            ((first-of-list-p given)
+                             (place-null (assignment-var node)))
+                            (t (null-of given))))
                     (null-of value))))
              (primitive (if (string= "%FLOW" (primitive-name node))
                             (primitive-data node)
@@ -1358,6 +1363,11 @@ and those that are not where it is false."
              (setf then-else :all))
            (values (in-both (all-of test-then then-then) (all-of test-else else-then))
                    (in-both (all-of test-then then-else) (all-of test-else else-else)))))))
+    ;; A SETQ that is tested: what the variable is given is.
+    (assignment
+     (let ((null (var-null (assignment-var test))))
+       (when (nvar-p null) (setf (nvar-tested-p null) t)))
+     (values '() '()))
     (binding (if (binding-block-p test)
                  (values '() '())
                  (not-nil-by (binding-body test))))

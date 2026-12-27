@@ -571,7 +571,10 @@ declared of owning is passed over."
           (stops
            (handler-case (let ((value (run-program forms)))
                            (values nil (format nil "It gave ~S, and was to stop." value)))
-             (stopped () t)))
+             (nothing-there () t)
+             (stopped (condition)
+               (values nil (format nil "It was to stop at the first of an empty ~
+                                        list, and stopped otherwise: ~A" condition)))))
           (gives-p
            (let ((value (run-program forms)))
              (values (eql value gives)
@@ -633,7 +636,12 @@ to see that it is so."
                                         (= 1 (length reasons))
                                         (or (not (intersection reasons '(:differs :decided)))
                                             (member :lisp-gives keys)))
-                                   (and (or (member :gives keys) (getf keys :stops))
+                                   (and (or (member :gives keys)
+                                            (and (getf keys :stops)
+                                                 ;; What Common Lisp does
+                                                 ;; there has to be said.
+                                                 (or (member :lisp-gives keys)
+                                                     (getf keys :lisp-signals))))
                                         (not (and (member :gives keys) (member :stops keys)))
                                         (null reasons)))
                                (= 1 (count name entries :key #'first :test #'string=)))

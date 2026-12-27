@@ -95,6 +95,21 @@ the empty list it is NIL, which no number is. NIL if NODE is not such."
     (series (and (series-forms node)
                  (empty-read (first (last (series-forms node))))))))
 
+(defun may-end-in-empty-read-p (node)
+  "Whether what NODE gives may be the first of a list of numbers, by any
+way through it: so that, though it is a number, it may not be there."
+  (typecase node
+    (primitive
+     (cond ((member (primitive-name node) '("%FLOW" "%VALUE") :test #'string=)
+            (may-end-in-empty-read-p (first (primitive-arguments node))))
+           (t (and (empty-read node) t))))
+    (assignment (may-end-in-empty-read-p (assignment-value node)))
+    (conditional (or (may-end-in-empty-read-p (conditional-then node))
+                     (may-end-in-empty-read-p (conditional-else node))))
+    (binding (may-end-in-empty-read-p (binding-body node)))
+    (series (and (series-forms node)
+                 (may-end-in-empty-read-p (first (last (series-forms node))))))))
+
 (defun constant-truth (node)
   "Whether NODE is true, and whether that is known now. Only NIL is false,
 so a number is always true."

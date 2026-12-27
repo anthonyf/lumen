@@ -447,12 +447,12 @@ Otherwise go on."
     ;; What ends in the first of a list is tested as that is: it is NIL
     ;; if the list is empty.
     (binding
-     (cond ((empty-read node)
+     (cond ((may-end-in-empty-read-p node)
             (gen-bindings node)
             (gen-test (binding-body node) label sense))
            (t (gen-test-value node label sense))))
     (series
-     (cond ((empty-read node)
+     (cond ((may-end-in-empty-read-p node)
             (loop for (each . more) on (series-forms node)
                   do (if more (gen-effect each) (gen-test each label sense))))
            (t (gen-test-value node label sense))))
@@ -475,8 +475,12 @@ Otherwise go on."
 (defun gen-test-value (node label sense)
   (let ((type (resolve (node-type node))))
     (cond ((integer-type-p type)
-           ;; A number is never NIL.
-           (gen-effect node)
+           ;; A number is never NIL. What may be the first of a list is
+           ;; worked out, and not only run: if the list is empty there is
+           ;; no number, and the program stops there.
+           (if (may-end-in-empty-read-p node)
+               (gen node)
+               (gen-effect node))
            (when sense (emit 'jp label)))
           (t
            (gen node)
