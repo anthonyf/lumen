@@ -16,20 +16,35 @@
       (:boolean (if (eql value 0) 0 1))
       (t value))))
 
+(defvar *aliases* nil
+  "What VAR-ALIAS has found of each variable, while one question is being
+answered: a variable that starts as a form that names another twice would
+otherwise be asked of twice, and that one of the next twice again.")
+
 (defun var-alias (var)
   "The node that VAR always is, if it never needs a place of its own: a
 constant or an address."
-  (let ((init (var-init var)))
-    (and init
-         (not (var-assigned-p var))
-         (eq (var-kind var) :local)
-         (if (address-p init)
-             init
-             ;; Once, and not once to ask and once more to have it: a
-             ;; variable that starts as another would double the work.
-             (multiple-value-bind (value known) (constant-value init)
-               (and known
-                    (constant value (node-type init) (node-form init))))))))
+  (cond ((null *aliases*)
+         ;; Kept for this question only: a SETQ further down the program
+         ;; changes the answer.
+         (let ((*aliases* (make-hash-table :test 'eq)))
+           (var-alias var)))
+        (t
+         (multiple-value-bind (alias found) (gethash var *aliases*)
+           (if found
+               alias
+               (setf (gethash var *aliases*)
+                     (let ((init (var-init var)))
+                       (and init
+                            (not (var-assigned-p var))
+                            (eq (var-kind var) :local)
+                            (if (address-p init)
+                                init
+                                (multiple-value-bind (value known)
+                                    (constant-value init)
+                                  (and known
+                                       (constant value (node-type init)
+                                                 (node-form init)))))))))))))
 
 (defun constant-value (node)
   "The value of NODE, and whether it is known now."

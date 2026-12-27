@@ -491,6 +491,15 @@
                                         (list 'and (intern (format nil "V~D" (1- i))) i))))
         v40)))
    40)
+  ("a long chain of variables, each of which names the one before twice"
+   ((defun main ()
+      (let* #.(cons '(v0 1)
+                    (loop for i from 1 to 60
+                          for before = (intern (format nil "V~D" (1- i)))
+                          collect (list (intern (format nil "V~D" i))
+                                        `(if ,before (logand (+ ,before ,before) 7) 0))))
+        v60)))
+   0)
   ("an AND whose first part is NIL as the program runs gives NIL"
    ((defun g (c) (when (> c 0) c))
     (defun main ()
