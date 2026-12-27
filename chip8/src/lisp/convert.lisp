@@ -189,8 +189,9 @@ NIL: that is looked at when the whole program has been converted."
 the form and not with where it is converted: a LAMBDA of the program is
 put in place in a function of the library, and a value for a parameter
 left out is converted where the call is, and each is the program's all
-the same. So it is set where a function's own forms begin, and kept with
-a function that is given on, as what is in scope there is. See CAPTURE.")
+the same. So it is set where a function's own forms begin, kept with a
+function that is given on, as what is in scope there is, and asked of a
+LAMBDA itself where one is come to. See CAPTURE and LAMBDA-LIBRARY-P.")
 
 (defun library-code-p ()
   "Whether what is being converted came with the language: a variable of
@@ -456,6 +457,8 @@ works out each of its arguments, once."
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
   pure-p          ; whether it only works a value out
+  stops-p         ; whether it may stop the program, so that it is worked
+                  ; out even where what it gives is not wanted
   spreader        ; function of the operator and the arguments, for when
                   ; there aren't LEAST of them: the form that means the
                   ; same, and whether there is one
@@ -584,9 +587,10 @@ wanted."
              (refuse 'malformed-form form "~S is not a function." (first form))))
         (t (convert-compound form context))))
 
-(defun check-lambda-parameters (parameters form)
+(defun check-lambda-parameters (parameters form &optional (library (library-code-p)))
   "Refuse FORM unless PARAMETERS are what a LAMBDA can take: names, each
-once. It takes none that can be left out or are given by name."
+once. It takes none that can be left out or are given by name. LIBRARY is
+whether the LAMBDA came with the language."
   (unless (proper-list-p parameters)
     (refuse 'malformed-form form "The parameters of a LAMBDA are a list of names."))
   (loop for (parameter . more) on parameters
@@ -594,7 +598,7 @@ once. It takes none that can be left out or are given by name."
                             (not (keywordp parameter))))
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
-                 ((and (not (library-code-p))
+                 ((and (not library)
                        (check-not-global parameter form "a parameter")))
                  ((member (symbol-name parameter)
                           '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
@@ -771,6 +775,15 @@ parameter left out, and whether it is such a value. See LEFT-OUT."
         (values (second body) t)
         (values nil nil))))
 
+(defun lambda-library-p (function)
+  "Whether FUNCTION, a LAMBDA come to here, came with the language. One
+that is the value of a parameter left out is written into the call, where
+the call is, and is of the function that has the parameter."
+  (multiple-value-bind (fn left-out-p) (left-out-of function)
+    (if left-out-p
+        (and (fn-p fn) (fn-library-p fn))
+        *library-code*)))
+
 (defun capture (form)
   "The function FORM, with what is in scope where it is written."
   (cond
@@ -778,16 +791,10 @@ parameter left out, and whether it is such a value. See LEFT-OUT."
     ((eq (first form) *held*) (capture (third form)))
     (t
      (let ((function (if (named-p (first form) "FUNCTION") (second form) form)))
-       (multiple-value-bind (fn left-out-p) (left-out-of function)
-         (list function
-               *vars* *tags* *blocks* *function-values* *inlining*
-               *function-types* *closure* *left-out-of*
-               ;; A LAMBDA that is the value of a parameter left out is
-               ;; given here, where the call is, and is of the function
-               ;; that has the parameter.
-               (if left-out-p
-                   (and (fn-p fn) (fn-library-p fn))
-                   *library-code*)))))))
+       (list function
+             *vars* *tags* *blocks* *function-values* *inlining*
+             *function-types* *closure* *left-out-of*
+             (lambda-library-p function))))))
 
 (defun undeclare (declaration names)
   "DECLARATION as it applies where an inline function is put in place: with
@@ -1973,7 +1980,9 @@ refused unless that is a function."
             ((not (and (proper-list-p target) (rest target)
                        (symbolp (first target)) (named-p (first target) "LAMBDA")))
              (refuse 'malformed-form form "~S doesn't name a function." target))
-            (t (check-lambda-parameters (second target) form)))
+            ;; The LAMBDA is of where it was written, which may be the
+            ;; program though it is put in place in the library.
+            (t (check-lambda-parameters (second target) form library)))
       (if (symbolp target)
           (if (not declared)
               (convert (cons target arguments) context)
@@ -2027,12 +2036,6 @@ refused unless that is a function."
                                (if (nil-type-p (node-type init))
                                    (unify type (node-type init) (node-form init))
                                    (oblige init (node-form init)))))))
-                ;; The LAMBDA is of where it was written, which may be
-                ;; the program though it is put in place in the library.
-                (let ((*library-code* library))
-                  (unless (library-code-p)
-                    (dolist (var new)
-                      (check-not-global (var-name var) target "a parameter"))))
                 (dolist (var new)
                   (setf (var-init var)
                         (flow-to (var-init var) var (node-form (var-init var)))))
