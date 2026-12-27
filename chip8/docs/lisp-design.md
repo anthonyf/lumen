@@ -438,10 +438,10 @@ a macro is.
 given, and not stop with an error of Lisp's own. Refused: a definition
 that holds itself, or is of more than 30,000 conses; one nested thousands
 deep, which is as deep as the stack of the Lisp it runs in goes; a
-definition in which macros, inline functions and types are put in place
+program in which macros, inline functions and types are put in place
 more than 200,000 times, as one that makes two of itself is; a type
-written with itself; a file that can't be read. The first three stop the
-rest of the program being looked at. The tests hold the compiler to this by damaging programs that are
+written with itself; a file that can't be read. All but the last two
+stop the rest of the program being looked at. The tests hold the compiler to this by damaging programs that are
 right: see `tests/lisp/damage.lisp`.
 
 What it is not held to: the body of a `defmacro` is Common Lisp that the
