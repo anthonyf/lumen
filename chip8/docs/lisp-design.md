@@ -1850,9 +1850,23 @@ registers, so like `wait` they are small functions and not inline.
   program is compiled: the rows of `DRW`, the planes of `PLANE`, the mask of
   `RND`, and how far `SCD` and `SCU` scroll. The compiler refuses a call
   where one of these is worked out as the program runs.
-- **A sprite or a sound where `I` is set**: if it is a constant, the compiler
-  writes a long load of its address, and if it is a value worked out as the
-  program runs, the routine that follows a pointer.
+- **A sprite or a sound where `I` is set**: if it is a constant, or a
+  number that is known, the compiler writes a long load of its address. If
+  it is a variable, its two bytes go straight to the routine that follows
+  a pointer, and no register that the instructions round it use is
+  changed: not `V0` and `V1`. Anything else, which would have to be worked
+  out there, is refused: it can be given to a variable outside the `asm`.
+- **An instruction that fills a run of registers**, `LOAD` and the loads
+  from `[I]` and from the flags, can't end the run at a variable, or begin
+  it at one: which registers lie between is not for a program to know,
+  since the compiler keeps variables where it likes. `(load x x)` fills
+  the one variable. `V0` and `V1` can be filled, and what is wanted taken
+  from them.
+- **A skip** goes over one instruction of the machine's. Where what is
+  written after it comes to several, as pointing `I` from a variable does,
+  or an instruction that a number has to be put in a register for, it is
+  refused. So is a skip that ends an `asm`: what it would go over is not
+  written there.
 
 **Open.**
 

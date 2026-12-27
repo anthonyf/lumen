@@ -184,3 +184,188 @@
     (defun call-it (f s) (funcall f s))
     (defun main () (call-it #'sprite-rows ball)))
    3))
+
+;;; --- Pointing I where a variable says ---------------------------------------
+
+(define-run-tests
+  ("a sprite that a variable holds, drawn on both planes, touches nothing"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp)) (if (draw-on 3 sp x y) 1 2))
+    (defun main () (dr dot 5 6)))
+   2)
+  ("a sprite that a variable holds, drawn twice on both planes, touches itself"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp))
+      (draw-on 3 sp x y)
+      (if (draw-on 3 sp x y) 1 2))
+    (defun main () (dr dot 5 6)))
+   1)
+  ("a sprite in a global variable, drawn on both planes"
+   ((defsprite dot "#.......")
+    (defvar *s* dot)
+    (defun main () (if (draw-on 3 *s* 5 6) 1 2)))
+   2)
+  ("pointing I where a variable says leaves V0 as it was"
+   ((defsprite dot "#.......")
+    (defun dr (sp x y) (declare (type (sprite 1) sp))
+      (asm (ld v0 7) (ld i sp) (drw x y 1)))
+    (defun main () (dr dot 5 6)))
+   7)
+  ("a sprite and where it goes, all in global variables"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6)
+    (defun main () (draw *s* *x* *y*) (if (draw *s* *x* *y*) 1 2)))
+   1))
+
+(define-refusal-tests
+  ("I pointed at what has to be worked out"
+   ((defsprite dot "#.......")
+    (defvar *p* 1)
+    (defun main ()
+      (asm (ld i (if (< *p* 2) dot dot)) (drw v0 v0 1) (ld v0 vf))))
+   xo-lisp:not-built nil "Give it to a variable outside the ASM"))
+
+(define-run-tests
+  ("I pointed where a variable that stands for a number says"
+   ((defsprite dot "#.......")
+    (defun main ()
+      (let ((p 1000))
+        (the (unsigned-byte 8) (asm (ld i p) (ld i dot) (ld v0 [i]))))))
+   128)
+  ("I pointed at a constant, and at one worked out from it"
+   ((defconstant +p+ 1000)
+    (defsprite dot "#.......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i +p+) (ld i (+ +p+ 4)) (ld i dot) (ld v0 [i])))))
+   128)
+  ("a sprite drawn three calls deep, where every variable is kept in memory"
+   ((defsprite dot "#.......")
+    (defun dr (s x y) (declare (type (sprite 1) s) (type (unsigned-byte 8) x y))
+      (draw-on 3 s x y)
+      (if (draw-on 3 s x y) 1 2))
+    (defun mid (s a b c d e f) (declare (type (sprite 1) s)) (+ (dr s a b) c d e f))
+    (defun top (s a b c d e f) (declare (type (sprite 1) s)) (+ (mid s a b c d e f) c d e f))
+    (defun main () (top dot 5 6 0 0 0 0)))
+   1)
+  ("I pointed where a global says, between two more globals as registers"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6)
+    (defun main ()
+      (asm (ld i *s*) (drw *x* *y* 1))
+      (if (the boolean (asm (ld i *s*) (drw *x* *y* 1) (ld v0 vf))) 1 2)))
+   1)
+  ("globals changed in an ASM before and after I is pointed where another says"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6) (defvar *z* 1)
+    (defun main ()
+      (asm (ld *y* 9) (ld *z* 4) (add *x* *y*) (ld i *s*) (add *y* *z*) (drw *x* *y* 1))
+      (+ *x* (* 10 *y*) (* 100 *z*))))
+   32))
+
+(define-run-tests
+  ("a variable in memory that LOAD fills, and I pointed where another says after"
+   ((defsprite dot "#.......") (defsprite two "##......")
+    (defvar *s* two) (defvar *a* 1) (defvar *b* 2)
+    (defun main ()
+      (the (unsigned-byte 8)
+           (asm (ld v1 *a*) (ld i dot) (load *b* *b*) (ld i *s*) (ld v0 *b*)))))
+   128)
+  ("a variable in memory that LOAD fills keeps what it was given"
+   ((defsprite dot "#.......")
+    (defvar *b* 2)
+    (defun main () (asm (ld i dot) (load *b* *b*)) *b*))
+   128)
+  ("I pointed at one of two sprites by a test that is known"
+   ((defconstant +k+ 1)
+    (defsprite dot "#.......") (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i (if (= +k+ 1) two dot)) (ld v0 [i])))))
+   192)
+  ("I pointed at a number of 8 bits that is known"
+   ((defconstant +p+ 100)
+    (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i +p+) (ld i two) (ld v0 [i])))))
+   192)
+  ("a skip that is not taken, before one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 2) (ld v0 7)))))
+   7))
+
+(define-refusal-tests
+  ("a skip before I is pointed where a variable says"
+   ((defsprite two "##......")
+    (defun f (s) (declare (type (sprite 1) s))
+      (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) (ld i s) (ld v0 [i]))))
+    (defun main () (f two)))
+   xo-lisp:malformed-form nil "A skip goes over one instruction")
+  ("a skip before an instruction that a number has to be loaded for"
+   ((defconstant +e+ 5)
+    (defsprite two "##......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i two) (ld v0 1) (se v0 1) (drw +e+ +e+ 1) (ld v0 vf)))))
+   xo-lisp:malformed-form nil "A skip goes over one instruction"))
+
+(define-run-tests
+  ("a skip that is taken, over one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) (ld v0 7)))))
+   1)
+  ("a skip that is taken, over a label and one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) here (ld v0 7)))))
+   1))
+
+(define-refusal-tests
+  ("a skip that ends an ASM"
+   ((defun main () (asm (ld v0 1) (se v0 1)) 5))
+   xo-lisp:malformed-form nil "A skip can't be the last instruction")
+  ("I pointed at a number less than nought"
+   ((defconstant +p+ -1)
+    (defun main () (asm (ld i +p+)) 1))
+   xo-lisp:malformed-form nil "is not one")
+  ("I pointed at what is true"
+   ((defun main () (let ((p t)) (asm (ld i p))) 1))
+   xo-lisp:malformed-form))
+
+(define-refusal-tests
+  ("LOAD from one variable to another"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1) (defvar *c* 3)
+    (defun main () (asm (ld i data) (load *a* *c*)) (+ *a* *c*)))
+   xo-lisp:malformed-form nil "Give LOAD one variable twice")
+  ("LOAD from a register to a variable"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1)
+    (defun main () (asm (ld i data) (load v0 *a*)) *a*))
+   xo-lisp:malformed-form)
+  ("every register up to a variable filled from memory"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1)
+    (defun main () (asm (ld i data) (ld *a* [i])) *a*))
+   xo-lisp:malformed-form nil "every register from V0 to this one")
+  ("every register up to a variable filled from the flags"
+   ((defvar *a* 1)
+    (defun main () (asm (ld *a* r)) *a*))
+   xo-lisp:malformed-form)
+  ("I pointed where a variable that is less than nought says"
+   ((defun main () (let ((p -1)) (asm (ld i p))) 1))
+   xo-lisp:malformed-form nil "and P is not one"))
+
+(define-run-tests
+  ("a variable in memory read before an ASM that fills it with LOAD"
+   ((defsprite data "#.......")
+    (defun go1 (f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 b)
+      (+ b (the (unsigned-byte 8) (asm (ld i data) (load b b) (ld v0 1)))
+         f0 f1 f2 f3 f4 f5 f6 f7 f8 f9))
+    (defun main () (go1 1 1 1 1 1 1 1 1 1 1 2)))
+   13)
+  ("a variable read before an ASM that changes it"
+   ((defvar *q* 3)
+    (defun main ()
+      (let ((x *q*))
+        (+ x (the (unsigned-byte 8) (asm (ld x 9) (ld v0 1)))))))
+   4)
+  ("V0 and V1 filled from memory, with a variable in memory read after"
+   ((defsprite data "#......." ".#......")
+    (defvar *a* 5)
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i data) (ld v1 [i]) (add v0 v1) (add v0 *a*)))))
+   197))
