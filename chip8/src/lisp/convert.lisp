@@ -24,12 +24,17 @@ in this program, or NIL outside one.")
 makes two of itself comes to more than can be counted long before it is
 deep."
   (when *expanded*
-    (when (> (incf (first *expanded*)) 200000)
+    (incf (first *expanded*))
+    (when (too-much-expanded-p)
       (refuse 'malformed-form nil
               "Macros, inline functions and types are put in place more ~
-               than 200,000 times here, ~A the last of them: one makes ~
-               more of itself each time, or this is far too big."
+               than 200,000 times in this program, ~A the last of them: ~
+               one makes more of itself each time, or the program is far ~
+               too big. Nothing after this is looked at."
               (if (consp form) (first form) form)))))
+
+(defun too-much-expanded-p ()
+  (and *expanded* (> (first *expanded*) 200000)))
 
 (defvar *type-depth* 0 "How many types deep the type being read is.")
 
