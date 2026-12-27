@@ -71,8 +71,9 @@
 ;;;
 ;;; A program that can't go on stops in one place, which says why. VB is
 ;;; why: 1 for no memory left, 2 for an index outside its array, 3 for a
-;;; division by nought, 5 for the first of an empty list where a number
-;;; was wanted, or a write to the empty list. VD:VE is the number that goes with it: how many
+;;; division by nought, 4 for a number too big or too small for its type,
+;;; 5 for the first of an empty list where a number was wanted, or a
+;;; write to the empty list. VD:VE is the number that goes with it: how many
 ;;; bytes were wanted, the index, or what was to be divided.
 ;;; Both are drawn, the reason first, and the machine is left going round
 ;;; at %HALTED with the registers as they are, for whoever looks.
@@ -95,6 +96,11 @@
   (ld vd 0)
   (ld ve 0)
   (ld vb 5)
+  (jp %stop)
+  %overflow
+  (ld vd 0)
+  (ld ve 0)
+  (ld vb 4)
   (jp %stop)
   %out-of-memory
   (ld vb 1)

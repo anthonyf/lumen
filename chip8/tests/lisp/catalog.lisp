@@ -672,6 +672,19 @@
   ("a SETQ of the first of an empty list, tested, of a variable tested nowhere else"
    (let ((l (list 1)) (x 5)) (pop l) (if (setq x (car l)) 1 2))
    :gives 2)
+  ("a variable tested, then given the first of an empty list by SETQ and used as a number"
+   (let ((l (list 3 4)) (x 5)) (when x (setq x (nth 3 l)) (+ x 1)))
+   :refused xo-lisp:type-mismatch
+   :wrong "The test was of what it held before: Common Lisp signals where the list is too short.")
+  ("a variable given what is popped by SETQ at the top of a loop, tested, and used as a number"
+   (let ((l (list 3 4 5)) (x 0) (n 0))
+     (loop (setq x (pop l)) (when (null x) (return n)) (incf n x)))
+   :refused xo-lisp:type-mismatch
+   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
+  ("the variable of a DO stepped by what is popped, tested, and used as a number"
+   (let ((l (list 3 4 5)) (n 0)) (do ((x (pop l) (pop l))) ((not x) n) (incf n x)))
+   :refused xo-lisp:type-mismatch
+   :right 12 :lifts "a test making a variable a number up to the next SETQ of it, and not for good")
   ("a SETQ of the first of an empty list, used as a number"
    (let ((l (list 1)) (x 0)) (pop l) (+ (if x 10 20) (setq x (pop l))))
    :refused xo-lisp:type-mismatch

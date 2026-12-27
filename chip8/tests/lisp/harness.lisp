@@ -257,6 +257,8 @@ another run going on in this Lisp doesn't change them."
 
 (define-condition nothing-there (stopped) ()
   (:report "The program stopped at the first of an empty list, where a number was wanted or one was to be written."))
+(define-condition number-too-big (stopped) ()
+  (:report "The program stopped at a number that its type does not hold."))
 
 (defun signal-stopped (machine)
   "Signal why the program in MACHINE stopped itself: see %STOP."
@@ -268,6 +270,7 @@ another run going on in this Lisp doesn't change them."
       (3 (error 'divided-by-nought
                 :dividend (+ (* 256 (aref v 13)) (aref v 14))))
       (5 (error 'nothing-there))
+      (4 (error 'number-too-big))
       (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
 (defun label-address (compiled name)

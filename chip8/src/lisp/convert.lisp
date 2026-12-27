@@ -1495,7 +1495,12 @@ two bytes or NIL can't be held yet."
 gives."
   (setf (var-assigned-p var) t)
   ;; Whether it may be NIL after this, for what a test has found of it.
-  (push (if (nil-type-p (node-type value)) t (null-of value)) (var-given var))
+  ;; The first of a list is NIL as the variable turns out to be one that
+  ;; holds a number or NIL.
+  (push (cond ((nil-type-p (node-type value)) t)
+              ((first-of-list-p value) (place-null var))
+              (t (null-of value)))
+        (var-given var))
   ;; It gives the number, where the variable is declared a number or NIL:
   ;; whether it may be NIL is for what is given to say.
   (make-assignment :var var :value (flow-to value var form)

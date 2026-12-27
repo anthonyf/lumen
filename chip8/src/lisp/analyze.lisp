@@ -62,15 +62,17 @@ constant or an address."
        (if (primitive-info-folder info)
            (let ((values (loop for argument in (primitive-arguments node)
                                collect (multiple-value-bind (value known)
-                                           (constant-value argument)
+                                           (exact-value argument)
                                          (unless known
                                            (return-from constant-value
                                              (values nil nil)))
                                          value))))
              (multiple-value-bind (value known)
                  (funcall (primitive-info-folder info) values)
-               (if known
-                   (values (wrap-integer value (node-type node)) t)
+               ;; What its type does not hold is not known: the program
+               ;; works it out, and stops there, or wraps under a LOGAND.
+               (if (and known (eql value (wrap-integer value (node-type node))))
+                   (values value t)
                    (values nil nil))))
            (values nil nil))))
     (conditional
@@ -109,6 +111,28 @@ way through it: so that, though it is a number, it may not be there."
     (binding (may-end-in-empty-read-p (binding-body node)))
     (series (and (series-forms node)
                  (may-end-in-empty-read-p (first (last (series-forms node))))))))
+(defun exact-value (node)
+  "The value of NODE as Common Lisp works it out, and whether it is known
+now. It may be more than the type of NODE holds: what it is a part of may
+come back within its own, as (+ 12 (- x)) does where X is 5."
+  (if (and (primitive-p node)
+           ;; Only what is arithmetic: a COERCE to fewer bits gives the
+           ;; number of its own type, and nothing more is to pass it.
+           (member (primitive-name node) '("+" "-" "*" "ASH" "LOGAND" "LOGIOR" "LOGXOR")
+                   :test #'string=)
+           (let ((info (primitive-info (primitive-name node))))
+             (and (primitive-info-folder info)
+                  (not (primitive-info-teller info))
+                  (integer-type-p (resolve (node-type node))))))
+      (let ((values (loop for argument in (primitive-arguments node)
+                          collect (multiple-value-bind (value known)
+                                      (exact-value argument)
+                                    (unless known
+                                      (return-from exact-value (values nil nil)))
+                                    value))))
+        (funcall (primitive-info-folder (primitive-info (primitive-name node)))
+                 values))
+      (constant-value node)))
 
 (defun constant-truth (node)
   "Whether NODE is true, and whether that is known now. Only NIL is false,
@@ -324,7 +348,9 @@ use."
                       (and last-complex (< at last-complex)))))
               fn)
            (setf (primitive-arguments node) arguments)
-           (wrap node temporaries)))))))
+           (let ((wrapped (wrap node temporaries)))
+             (when temporaries (setf (binding-held-p wrapped) t))
+             wrapped)))))))
 
 ;;; --- Where variables live -----------------------------------------------
 

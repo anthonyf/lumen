@@ -23,7 +23,7 @@
    (let ((total 0))
      (dotimes (i 50)
        (let ((xs (list i i i)))
-         (incf total (car xs))))
+         (setq total (logand (+ total (car xs)) 255))))
      total)
    201 12)
   ("push builds a list"
