@@ -433,6 +433,27 @@
     (defun g (c) (if (> c 1) (list c c) nil))
     (defun main () (+ (length (f 2)) (length (f 0)))))
    3)
+  ("what a SETQ of a number gives is a number, though the variable may hold NIL"
+   ((defun main ()
+      (let ((best nil) (r 0))
+        (dolist (x (list 3 9 4))
+          (when (or (null best) (> x best)) (incf r (setq best x))))
+        r)))
+   12)
+  ("a variable that starts as a number written out, tested, and then given one of 16 bits"
+   ((defun main ()
+      (let ((lives 3) (score 0))
+        (dotimes (i 4) (unless (null lives) (setq score (+ score 1))))
+        (setq lives 300)
+        (if (> lives 255) score 0))))
+   4)
+  ("a function kept in a variable that is tested, and called with more than a byte"
+   ((defun inc (n) (+ n 1))
+    (defun main ()
+      (let ((h #'inc) (r 0))
+        (when h (setq r 1))
+        (if (> (inc 300) 300) r 0))))
+   1)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()
