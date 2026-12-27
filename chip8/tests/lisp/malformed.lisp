@@ -88,3 +88,83 @@
   ("funcall of a number"   (funcall 3) xo-lisp:malformed-form nil "is not a function")
   ("funcall of a string"   (funcall "f" 1) xo-lisp:malformed-form nil "is not a function")
   ("funcall of nil"        (funcall nil) xo-lisp:malformed-form nil "is not a function"))
+
+;;; --- What used to stop the compiler, or keep it for ever ---------------------
+
+(defun refuses-text-p (text says)
+  "Whether the program written in TEXT, which may hold itself, is refused
+as malformed, in words that have SAYS in them."
+  (let* ((forms (let ((*package* (find-package '#:xo-lisp/tests)))
+                  (read-from-string text)))
+         (condition (nth-value 1 (ignore-errors (xo-lisp:compile-program forms)))))
+    (and (typep condition 'xo-lisp:malformed-form)
+         (search says (let ((*print-circle* t)) (princ-to-string condition)))
+         t)))
+
+(define-test "a form that holds itself is refused"
+  (refuses-text-p "((defun main () #1=(+ 1 #1#)))" "holds itself"))
+
+(define-test "a list of parameters that holds itself is refused"
+  (refuses-text-p "((defun main #1=(a . #1#) 1))" "holds itself"))
+
+(define-test "the size of an array that holds itself is refused"
+  (refuses-text-p "((defun main () (let ((a (make-array '#1=(3 . #1#)))) 1)))"
+                  "holds itself"))
+
+(define-test "a form nested five thousand deep is refused"
+  (let ((condition
+          (nth-value 1 (ignore-errors
+                        (xo-lisp:compile-program
+                         (list (list 'defun 'main ()
+                                     (let ((form 1))
+                                       (dotimes (i 5000) (setf form (list '1+ form)))
+                                       form))))))))
+    (typep condition 'xo-lisp:malformed-form)))
+
+(define-refusal-tests
+  ("a word of the compiler's own, written by the program"
+   ((defun main () (%flow 1)))
+   xo-lisp:unknown-function nil "a word of the compiler's own")
+  ("another word of the compiler's own"
+   ((defun main () (%make-struct 1)))
+   xo-lisp:unknown-function)
+  ("a constant that is not arithmetic"
+   ((defconstant k (progn (print 1) 1)) (defun main () k))
+   xo-lisp:not-constant)
+  ("a constant that would never be worked out"
+   ((defconstant k (loop)) (defun main () k))
+   xo-lisp:not-constant)
+  ("a constant shifted past any size"
+   ((defconstant k (ash 1 100000000)) (defun main () 1))
+   xo-lisp:not-constant)
+  ("a type written with itself"
+   ((deftype ty () 'ty)
+    (defun main () (let ((x 1)) (declare (type ty x)) x)))
+   xo-lisp:malformed-form nil "This type has no end")
+  ("a macro that makes twice itself, for ever"
+   ((defmacro m (x) `(m (,x ,x))) (defun main () (m 1)))
+   xo-lisp:malformed-form))
+
+(define-run-tests
+  ("a constant worked out with the arithmetic of Common Lisp"
+   ((defconstant w 64)
+    (defconstant h (- (floor w 2) 1))
+    (defconstant m (logand (ash w -2) (max 3 (min 20 (* 2 h)))))
+    (defun main () (+ h m)))
+   47))
+
+(define-test "a program that is no list is refused"
+  (and (typep (nth-value 1 (ignore-errors (xo-lisp:compile-program 3)))
+              'xo-lisp:malformed-form)
+       (typep (nth-value 1 (ignore-errors
+                            (xo-lisp:compile-program '((defun main () 1)) :main 3)))
+              'xo-lisp:malformed-form)))
+
+(define-test "a file with a bracket left open is refused"
+  (let ((path (merge-pathnames "xo-lisp-open-bracket.lisp" (uiop:temporary-directory))))
+    (with-open-file (stream path :direction :output :if-exists :supersede)
+      (write-string "(defun main () (+ 1 2)" stream))
+    (unwind-protect
+         (typep (nth-value 1 (ignore-errors (xo-lisp:read-program path)))
+                'xo-lisp:malformed-form)
+      (delete-file path))))

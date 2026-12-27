@@ -15,7 +15,19 @@ a function.")
       (let ((*within-type* t)) (parse-type-1 spec form))
       (parse-type-1 spec form)))
 
+(defvar *type-depth* 0 "How many types deep the type being read is.")
+
 (defun parse-type-1 (spec form)
+  "A type inside 200 others is one that comes back to itself, as a DEFTYPE
+that is written with its own name does."
+  (let ((*type-depth* (1+ *type-depth*)))
+    (when (> *type-depth* 200)
+      (refuse 'malformed-form form
+              "This type has no end: it is written with itself, or is far ~
+               too deep."))
+    (parse-type-2 spec form)))
+
+(defun parse-type-2 (spec form)
   (flet ((bad () (refuse 'malformed-form form "~S is not a type." spec)))
     (cond ((null spec) (bad))
           ((symbolp spec)
@@ -688,6 +700,22 @@ whether the LAMBDA came with the language."
         ((gethash head (program-macros program))
          (let ((*expansions* (1+ *expansions*)))
            (convert (expand (gethash head (program-macros program)) form) context)))
+        ((and (plusp (length name)) (char= #\% (char name 0))
+              (or (gethash name *specials*) (gethash name *primitives*)))
+         ;; One of the compiler's own words, which the language's macros
+         ;; write and a program has no call to. Written as the compiler
+         ;; writes it, it is taken; written any other way it is refused,
+         ;; whatever went wrong in taking it.
+         (handler-case
+             (if (gethash name *specials*)
+                 (funcall (gethash name *specials*) form context)
+                 (convert-primitive (gethash name *primitives*) form))
+           (xo-lisp-error (condition) (error condition))
+           (error ()
+             (refuse 'unknown-function form
+                     "~A is a word of the compiler's own, and is not written ~
+                      this way."
+                     head :about head))))
         ((gethash name *specials*)
          (funcall (gethash name *specials*) form context))
         ((gethash name *macros*)
@@ -707,11 +735,17 @@ whether the LAMBDA came with the language."
   (when (> *expansions* 200)
     (refuse 'malformed-form form
             "The macro ~A goes on expanding for ever." (first form)))
-  (handler-case (funcall expander form)
-    (xo-lisp-error (condition) (error condition))
-    (error (condition)
-      (refuse 'malformed-form form "The macro ~A can't take this: ~A"
-              (first form) condition))))
+  (let ((made (handler-case (funcall expander form)
+                (xo-lisp-error (condition) (error condition))
+                (error (condition)
+                  (refuse 'malformed-form form "The macro ~A can't take this: ~A"
+                          (first form) condition)))))
+    (unless (small-enough-p made)
+      (refuse 'malformed-form nil
+              "What the macro ~A makes holds itself, or is far too big for a ~
+               program."
+              (first form)))
+    made))
 
 ;;; --- Calls --------------------------------------------------------------
 
