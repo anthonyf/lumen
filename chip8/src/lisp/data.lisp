@@ -61,10 +61,21 @@ own, nor the keywords, nor none at all."
                ;; What a structure defines is the program's to define
                ;; as any function is: MAKE-ARRAY, of a field ARRAY of a
                ;; structure MAKE, is not.
-               (let ((made (intern (apply #'format nil control arguments)
-                                   (symbol-package name))))
+               (let* ((spelled (apply #'format nil control arguments))
+                      (made (handler-case (intern spelled (symbol-package name))
+                              (package-error ()
+                                (refuse 'malformed-form form
+                                        "A structure can't be called ~S: no name ~
+                                         can be made in the package it is from. ~
+                                         Call it something else."
+                                        name)))))
                  (check-function-name made form)
                  made)))
+        ;; Common Lisp's DEFSTRUCT defines these two as well, so they
+        ;; can't be names of its own either: COPY-TREE is, of a TREE.
+        (dolist (control '("COPY-~A" "~A-P"))
+          (let ((there (find-symbol (format nil control name) (symbol-package name))))
+            (when there (check-function-name there form))))
         ;; The constructor takes each field by name.
         (setf (gethash (name-of "MAKE-~A" name) (program-readers *program*)) t)
         (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))

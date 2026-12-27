@@ -476,11 +476,11 @@ or a size, or puts a function in place."
 ;;; --- Names that are Common Lisp's ---------------------------------------
 
 ;;; A program can't give a meaning of its own to a name that Common Lisp
-;;; has given one: a variable or a constant of its, a function, a macro or
-;;; a special form, or a type. Common Lisp does not let a program do so
-;;; either, and one that did would not mean here what its forms mean
-;;; there. Variables and functions are named apart, as they are there: a
-;;; variable may be called LIST, and a function may not. A package that
+;;; has given one. What is defined for the whole program can't have a name
+;;; of Common Lisp's at all, whatever it is there: SBCL does not let a
+;;; program define one either. A parameter or a variable of a LET can't be
+;;; called by a constant or a variable of Common Lisp's, and may be called
+;;; LIST: variables and functions are named apart, as they are there. A package that
 ;;; shadows a name has a name of its own, spelled the same, and that one
 ;;; is the program's to define.
 
@@ -507,6 +507,11 @@ or a size, or puts a function in place."
   "Refuse NAME as a variable of the program's, if it is a variable or a
 constant of Common Lisp's; or, where GLOBAL, any name of Common Lisp's,
 which a program can't define there either."
+  (when (and global (keywordp name))
+    (refuse 'malformed-form form
+            "~S is a keyword, which is itself and can't be a variable. ~
+             Call it something else."
+            name))
   (let ((own (lisp-own name)))
     (when (and own (or global (constantp own) (boundp own)))
       (refuse 'malformed-form form
