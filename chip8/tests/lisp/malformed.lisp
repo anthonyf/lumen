@@ -182,7 +182,7 @@ as malformed, in words that have SAYS in them."
   ("a macro that makes two of itself, twenty-five deep"
    ((defmacro m (n) (if (= n 0) 1 `(progn (m ,(1- n)) (m ,(1- n)))))
     (defun main () (m 25)))
-   xo-lisp:malformed-form nil "than 200,000 times here")
+   xo-lisp:malformed-form nil "than 200,000 times in this program")
   ("a constant worked out with what is not arithmetic"
    ((defconstant k (char-code #\a)) (defun main () k))
    xo-lisp:not-constant nil "only the arithmetic of Common Lisp can"))
@@ -224,7 +224,7 @@ as malformed, in words that have SAYS in them."
     (deftype t11 () '(function (t10 t10) t10)) (deftype t12 () '(function (t11 t11) t11))
     (deftype t13 () '(function (t12 t12) t12)) (deftype t14 () '(function (t13 t13) t13))
     (defun main () (let ((x 1)) (declare (type t14 x)) x)))
-   xo-lisp:malformed-form nil "than 200,000 times here"))
+   xo-lisp:malformed-form nil "than 200,000 times in this program"))
 
 (define-refusal-tests
   ("a constant that is past 128 bits on the way, among many"
@@ -242,7 +242,7 @@ as malformed, in words that have SAYS in them."
     (defun main () k))
    154))
 
-(define-test "after a type that makes too many of itself, the next definition is right"
+(define-test "a type that makes too many of itself is refused once, and no more after it"
   (let ((refusals
           (xo-lisp:check-program
            (append
@@ -259,3 +259,16 @@ as malformed, in words that have SAYS in them."
               (defun h (x) (the (unsigned-byte 8) x))
               (defun main () (h 3)))))))
     (= 1 (length refusals))))
+
+(define-refusal-tests
+  ("a macro at the top that makes two of itself"
+   ((defmacro m (n) (if (= n 0) '(progn) `(progn (m ,(1- n)) (m ,(1- n)))))
+    (m 40)
+    (defun main () 1))
+   xo-lisp:malformed-form nil "than 200,000 times in this program"))
+
+(define-test "a macro at the top that makes two of itself is refused once when gathering"
+  (= 1 (length (xo-lisp:check-program
+                '((defmacro m (n) (if (= n 0) '(progn) `(progn (m ,(1- n)) (m ,(1- n)))))
+                  (m 40)
+                  (defun main () 1))))))
