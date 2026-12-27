@@ -543,6 +543,27 @@ is given anything."
                         (var-name var) (type-words (var-type var)))))))
   (setf (program-declared *program*) '()))
 
+(defun refuse-asm ()
+  "Refuse each variable that an ASM names and that may be NIL, but for
+one that is true or false: what goes into an instruction is a number."
+  (loop for (var form definition place) in (reverse (program-asm-vars *program*))
+        do (guarded
+            (let ((*definition* definition) (*place* place)
+                  (type (prune (var-type var))))
+              (when (or (maybe-type-p type)
+                        (and (null-p (place-null var))
+                             (or (tvar-p type) (number-type-p type))))
+                (refuse 'type-mismatch form
+                        "~A is ~:[NIL~;a number or NIL~] here, and an ASM ~
+                         takes a variable that holds a number. Where it has ~
+                         been found not to be NIL, bind the number to a ~
+                         variable of its own, as in (let ((n ~:*~:*~A)) ...), ~
+                         and use that."
+                        (var-name var)
+                        (or (maybe-type-p type) (number-type-p type))
+                        :about (var-name var))))))
+  (setf (program-asm-vars *program*) '()))
+
 (defun number-or-nil-p (type null)
   "Whether what is of TYPE, and may be NIL as NULL says, is a number or
 NIL."
@@ -585,10 +606,8 @@ knows only its type."
                                      (number-type-p (var-type var))))
                               (fn-parameters fn)))
                 (refuse 'not-built form
-                        "A function that is kept as a value can't give a ~
-                         number or NIL yet, nor take one in a parameter ~
-                         that the function itself does not declare ~
-                         (or null (unsigned-byte 8)): the type of a function ~
+                        "A function that is kept as a value can't give or ~
+                         take a number or NIL yet: the type of a function ~
                          can't say so.")))))
   (setf (program-kept *program*) '()))
 
@@ -603,12 +622,6 @@ knows only its type."
   (list :maybe type))
 
 (defun settle-var (var form)
-  (when (and (var-declared var) (null-p (var-null var))
-             (number-type-p (var-type var)))
-    (refuse 'type-mismatch (var-declared var)
-            "~A is declared ~A, and is given NIL, or what may be NIL. Declare ~
-             it (or null ~:*~A) if it is to hold NIL."
-            (var-name var) (type-words (var-type var))))
   (when (and (null-p (var-null var)) (number-type-p (var-type var)))
     (setf (var-type var) (as-number-or-nil (var-type var) form))))
 
@@ -646,6 +659,7 @@ and each of its variables with what it holds, and without the %FLOW and
 and make each place that holds a number or NIL one of that type."
   (refuse-declared)
   (refuse-narrowed)
+  (refuse-asm)
   (refuse-obliged)
   (refuse-kept)
   (dolist (var (program-global-order *program*))
