@@ -408,10 +408,12 @@ be cut down to its low 16 bits, so that `(= k 65541)` held for a `k` of 5.
 What a program works out as it runs wraps, and so does what the compiler
 works out ahead for it, as `(+ 65535 6)`; what it writes is what it means.
 
-**Decided.** Numbers that are met in one place, as two values of one
-variable or two items of one list, have to be ones that one type holds.
--5 and 40000 are not, and are refused: the 40000 used to be read as a
-number with a sign, and so as less than nought.
+**Decided.** Numbers that are met in one place have to be ones that one
+type holds: two values of one variable, two items of one list, the two
+sides of a comparison or of a sum, the keys of a `case`. -5 and 40000 are
+not, and are refused: the 40000 used to be read as a number with a sign,
+and so as less than nought. That refuses `(+ 40000 -1)`, which is right
+as it stands; `(- 40000 1)` says the same.
 
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.
