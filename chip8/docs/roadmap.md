@@ -8,8 +8,8 @@ does today, and what of the design it leaves out, is at the end of
 
 The aim: a program the compiler takes can't go wrong as it runs except by
 stopping, at a place the language names and for a reason it gives.
-Running out of memory is one such, and an index outside its array is
-another. Everything else is either refused
+Running out of memory is one such, and an index outside its array and
+a division by nought are the others. Everything else is either refused
 when the program is compiled, or has one meaning that the language gives
 it. No program can write over itself, read what was freed, or be left
 running as something its source doesn't say.
@@ -30,10 +30,6 @@ itself only where that is a jump. What is left:
   that is said (`nil` and 0, as `car` of `nil` gives `nil` in Common
   Lisp), and writing has to be refused where the compiler can see it and
   to stop or do nothing where it can't.
-- **Dividing by nought.** It gives 0 for numbers of 8 bits, which the
-  routine sees to, and 65535 for numbers of 16, which it doesn't. Either
-  one of these is said to be what it gives, for both, or it stops the
-  program.
 - **A number that passes the end of its type. Open, and leaning to
   stopping the program.** Arithmetic wraps today: 250 and 10 make 4 in
   a byte, and 2 less 3 makes 255. Common Lisp gives 260 and -1, or
@@ -49,8 +45,7 @@ itself only where that is a jump. What is left:
   known, as it would be for an index.
 - **`asm`.** A form in assembly can do anything, and is outside the aim: a
   program that has none is what the promise is made to.
-- **Tests** of each: `car` and `setf` of `car` of `nil`; a division by
-  nought, of each width. Programs made at
+- **Tests** of each: `car` and `setf` of `car` of `nil`. Programs made at
   random, once there is a system that makes them, are the check on the
   whole: one that runs has to give what its forms give as Common Lisp,
   taken as a number of the type the program gives, since arithmetic here
