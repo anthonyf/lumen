@@ -518,7 +518,11 @@ does not stop the program."
   (cond ((not (transparent-p node)) (gen-effect node))
         ((binding-p node)
          (dolist (var (binding-vars node))
-           (when (var-init var) (gen-effect-wrapping (var-init var))))
+           (when (var-init var)
+             ;; What is held for the arithmetic is used as a number by it.
+             (if (may-end-in-empty-read-p (var-init var))
+                 (gen (var-init var))
+                 (gen-effect-wrapping (var-init var)))))
          (gen-effect-wrapping (binding-body node)))
         (t (dolist (argument (primitive-arguments node))
              (if (may-end-in-empty-read-p argument)
@@ -1365,6 +1369,12 @@ NIL if the list is empty."
                (emit 'sne (v 0) 0)
                (emit 'jp '%no-number)
                (emit 'ld (v 0) (v 1)))
+  :stops-p t)
+
+;;; The first of a list that a THE says is a number: worked out wherever
+;;; it is come to, so that the program stops if the list is empty.
+(define-primitive "%THE" (1)
+  :generator (lambda (node) (gen (first (primitive-arguments node))))
   :stops-p t)
 
 (define-primitive "%VALUE" (1)

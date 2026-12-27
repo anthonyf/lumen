@@ -1712,7 +1712,13 @@ no value of its own."
           (flow (convert value :any) type t form)
           (let ((node (convert value)))
             (unify type (node-type node) form)
-            node)))))
+            ;; The first of a list that is said to be a number is one:
+            ;; of an empty list there is none, and the program stops,
+            ;; though what the THE gives is only tested or not wanted.
+            (if (and (number-type-p type) (first-of-list-p node))
+                (make-primitive :name "%THE" :arguments (list node)
+                                :type (node-type node) :form form)
+                node))))))
 
 (define-special "DECLARE" (form context)
   (refuse 'malformed-form form
