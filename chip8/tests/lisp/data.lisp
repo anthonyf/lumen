@@ -261,19 +261,38 @@ INDEX, which is outside an array."
     (defun main () (f 5)))
    7))
 
-(define-refusal-tests
+(define-stop-tests
   ("an index known when compiled that is one past the end"
    ((defun main () (let ((a (make-array 3))) (aref a 3))))
-   xo-lisp:out-of-bounds nil "numbered from 0 to 2")
+   3)
   ("a write at an index known when compiled that is past the end"
    ((defun main () (let ((a (make-array 3))) (setf (aref a 7) 1) 0)))
-   xo-lisp:out-of-bounds)
+   7)
   ("an index known when compiled that is past the end, of an element not wanted"
    ((defun main () (let ((a (make-array 3))) (aref a 3) 0)))
-   xo-lisp:out-of-bounds)
+   3)
   ("an index past the end that a variable stands for"
    ((defun main () (let ((a (make-array 1)) (i 1)) (aref a i))))
-   xo-lisp:out-of-bounds nil "which has 1 element, numbered from 0."))
+   1)
+  ("an index known when compiled, of 16 bits, past an array of 300"
+   ((defun main () (let ((a (make-array 300))) (aref a 1000))))
+   1000))
+
+(define-run-tests
+  ("a function that looks at its index first, put in place with one outside"
+   ((declaim (inline at))
+    (defun at (a i) (if (or (>= i 3) (= i 1)) 99 (aref a i)))
+    (defun main () (let ((a (make-array 3))) (at a 5))))
+   99)
+  ("an index outside, behind a test that is only known as the program runs"
+   ((defun f (on) (let ((a (make-array 3)) (i 7)) (if (and on (< i 3)) (aref a i) 4)))
+    (defun main () (f t)))
+   4)
+  ("an index outside, after the function has been left"
+   ((defun f (i) (let ((a (make-array 3))) (when (> i 2) (return-from f 8)) (aref a i)))
+    (declaim (inline f))
+    (defun main () (f 6)))
+   8))
 
 (define-test "a program that runs out of memory says so, and not an index"
   (handler-case
