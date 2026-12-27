@@ -91,6 +91,10 @@ constant or an address."
 now. It may be more than the type of NODE holds: what it is a part of may
 come back within its own, as (+ 12 (- x)) does where X is 5."
   (if (and (primitive-p node)
+           ;; Only what is arithmetic: a COERCE to fewer bits gives the
+           ;; number of its own type, and nothing more is to pass it.
+           (member (primitive-name node) '("+" "-" "*" "ASH" "LOGAND" "LOGIOR" "LOGXOR")
+                   :test #'string=)
            (let ((info (primitive-info (primitive-name node))))
              (and (primitive-info-folder info)
                   (not (primitive-info-teller info))
