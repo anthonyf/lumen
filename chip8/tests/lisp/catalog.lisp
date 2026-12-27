@@ -706,6 +706,36 @@
    :lisp-gives 2 :lifts "a CASE whose key is a number or NIL"))
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list that a THE says is a number, thrown away"
+   (let ((g (list 1))) (pop g) (the (unsigned-byte 8) (car g)) 3)
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of an empty list that a THE says is a number, tested"
+   (let ((g (list 1))) (pop g) (if (the (unsigned-byte 8) (car g)) 1 2))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("what is popped from an empty list that a THE says is a number, in a variable that is tested"
+   (let ((g (list 1))) (pop g) (let ((x (the (unsigned-byte 8) (pop g)))) (if x 1 2)))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of a list that a THE says is a number"
+   (let ((g (list 4 5))) (pop g) (+ (the (unsigned-byte 8) (car g)) (if (the (unsigned-byte 8) (car g)) 1 2)))
+   :gives 6)
+  ("the first of an empty list and of another, in a sum that is cut to its bits and only tested"
+   (let ((g (list 1)) (h (list 1))) (pop g) (if (logand (+ (car g) (car h)) 3) 1 2))
+   :stops "Each is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("the first of an empty list and a SETQ, in a sum that is cut to its bits and thrown away"
+   (let ((g (list 1)) (x 2)) (pop g) (logand (+ (car g) (setq x 3)) 255) x)
+   :stops "It is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("a sum of two firsts cut to its bits, last in a LET that owns the list and is thrown away"
+   (let ((acc 0))
+     (dotimes (r 2)
+       (let ((g (list 113 31))) (pop g) (logand (+ (car (cdr g)) (nth 0 g)) 255)))
+     acc)
+   :stops "The LET gives nothing, and the sum is worked as far as its firsts all the same."
+   :lisp-signals t)
   ("what is popped from an empty list last in a LET that owns it, and thrown away"
    (let ((n 0)) (dotimes (r 2) (let ((l (list 1))) (pop l) (pop l))) n)
    :gives 0)
