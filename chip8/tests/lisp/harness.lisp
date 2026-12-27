@@ -237,8 +237,26 @@ another run going on in this Lisp doesn't change them."
 (defparameter *most-instructions* 2000000
   "A program that runs longer than this has gone wrong.")
 
-(define-condition out-of-memory (error) ()
+(define-condition stopped (error) ()
+  (:documentation "The program stopped itself, as the language says it does."))
+
+(define-condition out-of-memory (stopped) ()
   (:report "The program ran out of memory."))
+
+(define-condition index-outside-array (stopped)
+  ((index :initarg :index :reader stopped-index))
+  (:report (lambda (condition stream)
+             (format stream "The program stopped at an index outside its array: ~D."
+                     (stopped-index condition)))))
+
+(defun signal-stopped (machine)
+  "Signal why the program in MACHINE stopped itself: see %STOP."
+  (let ((v (chip8:machine-v machine)))
+    (case (aref v 11)
+      (1 (error 'out-of-memory))
+      (2 (error 'index-outside-array
+                :index (+ (* 256 (aref v 13)) (aref v 14))))
+      (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
 (defun label-address (compiled name)
   (cdr (assoc name (xo-lisp:compiled-labels compiled) :test #'string-equal)))
@@ -300,7 +318,7 @@ returned, the machine, and what the program compiled to."
              ;; second.
              (when (zerop (mod count 30)) (chip8:tick-timers machine))
              (when (eql halted (chip8:machine-pc machine))
-               (error 'out-of-memory)))
+               (signal-stopped machine)))
     (let ((fault (chip8:machine-fault machine)))
       (cond ((null fault) (error "The program was still running after ~D instructions."
                                  *most-instructions*))
