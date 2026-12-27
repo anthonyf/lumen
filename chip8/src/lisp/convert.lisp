@@ -1293,8 +1293,13 @@ gives."
   (setf (var-assigned-p var) t)
   ;; Whether it may be NIL after this, for what a test has found of it.
   (push (if (nil-type-p (node-type value)) t (null-of value)) (var-given var))
+  ;; It gives the number, where the variable is declared a number or NIL:
+  ;; whether it may be NIL is for what is given to say.
   (make-assignment :var var :value (flow-to value var form)
-                   :form form :type (var-type var)))
+                   :form form
+                   :type (if (maybe-type-p (var-type var))
+                             (second (prune (var-type var)))
+                             (var-type var))))
 
 (define-special "SETQ" (form context)
   (unless (evenp (length (rest form)))
