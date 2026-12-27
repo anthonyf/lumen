@@ -270,14 +270,11 @@ MAIN goes round."
 (defvar *g*)
 
 (defun as-common-lisp (form)
-  "FORM without what only XO-Lisp has. Giving up a global variable leaves
-it empty, and giving up another is no more than reading it: the compiler
-has seen to it that it isn't read again."
+  "FORM without what only XO-Lisp has. Giving a variable up is no more
+than reading it: the compiler has seen to it that it isn't read again, by
+the function or by one that is called, before something new is put in it."
   (cond ((atom form) form)
-        ((eq (first form) 'move)
-         (if (eq (second form) '*g*)
-             '(prog1 *g* (setq *g* nil))
-             (second form)))
+        ((eq (first form) 'move) (second form))
         (t (loop for each in form
                  unless (and (consp each) (member (first each) '(declare declaim)))
                    collect (as-common-lisp each)))))

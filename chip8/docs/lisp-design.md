@@ -2517,6 +2517,31 @@ These were settled in the building, and none has been agreed:
   freed. A global variable is one thing in this: if a structure holds two
   lists, a function that empties one can't be called while the other is
   gone through. Two global variables can be.
+- **A call moves what the function called moves.** A function that moves
+  out of a global variable, itself or in something it calls, and may
+  leave the variable empty when it returns, counts as a move of that
+  variable where it is called: reading the variable after the call is
+  refused as reading it after `(move *g*)` is, until something new is
+  put in it. A function that reads a global variable before putting
+  anything in it, itself or in something it calls, can't be called
+  while the variable is moved. So a variable that was moved is not
+  read, by the function that moved it or by any other, and a program
+  gives what it gives as Common Lisp, where `(move x)` is only `x`. A
+  function that puts something in a global variable on every way
+  through it fills the variable: the variable can be read after the
+  call, though it was moved before. It is worked out for whole
+  functions, as what a function changes is, but in the order things
+  are done in them: a function that fills the variable and then reads
+  it needs nothing of its caller. A function kept as a value counts as
+  every function it might be. A function that ends by calling itself
+  can't have moved a global variable that it reads the next time
+  round, as a loop can't; it fills what it fills on every way through
+  it that ends without that call, unless it moves the variable on a
+  way that goes round, when it is taken to leave it moved. Functions
+  that end by calling each other leave moved what any of them does,
+  and what they fill is not always known: it can depend on which of
+  them is called first. A label of a `tagbody` that is only come to from below it
+  is not looked at yet: see the roadmap.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.
