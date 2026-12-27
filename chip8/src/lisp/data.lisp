@@ -58,7 +58,13 @@ own, nor the keywords, nor none at all."
                               (resolve type)
                               (list (first field) type nil (second field))))))
       (flet ((name-of (control &rest arguments)
-               (intern (apply #'format nil control arguments) (symbol-package name))))
+               ;; What a structure defines is the program's to define
+               ;; as any function is: MAKE-ARRAY, of a field ARRAY of a
+               ;; structure MAKE, is not.
+               (let ((made (intern (apply #'format nil control arguments)
+                                   (symbol-package name))))
+                 (check-function-name made form)
+                 made)))
         ;; The constructor takes each field by name.
         (setf (gethash (name-of "MAKE-~A" name) (program-readers *program*)) t)
         (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))
@@ -489,7 +495,7 @@ planes."
   (with-parts (name &rest rows) ((rest form) form)
     (unless (and name (symbolp name) rows)
       (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
-    (check-variable-name name form)
+    (check-variable-name name form :global t)
     (let ((*definition* name))
       (multiple-value-bind (bytes count planes) (sprite-bytes rows form)
         (let ((label (make-label "SPRITE"))

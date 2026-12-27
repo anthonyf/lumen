@@ -300,26 +300,31 @@ caller would give.
 ### Names
 
 **Decided.** Functions and variables are named apart, as in Common Lisp:
-a variable may be called `list` or `count`, and a function and a variable
-may have one name.
+a parameter or a variable of a `let` may be called `list` or `count`, and
+a function and a variable may have one name.
 
 **Decided.** A program can't give a meaning of its own to a name that
 Common Lisp has given one. Refused:
 
-- **a variable** (`defvar`, `defparameter`, `defconstant`, `defsprite`, a
-  parameter, a `let`) called by a constant or a variable of Common
-  Lisp's: `t`, `pi`, `*package*`;
-- **a function or a macro** (`defun`, `defmacro`, a function that `setf`
-  calls) called by a function, a macro or a special form of Common
-  Lisp's: `car`, `when`, `if`, and `gensym`, which the language does not
-  have;
-- **a type** (`deftype`, and `defstruct` already) called by a type of
-  Common Lisp's.
+- **anything defined for the whole program** under a name of Common
+  Lisp's, whatever that name is there: a function or a macro (`defun`,
+  `defmacro`, a function that `setf` calls), a variable (`defvar`,
+  `defparameter`, `defconstant`, `defsprite`), a type (`deftype`), and a
+  structure, with what it defines: `(defstruct make (array ...))` would
+  define `make-array`. So `car`, `when`, `if`, `pi`, `mod`, `declare`,
+  and `gensym`, which the language does not have, can't be defined.
+  Common Lisp does not let a program define these either.
+- **a parameter, or a variable of a `let` or of a loop,** called by a
+  constant or a variable of Common Lisp's: `t`, `pi`, `*package*`, `+`.
+  A constant can't be bound in Common Lisp. One of its variables can,
+  and is bound for all that is called meanwhile, which a variable here
+  is not: so it is refused, and not taken to mean something else.
 
-Common Lisp does not let a program do these either, and one that did
-would not mean here what its forms mean there. `(defun if (x) 5)` used to
-be taken. A package that shadows such a name has a name of its own that
-is spelled the same, and that one is the program's to define.
+`(defun if (x) 5)` used to be taken. A package that shadows such a name
+has a name of its own that is spelled the same, and that one is the
+program's to define as a function or a variable. The types `list` and
+`boolean` are known by how they are spelled, so a type of the program's
+can't be called by them in any package.
 
 ### Inline functions
 

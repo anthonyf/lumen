@@ -326,7 +326,40 @@ as malformed, in words that have SAYS in them."
    xo-lisp:malformed-form nil "PRINT is a function of Common Lisp's")
   ("a type called FIXNUM"
    ((deftype fixnum () '(unsigned-byte 8)) (defun main () 1))
-   xo-lisp:malformed-form nil "FIXNUM is a type of Common Lisp's"))
+   xo-lisp:malformed-form nil "FIXNUM is a type of Common Lisp's")
+  ("a type called MOD, which is a type only with what it takes"
+   ((deftype mod (n) '(unsigned-byte 8)) (defun main () 1))
+   xo-lisp:malformed-form nil "MOD is a type of Common Lisp's")
+  ("a parameter of a LAMBDA that is kept, called by a constant of Common Lisp's"
+   ((defun adder (k) (lambda (pi) (+ pi k)))
+    (defun main () (funcall (adder 1) 2)))
+   xo-lisp:malformed-form nil "PI is a constant of Common Lisp's")
+  ("a parameter of a LAMBDA that is given, called by a variable of Common Lisp's"
+   ((defun app (f) (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+      (funcall f 2))
+    (defun main () (app (lambda (*print-base*) (+ *print-base* 1)))))
+   xo-lisp:malformed-form nil "*PRINT-BASE* is a variable of Common Lisp's")
+  ("a structure whose constructor is a function of Common Lisp's"
+   ((defstruct instance (x 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "MAKE-INSTANCE is a function of Common Lisp's")
+  ("a structure with a reader that is a function of Common Lisp's"
+   ((defstruct make (array 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "MAKE-ARRAY is a function of Common Lisp's")
+  ("a structure with a reader that is a special form of Common Lisp's"
+   ((defstruct unwind (protect 0 :type (unsigned-byte 8))) (defun main () 1))
+   xo-lisp:malformed-form nil "UNWIND-PROTECT is a special form of Common Lisp's")
+  ("a function called by a name of Common Lisp's that is no function there"
+   ((defun otherwise (x) x) (defun main () (otherwise 1)))
+   xo-lisp:malformed-form nil "OTHERWISE is a name of Common Lisp's")
+  ("a function called by a type of Common Lisp's"
+   ((defun fixnum (x) x) (defun main () (fixnum 1)))
+   xo-lisp:malformed-form nil "FIXNUM is a type of Common Lisp's")
+  ("a global variable called by a function of Common Lisp's"
+   ((defvar length 3) (defun main () length))
+   xo-lisp:malformed-form nil "LENGTH is a function of Common Lisp's")
+  ("a constant called by a function of Common Lisp's"
+   ((defconstant count 3) (defun main () count))
+   xo-lisp:malformed-form nil "COUNT is a function of Common Lisp's"))
 
 (define-run-tests
   ("a variable called by a function of Common Lisp's"
