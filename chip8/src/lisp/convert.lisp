@@ -15,6 +15,22 @@ a function.")
       (let ((*within-type* t)) (parse-type-1 spec form))
       (parse-type-1 spec form)))
 
+(defvar *expanded* nil
+  "A list of how many macros and inline functions have been put in place
+in this program, or NIL outside one.")
+
+(defun count-expansion (form)
+  "One more macro or inline function put in place, for FORM. One that
+makes two of itself comes to more than can be counted long before it is
+deep."
+  (when *expanded*
+    (when (> (incf (first *expanded*)) 200000)
+      (refuse 'malformed-form nil
+              "~A is put in place more than 200,000 times in this program: ~
+               it makes more of itself each time, or the program is far ~
+               too big."
+              (if (consp form) (first form) form)))))
+
 (defvar *type-depth* 0 "How many types deep the type being read is.")
 
 (defun parse-type-1 (spec form)
@@ -25,6 +41,9 @@ that is written with its own name does."
       (refuse 'malformed-form form
               "This type has no end: it is written with itself, or is far ~
                too deep."))
+    ;; A type that is written with several of itself comes to more than
+    ;; can be counted long before it is deep.
+    (count-expansion (if (consp spec) spec (list spec)))
     (parse-type-2 spec form)))
 
 (defun parse-type-2 (spec form)
@@ -702,22 +721,6 @@ form that is gone down into."
                 "~A is a word of the compiler's own, and is not written ~
                  this way."
                 head :about head)))))
-
-(defvar *expanded* nil
-  "A list of how many macros and inline functions have been put in place
-in this program, or NIL outside one.")
-
-(defun count-expansion (form)
-  "One more macro or inline function put in place, for FORM. One that
-makes two of itself comes to more than can be counted long before it is
-deep."
-  (when *expanded*
-    (when (> (incf (first *expanded*)) 200000)
-      (refuse 'malformed-form nil
-              "~A is put in place more than 200,000 times in this program: ~
-               it makes more of itself each time, or the program is far ~
-               too big."
-              (if (consp form) (first form) form)))))
 
 (defun convert-compound (form context)
   (let* ((head (first form))
