@@ -304,3 +304,38 @@
     (defun main ()
       (the (unsigned-byte 8) (asm (ld i two) (ld v0 1) (se v0 1) (drw +e+ +e+ 1) (ld v0 vf)))))
    xo-lisp:malformed-form nil "A skip goes over one instruction"))
+
+(define-run-tests
+  ("LOAD over a run of three variables in memory, and I pointed after"
+   ((defsprite data "#......." ".#......" "..#.....") (defsprite two "##......")
+    (defvar *s* two) (defvar *a* 1) (defvar *b* 2) (defvar *c* 3)
+    (defun main ()
+      (the (unsigned-byte 8)
+           (asm (ld v0 *a*) (ld v0 *b*) (ld v0 *c*) (ld i data) (load *a* *c*)
+                (ld i *s*) (ld v0 *b*)))))
+   64)
+  ("LOAD over a run of three variables in memory keeps all three"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1) (defvar *b* 2) (defvar *c* 3)
+    (defun main ()
+      (asm (ld v0 *a*) (ld v0 *b*) (ld v0 *c*) (ld i data) (load *a* *c*))
+      (+ *a* *b* *c*)))
+   224)
+  ("a skip that is taken, over one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) (ld v0 7)))))
+   1)
+  ("a skip that is taken, over a label and one instruction"
+   ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) here (ld v0 7)))))
+   1))
+
+(define-refusal-tests
+  ("a skip that ends an ASM"
+   ((defun main () (asm (ld v0 1) (se v0 1)) 5))
+   xo-lisp:malformed-form nil "A skip can't be the last instruction")
+  ("I pointed at a number less than nought"
+   ((defconstant +p+ -1)
+    (defun main () (asm (ld i +p+)) 1))
+   xo-lisp:malformed-form nil "is not one")
+  ("I pointed at what is true"
+   ((defun main () (let ((p t)) (asm (ld i p))) 1))
+   xo-lisp:malformed-form))
