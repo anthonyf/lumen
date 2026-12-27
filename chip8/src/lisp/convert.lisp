@@ -1570,6 +1570,12 @@ two bytes or NIL can't be held yet."
                                                 (reverse vars))
                                         *vars*)))
                     (convert-body body context form))))
+        ;; Where what the LET gives is not wanted, it gives nothing: so
+        ;; nothing is carried past the freeing of what its variables
+        ;; own, and what is popped last of all is not made a number.
+        (when (and vars (eq context :effect)
+                   (not (eq :void (prune (node-type body)))))
+          (setf body (make-series :forms (list body) :type :void :form form)))
         (if vars
             (make-binding :vars vars :body body :form form :type (node-type body))
             body)))))
