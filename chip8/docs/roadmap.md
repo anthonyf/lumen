@@ -47,8 +47,11 @@ itself only where that is a jump. What is left:
   freed when the caller gave it something new, which it is now. Left:
   it is worked out for whole functions, so a function that fills the
   variable on only one way through it is not known to have, though it
-  read the variable only on that way; and functions that end by
-  calling each other are not known to fill anything.
+  read the variable only on that way; functions that end by
+  calling each other are not always known to fill what they do; and a
+  function that ends by calling itself, and moves the variable before
+  it does, is taken to leave it moved though it fills it on every way
+  out.
 - **A variable moved in a loop. Done.** It had to be given something new
   before the loop went round, though it was filled at the top of the
   loop before anything read it. Now it is refused only if something

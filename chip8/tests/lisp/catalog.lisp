@@ -548,6 +548,14 @@
    :refused xo-lisp:used-after-move :about *g*
    :differs "RESET gives 1 when it is given 9, and has filled nothing."
    :lisp-gives 3 :lifts "a global variable that still holds what was moved out of it, with something kept as the program runs to say which owns")
+  ("a function that fills a global variable, and moves out of it before it ends by calling itself"
+   ((defvar *g* nil) (defvar *k* nil)
+    (defun b (n)
+      (setq *g* (list 7 8))
+      (if (= n 0) 0 (progn (setq *k* (move *g*)) (b (- n 1)))))
+    (defun main () (b 3) (car *g*)))
+   :refused xo-lisp:used-after-move :about *g*
+   :right 7 :lifts "what a function leaves moved being worked out with what the function it ends by calling fills")
   ("two functions that end by calling each other, each of which fills a global variable on the way that does not"
    ((defvar *g* nil) (defvar *k* nil)
     (defun a (n) (if (= n 0) (progn (setq *g* (list 9)) 0) (b (- n 1))))
