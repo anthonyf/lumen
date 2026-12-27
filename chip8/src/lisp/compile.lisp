@@ -19,16 +19,16 @@ signalled.")
 (defvar *places* nil "form -> where it was written, for those that are known.")
 
 (defun call-guarded (function)
-  ;; What is put in place is counted for each thing that is guarded, a
-  ;; definition or a function: one that is refused for it leaves the next
-  ;; with a count of its own.
-  (let ((*expanded* (and *expanded* (list 0))))
-    (if *collecting*
-        (handler-case (funcall function)
-          (xo-lisp-error (condition)
-            (push condition *refusals*)
-            nil))
-        (funcall function))))
+  (if *collecting*
+      (handler-case (funcall function)
+        (xo-lisp-error (condition)
+          (push condition *refusals*)
+          ;; Too much put in place is counted over the whole program, and
+          ;; nothing after it is looked at: it would be refused for the
+          ;; same.
+          (when (too-much-expanded-p) (throw 'stop-compiling nil))
+          nil))
+      (funcall function)))
 
 (defmacro guarded (&body body)
   "Do BODY. A refusal in it is signalled, or, while refusals are gathered,
@@ -495,7 +495,7 @@ goes, and NIL comes back if there is no MAIN yet."
                    (mapcar (lambda (form) (guarded (check-definition form) t)) forms))
       (return-from compile-program nil))
     (setf main (string main))
-    (handler-case (compile-written forms main partial)
+    (handler-case (catch 'stop-compiling (compile-written forms main partial))
       ;; The compiler goes down into a form as deep as it is written.
       (storage-condition ()
         (guarded
