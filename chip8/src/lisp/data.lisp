@@ -303,9 +303,62 @@ where %POINT last pointed."
   :gives :fresh
   :pure-p t)
 
+(defun gen-index-check (registers length)
+  "Stop the program unless the index in REGISTERS, high byte first, is less
+than LENGTH, how many elements the array has. Nothing is made where the
+index is of a type that can't pass the end. The index is left in VD:VE,
+or in VE, for the stop to show."
+  (let* ((last (- length 1))
+         (high (ldb (byte 8 8) last))
+         (low (ldb (byte 8 0) last))
+         (wide-p (rest registers)))
+    (unless (>= last (if wide-p 65535 255))
+      (use-routine "%STOP")
+      (unless (eql (first (last registers)) +ve+)
+        (emit 'ld (v +ve+) (v (first (last registers)))))
+      (when (and wide-p (not (eql (first registers) +vd+)))
+        (emit 'ld (v +vd+) (v (first registers))))
+      (let ((inside (make-label)))
+        (when wide-p
+          (cond ((zerop high)
+                 (emit 'se (v +vd+) 0)
+                 (emit 'jp '%out-of-bounds))
+                (t
+                 ;; Past the end if the high byte is more than the last
+                 ;; index has, inside if it is less.
+                 (emit 'ld (v +vc+) high)
+                 (emit 'sub (v +vc+) (v +vd+))
+                 (emit 'se 'vf 1)
+                 (emit 'jp '%out-of-bounds)
+                 (emit 'se (v +vc+) 0)
+                 (emit 'jp inside))))
+        (emit 'ld (v +vc+) low)
+        (emit 'sub (v +vc+) (v +ve+))
+        (emit 'se 'vf 1)
+        (emit 'jp (if wide-p '%out-of-bounds '%out-of-bounds-8))
+        (when (and wide-p (plusp high))
+          (emit-label inside))))))
+
 (defun gen-element-address (array index)
-  "Point I at the element of ARRAY numbered INDEX, which is simple."
-  (let ((size (type-size (second (resolve (node-type array))))))
+  "Point I at the element of ARRAY numbered INDEX, which is simple. An
+index outside the array stops the program. One that is known now and
+outside it stops the program too, and is not refused: the form may be
+one that a test keeps the program from, which the compiler can't always
+see, as where a function that looks at its index first is put in place
+with an index written out."
+  (let* ((type (resolve (node-type array)))
+         (size (type-size (second type)))
+         (length (third type)))
+    (multiple-value-bind (value known) (constant-value index)
+      (when (and known (not (< -1 value length)))
+        (gen-effect array)
+        (use-routine "%STOP")
+        ;; What is shown is a number of 16 bits: one past that is shown
+        ;; as the most there is, and not as one inside the array.
+        (load-constant (if (minusp value) (ldb (byte 16 0) value) (min value 65535))
+                       2 +vd+)
+        (emit 'jp '%out-of-bounds)
+        (return-from gen-element-address)))
     (gen array)
     (multiple-value-bind (value known) (constant-value index)
       (cond (known
@@ -317,6 +370,7 @@ where %POINT last pointed."
                  (emit 'add (v 0) (v +vd+)))))
             (t
              (let ((registers (fetch index (node-size index))))
+               (gen-index-check registers length)
                (dotimes (i size)
                  (emit 'add (v 1) (v (first (last registers))))
                  (emit 'add (v 0) 'vf)
@@ -340,7 +394,8 @@ where %POINT last pointed."
                  (gen-element-address array index)
                  (load-bytes (node-size node))))
   :hold-all-p t
-  :pure-p t)
+  :pure-p t
+  :stops-p t)
 
 (define-primitive "%SET-AREF" (3)
   :typer (lambda (node)

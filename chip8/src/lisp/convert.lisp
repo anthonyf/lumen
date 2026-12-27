@@ -435,6 +435,8 @@ works out each of its arguments, once."
   generator       ; function of the node, in codegen.lisp
   tester          ; function of the node, a label and a sense, or NIL
   pure-p          ; whether it only works a value out
+  stops-p         ; whether it may stop the program, so that it is worked
+                  ; out even where what it gives is not wanted
   spreader        ; function of the operator and the arguments, for when
                   ; there aren't LEAST of them: the form that means the
                   ; same, and whether there is one
