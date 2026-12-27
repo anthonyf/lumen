@@ -1107,3 +1107,11 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
 
 (define-test "dividing by nought, written, where the value is not wanted, stops the program"
   (stops-dividing-p '((defun f (a) (floor a 0) 5) (defun main () (f 3))) 3))
+
+(define-test "a division by nought written before an index outside is what stops the program"
+  (stops-dividing-p '((defun k (x l) (declare (type (unsigned-byte 8) x)) (+ x (car l)))
+                      (defun f (p z i)
+                        (let ((a (make-array 3 :initial-element 1)))
+                          (k (floor p z) (list (aref a i) 2))))
+                      (defun main () (f 9 0 7)))
+                    9))

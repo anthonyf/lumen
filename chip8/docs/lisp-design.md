@@ -2072,7 +2072,7 @@ test is adding a line:
   `lambda` it was given makes a closure of it there.
 - The heap: a free list for each size, the pointer that moves up, and the
   halt when memory runs out, which draws the size that was wanted. An
-  index outside its array halts there too.
+  index outside its array halts there too, and a division by nought.
 - Cons cells and lists, structures, arrays of numbers, quoted lists of
   numbers as constants in the ROM.
 - Ownership and borrowing: `move`, `owned`, `mutable`, the freeing put in
