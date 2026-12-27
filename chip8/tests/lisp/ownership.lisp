@@ -1121,3 +1121,26 @@
       (dotimes (i rounds) (stash) (setq *g* (list 3 4)))
       (car *k*)))
    3))
+
+(define-test "a mistake in a function called does not hide the mistakes of what calls it"
+  (let ((refusals (xo-lisp:check-program
+                   '((defun f (n) (let ((xs (list 1 2)) (k nil)) (setq k (move xs)) (+ n (car xs))))
+                     (defun g (n) (let ((ys (list 1 2)) (k nil)) (setq k (move ys)) (+ n (car ys))))
+                     (defun main ()
+                       (let ((zs (list 1 2)) (k nil))
+                         (+ (f 1) (g 1)) (setq k (move zs)) (car zs)))))))
+    (values (= 3 (length refusals))
+            (format nil "~D mistakes were found, and there are 3." (length refusals)))))
+
+(define-test "a form in a message of what was moved is not broken over lines"
+  (handler-case
+      (progn (xo-lisp:compile-program
+              '((defvar *g* nil) (defvar *k* nil)
+                (defun show () (car *g*))
+                (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (show)))
+              :main "MAIN")
+             (values nil "It was compiled."))
+    (xo-lisp:used-after-move (condition)
+      (let ((text (princ-to-string condition)))
+        ;; The form is written out, and the sentence goes on after it.
+        (values (and (search "*G*). Call SHOW before that" text) t) text)))))
