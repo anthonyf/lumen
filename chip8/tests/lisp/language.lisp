@@ -7,10 +7,10 @@
 (define-run-tests
   ("a number is itself"                 42                                42)
   ("a sum"                              (+ 1 2)                           3)
-  ("a sum of bytes wraps"               (let ((x 250)) (+ x 10))          4)
+  ("a sum of bytes kept to a byte wraps" (let ((x 250)) (logand (+ x 10) 255)) 4)
   ("a sum that is known carries"        (+ 250 10)                        260)
   ("a difference"                       (let ((x 10)) (- x 3))            7)
-  ("a difference below nought wraps"    (let ((x 3)) (- x 10))            249)
+  ("a difference kept to a byte wraps"  (let ((x 3)) (logand (- x 10) 255)) 249)
   ("several are added in turn"          (let ((x 1)) (+ x 2 3 4))         10)
   ("if takes the true branch"           (if t 10 20)                      10)
   ("if takes the false branch"          (if nil 10 20)                    20)
@@ -75,7 +75,7 @@
   ("a 16-bit number"                    1000                              1000)
   ("a 16-bit sum"                       (let ((x 1000)) (+ x 2000))       3000)
   ("a 16-bit sum carries from the low byte" (let ((x 255)) (declare (type (unsigned-byte 16) x)) (+ x 1)) 256)
-  ("a 16-bit sum wraps"                 (let ((x 65535)) (+ x 2))         1)
+  ("a 16-bit sum kept to 16 bits wraps" (let ((x 65535)) (logand (+ x 2) 65535)) 1)
   ("a 16-bit difference"                (let ((x 3000)) (- x 1000))       2000)
   ("a 16-bit difference borrows"        (let ((x 256)) (- x 1))           255)
   ("a 16-bit difference of variables"   (let ((x 1000) (y 999)) (- x y))  1)
@@ -402,7 +402,7 @@
     (defun main ()
       (let ((n 0))
         (dotimes (k 250)
-          (dotimes (i 40) (when (and (> i 3) (mk i)) (incf n))))
+          (dotimes (i 40) (when (and (> i 3) (mk i)) (setq n (logand (+ n 1) 255)))))
         n)))
    40)
   ("a LAMBDA whose type says a number, that gives its own variable NIL"
@@ -720,8 +720,8 @@
   ("calls in the first and the last of three arguments"
    ((defun g (q) (+ q 1))
     (defun sub3 (a b c) (- a b c))
-    (defun main () (let ((x 20)) (let ((r (sub3 (g x) x (g 2)))) r))))
-   254)
+    (defun main () (let ((x 20)) (let ((r (sub3 (g x) 15 (g 2)))) r))))
+   3)
   ("arguments given by name are worked out in the order written"
    ((defvar *c* 0)
     (defun next () (incf *c*) *c*)
@@ -751,7 +751,7 @@
    (let ((x 5)) (+ (+ x) (* x) (logand x) (logior x) (logxor x)))
    25)
   ("minus of one thing takes it from nothing"
-   (let ((x 5)) (+ 12 (- x)))
+   (let ((x 5)) (declare (type (signed-byte 8) x)) (+ 12 (- x)))
    7)
   ("minus of three things takes each in turn"
    (let ((x 20)) (- x 5 3))
@@ -1186,3 +1186,150 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
    ((defun f (c) (if c 40000 (* 300 300)))
     (defun main () (if (> (f t) 0) 1 2)))
    xo-lisp:type-mismatch nil "No type of number holds both 40000 and 90000"))
+
+;;; --- A number too big for its type ------------------------------------------
+
+;;; Arithmetic gives what Common Lisp gives, or stops the program: it does
+;;; not wrap unless a LOGAND or an LDB keeps only the low bits of it.
+
+(defun outcome (forms)
+  "What the program FORMS gives, or :STOPS if it stops itself for a number
+that its type does not hold."
+  (handler-case (values (run-program forms))
+    (number-too-big () :stops)))
+
+(defparameter *number-types*
+  ;; what Common Lisp calls it, the least, the greatest, numbers to try
+  '(((unsigned-byte 8) 0 255 (0 1 2 16 127 128 200 255))
+    ((signed-byte 8) -128 127 (-128 -127 -64 -1 0 1 2 64 127))
+    ((unsigned-byte 16) 0 65535 (0 1 2 255 256 300 32768 65535))
+    ((signed-byte 16) -32768 32767 (-32768 -32767 -300 -1 0 1 2 181 32767))))
+
+(defun arithmetic-mistakes (operator)
+  "The cases in which OPERATOR, of two numbers of each type, gives neither
+what Common Lisp gives nor, where the type does not hold that, a stop."
+  (loop for (type least greatest numbers) in *number-types*
+        append (loop for a in numbers
+                     append (loop for b in numbers
+                                  for right = (funcall operator a b)
+                                  for expected = (if (<= least right greatest) right :stops)
+                                  for got = (let ((*test* nil))
+                                              (outcome `((defun f (a b)
+                                                           (declare (type ,type a b))
+                                                           (,operator a b))
+                                                         (defun main () (f ,a ,b)))))
+                                  unless (eql got expected)
+                                    collect (list type a b got expected)))))
+
+(defmacro define-arithmetic-tests (&body tests)
+  "Each of TESTS is (name operator)."
+  `(progn
+     ,@(loop for (name operator) in tests
+             collect `(define-test ,name
+                        (let ((mistakes (arithmetic-mistakes ',operator)))
+                          (values (null mistakes)
+                                  (format nil "~D wrong, the first ~S."
+                                          (length mistakes) (first mistakes))))))))
+
+(define-arithmetic-tests
+  ("a sum is Common Lisp's, or the program stops"        +)
+  ("a difference is Common Lisp's, or the program stops" -)
+  ("a product is Common Lisp's, or the program stops"    *))
+
+(define-test "a shift up is Common Lisp's, or the program stops"
+  (let ((mistakes
+          (loop for (type least greatest numbers) in *number-types*
+                append (loop for a in numbers
+                             append (loop for by in '(1 2 7 8 9 15 16)
+                                          for right = (ash a by)
+                                          for expected = (if (<= least right greatest) right :stops)
+                                          for got = (let ((*test* nil))
+                                                      (outcome `((defun f (a)
+                                                                   (declare (type ,type a))
+                                                                   (ash a ,by))
+                                                                 (defun main () (f ,a)))))
+                                          unless (eql got expected)
+                                            collect (list type a by got expected))))))
+    (values (null mistakes)
+            (format nil "~D wrong, the first ~S." (length mistakes) (first mistakes)))))
+
+(define-test "arithmetic kept to its low bits wraps, as Common Lisp's does"
+  (let ((mistakes
+          (loop for (type mask numbers) in '(((unsigned-byte 8) 255 (0 1 16 128 200 255))
+                                             ((unsigned-byte 8) 15 (0 1 16 128 200 255))
+                                             ((unsigned-byte 16) 65535 (0 1 256 300 32768 65535))
+                                             ((unsigned-byte 16) 255 (0 1 256 300 32768 65535)))
+                append (loop for a in numbers
+                             append (loop for b in numbers
+                                          append (loop for form in `((logand (+ a b) ,mask)
+                                                                     (logand (- a b) ,mask)
+                                                                     (logand (* a b) ,mask)
+                                                                     (logand ,mask (+ a (* b 3)))
+                                                                     (logand (- (* a b) (+ a b)) ,mask)
+                                                                     (logand (ash (+ a b) 3) ,mask)
+                                                                     (ldb (byte ,(integer-length mask) 0)
+                                                                          (+ (* a a) b)))
+                                                       for right = (funcall (compile nil `(lambda (a b) ,form)) a b)
+                                                       for got = (let ((*test* nil))
+                                                                   (outcome `((defun f (a b)
+                                                                                (declare (type ,type a b))
+                                                                                ,form)
+                                                                              (defun main () (f ,a ,b)))))
+                                                       unless (eql got right)
+                                                         collect (list type form a b got right)))))))
+    (values (null mistakes)
+            (format nil "~D wrong, the first ~S." (length mistakes) (first mistakes)))))
+
+(define-run-tests
+  ("LDB takes bits from the middle of a number"
+   ((defun f (n) (declare (type (unsigned-byte 16) n)) (ldb (byte 4 8) n))
+    (defun main () (f #xABCD)))
+   #xB)
+  ("a number worked out ahead comes back within its type"
+   (let ((x 5)) (+ 12 (- x)))
+   7)
+  ("one more in a loop, short of too many"
+   (let ((n 0)) (dotimes (i 255) (incf n)) n)
+   255)
+  ("one fewer, down to nought"
+   (let ((n 3)) (dotimes (i 3) (decf n)) n)
+   0))
+
+(defmacro define-too-big-tests (&body tests)
+  "Each of TESTS is (name program): it stops for a number too big."
+  `(progn
+     ,@(loop for (name program) in tests
+             collect `(define-test ,name
+                        (eq :stops (outcome ',(if (and (consp program) (consp (first program))
+                                                       (member (first (first program))
+                                                               '(defun defvar)))
+                                                  program
+                                                  `((defun main () ,program)))))))))
+
+(define-too-big-tests
+  ("one more than a byte holds stops the program"
+   (let ((n 0)) (dotimes (i 255) (incf n)) (incf n) n))
+  ("one fewer than nought stops the program"
+   (let ((n 1)) (decf n) (decf n) n))
+  ("ten more, past a byte, stops the program"
+   ((defun f (n) (incf n 10) n) (defun main () (f 250))))
+  ("ten fewer, past nought, stops the program"
+   ((defun f (n) (decf n 10) n) (defun main () (f 3))))
+  ("a sum that is thrown away still stops the program"
+   ((defun f (a b) (+ a b) 5) (defun main () (f 200 100))))
+  ("a sum past its type in a global stops the program"
+   ((defvar *n* 250) (defun main () (incf *n* 10) *n*)))
+  ("a sum of numbers known ahead, past 16 bits, stops the program"
+   ((defun main () (let ((x 65535)) (+ x 6)))))
+  ("a part of a sum that is below nought stops the program"
+   ((defun f (x) (+ 12 (- x))) (defun main () (f 5))))
+  ("a sum under a LOGAND with a number that is not known still stops"
+   ((defun f (a b m) (logand (+ a b) m)) (defun main () (f 200 100 255))))
+  ("a sum under a LOGAND, but used first, stops the program"
+   ((defun f (a b) (logand (let ((y (+ a b))) (if (< y 5) 1 y)) 255))
+    (defun main () (f 200 100)))))
+
+(define-refusal-tests
+  ("LDB with bits that are not written as BYTE"
+   ((defun main () (ldb 3 5)))
+   xo-lisp:malformed-form nil "LDB takes its bits as (byte size position)"))

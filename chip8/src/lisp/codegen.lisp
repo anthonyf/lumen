@@ -18,6 +18,15 @@
 (defconstant +vd+ 13)
 (defconstant +ve+ 14)
 
+(defvar *wrapping* nil
+  "Whether what is being worked out is for a LOGAND that keeps only its
+low bits, so that a sum or a product may wrap as the machine's does: the
+low bits are the same.")
+
+(defvar *checking* nil
+  "How the arithmetic being made is held to its type: NIL if it may wrap,
+:UNSIGNED or :SIGNED if a number the type does not hold stops the program.")
+
 ;;; --- Routines -----------------------------------------------------------
 
 (defvar *routines* (make-hash-table :test #'equal)
@@ -102,6 +111,152 @@ block or a type."
   (ld v1 v3)
   (ld i #.+saved-registers+)
   (load v2 v3)
+  (ret))
+
+;;; The same, for numbers that are to be what Common Lisp makes them: a
+;;; product that its type does not hold stops the program.
+
+(define-routine "%MUL8C" (:needs ("%STOP"))
+  ;; V0 times VE, into V0, without a sign.
+  %mul8c
+  (ld vc 0)
+  %mul8c-loop
+  (shr ve ve)
+  (sne vf 0)
+  (jp %mul8c-next)
+  (add vc v0)
+  (se vf 0)
+  (jp %overflow)
+  %mul8c-next
+  (sne ve 0)
+  (jp %mul8c-done)
+  (shl v0 v0)
+  (se vf 0)
+  (jp %overflow)
+  (jp %mul8c-loop)
+  %mul8c-done
+  (ld v0 vc)
+  (ret))
+
+(define-routine "%MUL16C" (:needs ("%STOP"))
+  ;; V0:V1 times VD:VE, into V0:V1, without a sign.
+  %mul16c
+  (ld i #.+saved-registers+)
+  (save v2 v3)
+  (ld v2 0)
+  (ld v3 0)
+  %mul16c-loop
+  (shr ve ve)
+  (ld vc vf)
+  (shr vd vd)
+  (se vf 0)
+  (add ve 128)
+  (sne vc 0)
+  (jp %mul16c-next)
+  (add v3 v1)
+  (add v2 vf)
+  (se vf 0)
+  (jp %overflow)
+  (add v2 v0)
+  (se vf 0)
+  (jp %overflow)
+  %mul16c-next
+  (ld vc vd)
+  (or vc ve)
+  (sne vc 0)
+  (jp %mul16c-done)
+  (shl v0 v0)
+  (se vf 0)
+  (jp %overflow)
+  (shl v1 v1)
+  (or v0 vf)
+  (jp %mul16c-loop)
+  %mul16c-done
+  (ld v0 v2)
+  (ld v1 v3)
+  (ld i #.+saved-registers+)
+  (load v2 v3)
+  (ret))
+
+(define-routine "%MULS8C" (:depth 2 :needs ("%MUL16" "%STOP"))
+  ;; V0 times VE, into V0, with a sign: each is made of two bytes, whose
+  ;; product can't be too big for two, and that is to be one byte's.
+  %muls8c
+  (ld v1 v0)
+  (shl v0 v0)
+  (ld v0 0)
+  (se vf 0)
+  (ld v0 255)
+  (ld vc ve)
+  (shl vc vc)
+  (ld vd 0)
+  (se vf 0)
+  (ld vd 255)
+  (call %mul16)
+  (ld vc v1)
+  (shl vc vc)
+  (ld vc 0)
+  (se vf 0)
+  (ld vc 255)
+  (se v0 vc)
+  (jp %overflow)
+  (ld v0 v1)
+  (ret))
+
+(define-routine "%MULS16C" (:depth 2 :needs ("%MUL16C" "%STOP"))
+  ;; V0:V1 times VD:VE, into V0:V1, with a sign: the product of what they
+  ;; are without one, which is then below nought if one of them was.
+  %muls16c
+  (ld vc v0)
+  (xor vc vd)
+  (shl vc vc)
+  (se vf 0)
+  (jp %muls16c-below)
+  (call %muls16c-bare)
+  (call %mul16c)
+  (ld vc v0)
+  (shl vc vc)
+  (se vf 0)
+  (jp %overflow)
+  (ret)
+  %muls16c-below
+  (call %muls16c-bare)
+  (call %mul16c)
+  (ld vc 0)
+  (subn v1 vc)
+  (se vf 1)
+  (add v0 1)
+  (subn v0 vc)
+  (ld vc v0)
+  (or vc v1)
+  (sne vc 0)
+  (ret)
+  (ld vc v0)
+  (shl vc vc)
+  (se vf 1)
+  (jp %overflow)
+  (ret)
+  ;; Each of the two without its sign.
+  %muls16c-bare
+  (ld vc v0)
+  (shl vc vc)
+  (sne vf 0)
+  (jp %muls16c-second)
+  (ld vc 0)
+  (subn v1 vc)
+  (se vf 1)
+  (add v0 1)
+  (subn v0 vc)
+  %muls16c-second
+  (ld vc vd)
+  (shl vc vc)
+  (sne vf 0)
+  (ret)
+  (ld vc 0)
+  (subn ve vc)
+  (se vf 1)
+  (add vd 1)
+  (subn vd vc)
   (ret))
 
 (define-routine "%DIV8" (:needs ("%STOP"))
@@ -266,6 +421,7 @@ V0 and V1 are left alone."
   (let ((scratch (scratch-registers size)))
     (multiple-value-bind (value known) (constant-value node)
       (cond (known
+             (check-known value node)
              (load-constant value size (first scratch))
              scratch)
             ((constant-address node)
@@ -282,12 +438,31 @@ V0 and V1 are left alone."
 
 ;;; --- Values -------------------------------------------------------------
 
+(defun transparent-p (node)
+  "Whether the low bits of NODE are made of the low bits of its arguments
+and no more, so that it may wrap where they are all that is kept."
+  (when (and (binding-p node) (binding-held-p node))
+    ;; The primitive, with its arguments held in variables of its own.
+    (setf node (binding-body node)))
+  (and (primitive-p node)
+       (or (member (primitive-name node) '("+" "-" "*" "LOGAND" "LOGIOR" "LOGXOR")
+                   :test #'string=)
+           (and (string= (primitive-name node) "ASH")
+                (multiple-value-bind (by known)
+                    (constant-value (second (primitive-arguments node)))
+                  (and known (integerp by) (>= by 0)))))))
+
 (defun gen (node)
   "Work NODE out, into V0 or V0:V1."
+  (let ((*wrapping* (and *wrapping* (transparent-p node))))
+    (gen-1 node)))
+
+(defun gen-1 (node)
   (multiple-value-bind (value known) (constant-value node)
     (when known
+      (check-known value node)
       (load-constant value (node-size node))
-      (return-from gen)))
+      (return-from gen-1)))
   (etypecase node
     (address (load-address (address-label node)))
     (reference
@@ -322,6 +497,10 @@ V0 and V1 are left alone."
 
 (defun gen-effect (node)
   "Run NODE for what it does. Its value is not wanted."
+  (let ((*wrapping* nil))
+    (gen-effect-1 node)))
+
+(defun gen-effect-1 (node)
   (typecase node
     ((or literal address reference moved))
     (assignment (gen-into (assignment-value node) (assignment-var node)))
@@ -362,6 +541,7 @@ V0 and V1 are left alone."
     (multiple-value-bind (value known) (constant-value node)
       (cond ((zerop size) (gen-effect node))
             ((and known registers)
+             (check-known value node)
              (load-constant value size (first registers) (first (last registers))))
             ((and registers (increment-in-place node var registers)))
             (t (gen node) (store-var var))))))
@@ -374,10 +554,32 @@ there. Says whether it did."
              (null (rest registers)))
     (destructuring-bind (a b) (primitive-arguments node)
       (multiple-value-bind (value known) (constant-value b)
-        (when (and known (reference-p a) (eq var (reference-var a)))
-          (let ((by (if (string= "+" (primitive-name node)) value (- value))))
-            (unless (zerop (logand by 255))
-              (emit 'add (v (first registers)) (logand by 255)))
+        (when (and known (reference-p a) (eq var (reference-var a))
+                   ;; With a sign it is done the long way, which looks
+                   ;; at the signs.
+                   (not (signed-type-p (resolve (node-type node)))))
+          (let ((by (if (string= "+" (primitive-name node)) value (- value)))
+                (mine (v (first registers))))
+            ;; One more is too many when it comes to nought, and one
+            ;; fewer when it was nought. Others are told by the flag.
+            (cond ((zerop by))
+                  ((not (<= -255 by 255))
+                   (use-routine "%STOP")
+                   (emit 'jp '%overflow))
+                  ((= by 1)
+                   (use-routine "%STOP")
+                   (emit 'add mine 1)
+                   (emit 'sne mine 0)
+                   (emit 'jp '%overflow))
+                  ((= by -1)
+                   (use-routine "%STOP")
+                   (emit 'sne mine 0)
+                   (emit 'jp '%overflow)
+                   (emit 'add mine 255))
+                  (t
+                   (emit 'ld (v +ve+) (abs by))
+                   (emit (if (plusp by) 'add 'sub) mine (v +ve+))
+                   (stop-unless-flag (if (plusp by) 0 1))))
             t))))))
 
 (defun gen-bindings (node)
@@ -431,10 +633,14 @@ RETURNS says that each branch ends by leaving the function."
 (defun gen-test (node label sense)
   "Go to LABEL if NODE is true, when SENSE, or if it is false, when not.
 Otherwise go on."
+  (let ((*wrapping* nil))
+    (gen-test-1 node label sense)))
+
+(defun gen-test-1 (node label sense)
   (multiple-value-bind (truth known) (constant-truth node)
     (when known
       (when (eq (and truth t) (and sense t)) (emit 'jp label))
-      (return-from gen-test)))
+      (return-from gen-test-1)))
   (typecase node
     (primitive
      (let ((tester (primitive-info-tester (primitive-info (primitive-name node)))))
@@ -505,6 +711,7 @@ Otherwise go on."
 a place, or (:CONSTANT byte)."
   (multiple-value-bind (value known) (constant-value node)
     (cond (known
+           (check-known value node)
            (if (= size 1)
                (list (list :constant (byte-of value :low)))
                (list (list :constant (byte-of value :high))
@@ -582,9 +789,9 @@ written while it is still wanted for another."
   (cond ((simple-p b)
          (gen a)
          (multiple-value-bind (value known) (constant-value b)
-           (if known
-               (list :constant value)
-               (cons :registers (fetch b size)))))
+           (cond (known (check-known value b)
+                        (list :constant value))
+                 (t (cons :registers (fetch b size))))))
         (t
          (gen b)
          (let ((scratch (scratch-registers size)))
@@ -623,22 +830,105 @@ COPY they are VD and VE, and can be changed."
   (unless (zerop (logand 255 value))
     (emit 'add (v 0) (logand 255 value))))
 
+(defun stop-unless-flag (flag)
+  "Stop the program for a number too big, unless VF is FLAG."
+  (use-routine "%STOP")
+  (emit 'se 'vf flag)
+  (emit 'jp '%overflow))
+
+(defun stop-if-top-bit (register)
+  "Stop the program if the top bit of REGISTER, which is lost, is set."
+  (emit 'shl (v register) (v register))
+  (stop-unless-flag 0))
+
+(defun fits-type-p (value type)
+  (let ((row (assoc (resolve type) *integers*)))
+    (or (null row) (<= (third row) value (fourth row)))))
+
+(defun check-known (value node)
+  "VALUE is what NODE is known to come to. If its type does not hold it,
+the program stops here."
+  (unless (or *wrapping* (fits-type-p value (node-type node)))
+    (use-routine "%STOP")
+    (emit 'jp '%overflow)))
+
+;;; With a sign, a sum is wrong when the two had the same sign and it has
+;;; the other, and a difference when they had different signs and it has
+;;; not the first's. The second is a copy in VD and VE, which is used up.
+
 (defun gen-add (size operand)
-  (cond ((byte-constant-p operand size) (add-byte (second operand)))
-        ((= size 1) (emit 'add (v 0) (first (operand-registers operand 1))))
-        (t (destructuring-bind (high low) (operand-registers operand 2)
-             (emit 'add (v 1) low)
-             (emit 'add (v 0) 'vf)
-             (emit 'add (v 0) high)))))
+  (ecase *checking*
+    ((nil)
+     (cond ((byte-constant-p operand size) (add-byte (second operand)))
+           ((= size 1) (emit 'add (v 0) (first (operand-registers operand 1))))
+           (t (destructuring-bind (high low) (operand-registers operand 2)
+                (emit 'add (v 1) low)
+                (emit 'add (v 0) 'vf)
+                (emit 'add (v 0) high)))))
+    (:unsigned
+     (cond ((and (byte-constant-p operand size) (zerop (second operand))))
+           ((= size 1)
+            (emit 'add (v 0) (first (operand-registers operand 1)))
+            (stop-unless-flag 0))
+           (t (destructuring-bind (high low) (operand-registers operand 2)
+                (emit 'add (v 1) low)
+                (emit 'add (v 0) 'vf)
+                (stop-unless-flag 0)
+                (emit 'add (v 0) high)
+                (stop-unless-flag 0)))))
+    (:signed
+     (let* ((mine (operand-registers operand size :copy t))
+            (high (first mine)))
+       (emit 'ld (v +vc+) (v 0))
+       (emit 'xor (v +vc+) high)
+       (cond ((= size 1) (emit 'add (v 0) high))
+             (t (emit 'add (v 1) (second mine))
+                (emit 'add (v 0) 'vf)
+                (emit 'add (v 0) high)))
+       ;; The top bit of: the second's and the sum's differ, and the
+       ;; two's did not.
+       (emit 'xor high (v 0))
+       (emit 'or high (v +vc+))
+       (emit 'xor high (v +vc+))
+       (stop-if-top-bit (first (scratch-registers size)))))))
 
 (defun gen-subtract (size operand)
-  (cond ((byte-constant-p operand size) (add-byte (- (second operand))))
-        ((= size 1) (emit 'sub (v 0) (first (operand-registers operand 1))))
-        (t (destructuring-bind (high low) (operand-registers operand 2)
-             (emit 'sub (v 1) low)
-             (emit 'se 'vf 1)
-             (emit 'add (v 0) 255)
-             (emit 'sub (v 0) high)))))
+  (ecase *checking*
+    ((nil)
+     (cond ((byte-constant-p operand size) (add-byte (- (second operand))))
+           ((= size 1) (emit 'sub (v 0) (first (operand-registers operand 1))))
+           (t (destructuring-bind (high low) (operand-registers operand 2)
+                (emit 'sub (v 1) low)
+                (emit 'se 'vf 1)
+                (emit 'add (v 0) 255)
+                (emit 'sub (v 0) high)))))
+    (:unsigned
+     (cond ((and (byte-constant-p operand size) (zerop (second operand))))
+           ((= size 1)
+            (emit 'sub (v 0) (first (operand-registers operand 1)))
+            (stop-unless-flag 1))
+           (t (destructuring-bind (high low) (operand-registers operand 2)
+                (emit 'sub (v 1) low)
+                ;; VC is what is borrowed.
+                (emit 'ld (v +vc+) 1)
+                (emit 'sub (v +vc+) 'vf)
+                (emit 'sub (v 0) (v +vc+))
+                (stop-unless-flag 1)
+                (emit 'sub (v 0) high)
+                (stop-unless-flag 1)))))
+    (:signed
+     (let* ((mine (operand-registers operand size :copy t))
+            (high (first mine)))
+       (emit 'ld (v +vc+) (v 0))
+       (cond ((= size 1) (emit 'sub (v 0) high))
+             (t (emit 'sub (v 1) (second mine))
+                (emit 'se 'vf 1)
+                (emit 'add (v 0) 255)
+                (emit 'sub (v 0) high)))
+       (emit 'xor high (v +vc+))
+       (emit 'xor (v +vc+) (v 0))
+       (emit 'and (v +vc+) high)
+       (stop-if-top-bit +vc+)))))
 
 (defun bitwise (instruction)
   "What makes the code of an operator that is INSTRUCTION on each byte."
@@ -649,7 +939,10 @@ COPY they are VD and VE, and can be changed."
 
 (defun gen-multiply (size operand)
   (operand-registers operand size :copy t)
-  (call-routine (if (= size 1) "%MUL8" "%MUL16")))
+  (call-routine (ecase *checking*
+                  ((nil) (if (= size 1) "%MUL8" "%MUL16"))
+                  (:unsigned (if (= size 1) "%MUL8C" "%MUL16C"))
+                  (:signed (if (= size 1) "%MULS8C" "%MULS16C")))))
 
 (defun division (remainder-p)
   "What makes the code of a division that gives the quotient, or the
@@ -665,15 +958,28 @@ remainder if REMAINDER-P."
              (emit 'ld (v 0) (v +vd+))
              (emit 'ld (v 1) (v +ve+)))))))
 
-(defun arithmetic-generator (operator &key unsigned-only)
-  "The generator of a primitive of two numbers whose code OPERATOR makes."
+(defun mask-p (a b)
+  "Whether a LOGAND of A and B keeps only low bits: one of them is a
+number known not to be below nought."
+  (flet ((mask (node)
+           (multiple-value-bind (value known) (constant-value node)
+             (and known (integerp value) (>= value 0)))))
+    (or (mask a) (mask b))))
+
+(defun arithmetic-generator (operator &key unsigned-only masks)
+  "The generator of a primitive of two numbers whose code OPERATOR makes.
+With MASKS it is LOGAND, under which arithmetic may wrap."
   (lambda (node)
     (when (and unsigned-only (signed-type-p (resolve (node-type node))))
       (refuse 'not-built (node-form node)
               "Division of numbers with a sign is not built yet."))
     (destructuring-bind (a b) (primitive-arguments node)
       (let* ((size (node-size node))
-             (operand (gen-pair a b size)))
+             (*wrapping* (or *wrapping* (and masks (mask-p a b))))
+             (operand (gen-pair a b size))
+             (*checking* (cond (*wrapping* nil)
+                               ((signed-type-p (resolve (node-type node))) :signed)
+                               (t :unsigned))))
         ;; UNSIGNED-ONLY is what the divisions are. One by a number
         ;; known to be nought stops the program where it is come to, and
         ;; is not refused: a test may keep the program from it.
@@ -682,6 +988,45 @@ remainder if REMAINDER-P."
             (progn (use-routine "%STOP")
                    (emit 'jp (if (= size 1) '%divide-by-nought-8 '%divide-by-nought)))
             (funcall operator size operand))))))
+
+(defun stop-unless-top-bits-clear (registers bits)
+  "Stop the program unless the top BITS bits of the number in REGISTERS,
+high byte first, are nought. VC is used."
+  (use-routine "%STOP")
+  (loop for register in registers
+        for mine = (min 8 bits)
+        do (cond ((<= mine 0))
+                 ((= mine 8)
+                  (emit 'se (v register) 0)
+                  (emit 'jp '%overflow))
+                 (t
+                  (emit 'ld (v +vc+) (logand 255 (ash 255 (- 8 mine))))
+                  (emit 'and (v +vc+) (v register))
+                  (emit 'se (v +vc+) 0)
+                  (emit 'jp '%overflow)))
+           (decf bits 8)))
+
+(defun check-shift (size signed by)
+  "Stop the program if the number in V0, or V0:V1, shifted up BY places is
+more than its type holds. Without a sign, the bits that would go have to
+be nought. With one, they and the one below have to be all alike, which
+they are when the number and half of what is left over make a number
+whose top bits are nought."
+  (let ((bits (* 8 size)))
+    (cond ((or (>= by bits) (not signed))
+           (stop-unless-top-bits-clear (if (= size 1) '(0) '(0 1)) (min by bits)))
+          (t
+           (let ((copy (scratch-registers size))
+                 (bias (ash 1 (- bits 1 by))))
+             (loop for to in copy
+                   for from from 0
+                   do (emit 'ld (v to) (v from)))
+             (cond ((= size 1) (emit 'add (v (first copy)) bias))
+                   ((>= bias 256) (emit 'add (v (first copy)) (ash bias -8)))
+                   (t (emit 'ld (v +vc+) bias)
+                      (emit 'add (v (second copy)) (v +vc+))
+                      (emit 'add (v (first copy)) 'vf)))
+             (stop-unless-top-bits-clear copy by))))))
 
 (defun gen-shift (node)
   (destructuring-bind (value count) (primitive-arguments node)
@@ -692,6 +1037,8 @@ remainder if REMAINDER-P."
       (gen value)
       (let ((size (node-size node))
             (signed (signed-type-p (node-type node))))
+        (when (and (plusp by) (not *wrapping*))
+          (check-shift size signed by))
         (dotimes (i (min (abs by) 16))
           (cond ((and (plusp by) (= size 1)) (emit 'shl (v 0) (v 0)))
                 ((plusp by)
@@ -833,10 +1180,10 @@ means with more arguments or fewer."
                         :stops-p ,stops-p))))
 
 (define-arithmetic
-  ("+"        #'+      (arithmetic-generator #'gen-add)       (any-number 0))
-  ("-"        #'-      (arithmetic-generator #'gen-subtract)  (one-or-more 0))
-  ("*"        #'*      (arithmetic-generator #'gen-multiply)  (any-number 1))
-  ("LOGAND"   #'logand (arithmetic-generator (bitwise 'and))  (any-number -1))
+  ("+"        #'+      (arithmetic-generator #'gen-add)       (any-number 0) t)
+  ("-"        #'-      (arithmetic-generator #'gen-subtract)  (one-or-more 0) t)
+  ("*"        #'*      (arithmetic-generator #'gen-multiply)  (any-number 1) t)
+  ("LOGAND"   #'logand (arithmetic-generator (bitwise 'and) :masks t) (any-number -1))
   ("LOGIOR"   #'logior (arithmetic-generator (bitwise 'or))   (any-number 0))
   ("LOGXOR"   #'logxor (arithmetic-generator (bitwise 'xor))  (any-number 0))
   ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t) nil t)
@@ -902,7 +1249,8 @@ makes the code that jumps on it."
                (setf (node-type node) type))))
   :folder (folder #'ash)
   :generator #'gen-shift
-  :pure-p t)
+  :pure-p t
+  :stops-p t)
 
 ;;; What is given to a place that holds a number or NIL, and one of those
 ;;; read as the number it has been found to be. The byte that says which
