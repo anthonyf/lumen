@@ -2147,6 +2147,19 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
+- A `let`, a `let*`, a `dotimes`, a `dolist` or a `do` that binds a
+  variable with the name of a global variable, one that `defvar` or
+  `defparameter` defined, before it or after; and a parameter, of a
+  function or of a `lambda`, with such a name. That holds for every form
+  the compiler comes to, and so for every one that can run: a form that
+  is dropped before then, such as a clause of a `cond` after one of `t`,
+  or the value of a parameter that no call leaves out, is not looked at. In Common Lisp the global
+  variable itself has the new value for as long as the forms run, in
+  every function they call, and has its old one again afterwards. It
+  used to be a variable of the function alone, which the functions it
+  called did not see, and that gave another answer. What comes with the
+  language has variables of its own, and is not held to this. What would
+  lift it is on the roadmap, under "A global variable that is bound".
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured
