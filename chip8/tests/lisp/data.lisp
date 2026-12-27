@@ -233,6 +233,10 @@ INDEX, which is outside an array."
    ((defun f (i) (let ((a (make-array 3 :initial-element 1000))) (aref a i)))
     (defun main () (f 3)))
    3)
+  ("an element read past the end, whose value is not wanted"
+   ((defun f (i) (let ((a (make-array 3))) (aref a i) 5))
+    (defun main () (f 3)))
+   3)
   ("an index worked out, in an INCF of an element"
    ((defun f (i) (let ((a (make-array 4))) (incf (aref a (* i 2))) (aref a 0)))
     (defun main () (f 2)))
@@ -263,6 +267,9 @@ INDEX, which is outside an array."
    xo-lisp:out-of-bounds nil "numbered from 0 to 2")
   ("a write at an index known when compiled that is past the end"
    ((defun main () (let ((a (make-array 3))) (setf (aref a 7) 1) 0)))
+   xo-lisp:out-of-bounds)
+  ("an index known when compiled that is past the end, of an element not wanted"
+   ((defun main () (let ((a (make-array 3))) (aref a 3) 0)))
    xo-lisp:out-of-bounds)
   ("an index past the end that a variable stands for"
    ((defun main () (let ((a (make-array 1)) (i 1)) (aref a i))))
