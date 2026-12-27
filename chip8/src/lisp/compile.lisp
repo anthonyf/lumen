@@ -590,6 +590,7 @@ this machine."
               (*fills* (make-hash-table :test #'eq))
               (*needs* (make-hash-table :test #'eq))
               (*assigns* (make-hash-table :test #'eq))
+              (*moves* (make-hash-table :test #'eq))
               (*waits* (make-hash-table :test #'eq))
               (*moved-by* (make-hash-table :test #'eq))
               (*calls-made* '()))

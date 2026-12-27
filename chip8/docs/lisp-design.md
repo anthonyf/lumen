@@ -2540,8 +2540,32 @@ These were settled in the building, and none has been agreed:
   way that goes round, when it is taken to leave it moved. Functions
   that end by calling each other leave moved what any of them does,
   and what they fill is not always known: it can depend on which of
-  them is called first. A label of a `tagbody` that is only come to from below it
-  is not looked at yet: see the roadmap.
+  them is called first.
+- **A variable moved in a loop has to be filled before it is read
+  again.** It holds nothing the next time round. That is refused where
+  something reads the variable, once the loop has gone round, before
+  anything new is put in it: at the top of the loop, after the loop,
+  or in a function that is called. A loop that fills the variable at
+  the top and moves it after is taken. Moving the variable again,
+  pushing on it, popping it and testing whether it is empty all read
+  it: a loop that fills the variable only when it finds it empty is
+  refused, since the variable would be empty every time, where Common
+  Lisp still has the list. It is worked out by the order things are
+  written in and not by what numbers are, so a variable filled on one
+  side of an `if` is not known to be filled. A label that is only come
+  to from below it, as the body of a loop that is entered at its test,
+  is taken as a loop is: whatever is moved where the jump back is made
+  may be empty there, and no global variable is known to have been
+  filled. A `go` that comes back to a label by a way that does not
+  pass the label, as a `tagbody` written by hand can, brings what it
+  has with it: a variable that may be empty where the `go` is may be
+  empty after the label, and unless the variable is one that is moved
+  at or after the label, and so watched there, the `go` is refused,
+  whatever follows the label. A global variable that such a `go`
+  brings with nothing put in it counts as one the function uses. A
+  loop that the program
+  never comes to, as one after a `return-from`, is checked as if it
+  did.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.

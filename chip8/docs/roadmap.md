@@ -51,18 +51,44 @@ itself only where that is a jump. What is left:
   calling each other are not always known to fill what they do; and a
   function that ends by calling itself, and moves the variable before
   it does, is taken to leave it moved though it fills it on every way
-  out; and a
-  variable that is moved in a loop has to be filled again before the
-  loop goes round, by a call as by `(move x)`, though it be filled at
-  the top of the loop before anything reads it.
-- **A label of a `tagbody` that is only come to from below it.** What
-  follows a label that nothing falls into, and that no `go` before it
-  jumps to, is taken for what the program never comes to, though a
-  `go` after it comes back to it. Nothing there is checked: a variable
-  moved there is read after as NIL, and the compiler stops with an
-  error of its own if a variable was moved before. The loops of the
-  language all test at the top, so it takes a `tagbody` written by
-  hand.
+  out.
+- **A variable moved in a loop. Done.** It had to be given something new
+  before the loop went round, though it was filled at the top of the
+  loop before anything read it. Now it is refused only if something
+  reads it, once the loop has gone round, before it is filled: in the
+  loop, after it, or in a function called. It goes by the order things
+  are written in, so a variable filled on one side of an `if` is not
+  known to be filled.
+- **A label of a `tagbody` that is only come to from below it. Done.**
+  What follows a label that nothing falls into, and that no `go` before
+  it jumps to, was taken for what the program never comes to, though a
+  `go` after it comes back to it. Nothing there was checked: a variable
+  moved there was read after as NIL, and the compiler stopped with an
+  error of its own if a variable was moved before. It is checked now,
+  as the body of a loop is. Left: a loop the program never comes to,
+  as one after a `return-from`, is checked too, and refused for what
+  would be wrong in it.
+- **Loops refused that are right.** The check of a loop goes by where
+  things are written, and refuses some programs that Common Lisp runs
+  as they are meant:
+  - A variable of a `let` inside a loop, moved in a loop inside that,
+    where the `let` is left by a `return-from` or a `go` forward: the
+    outer loop is refused for a variable that is no longer there. The
+    marks of such a variable have to be dropped where the jump leaves
+    the `let`.
+  - A `go` back to a label that does not pass the label, in a
+    `tagbody` written by hand: the function counts as using each
+    global variable the `go` brings unfilled, whether or not anything
+    after the label reads it, and the `go` is refused for a variable
+    that may be empty even if the label fills it at once.
+  - A function that fills a global variable and then reads it in a
+    loop entered at its test, called after the variable was moved out
+    of.
+  - A loop the program never comes to.
+- **The time the check of loops takes.** A function with very many
+  loops, each moving a variable of its own, takes long to check: 240
+  of them take four seconds. No program that fits in a ROM is near
+  that.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.
