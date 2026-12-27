@@ -173,8 +173,8 @@ and after them can come keywords for the slots of CLASS."
       (let ((message (handler-case
                          ;; A form that holds itself can be written out,
                          ;; and has an end.
-                         ;; and is not broken over lines in the middle
-                         ;; of a sentence.
+                         ;; It is not broken over lines in the middle of
+                         ;; a sentence.
                          (let ((*print-circle* t) (*print-pretty* nil))
                            (apply #'format nil control
                                   (mapcar #'as-written (subseq arguments 0 cut))))
