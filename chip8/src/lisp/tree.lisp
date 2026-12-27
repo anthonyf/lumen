@@ -42,6 +42,8 @@
                                               ; each variable an ASM names
   (obliged '())                               ; (node form definition place):
                                               ; see OBLIGE
+  (tested '())                                ; (test NVAR NVAR): see
+                                              ; SETTLE-TESTED
   (kept '())                                  ; (FN form definition place):
                                               ; each function kept as a value
   (read-first '())                            ; (binding VAR VAR nodes): see

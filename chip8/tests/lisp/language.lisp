@@ -470,6 +470,30 @@
         (when h (setq r 1))
         (if (> (inc 300) 300) r 0))))
    1)
+  ("an AND of two numbers is a number, since a number is never NIL"
+   ((defun f (a b) (+ 1 (and a b)))
+    (defun main () (f 3 7)))
+   8)
+  ("a WHEN whose test is a number, and an AND within an AND"
+   ((defun f (a b c) (+ (when a b) (and (and a b) c)))
+    (defun main () (f 0 7 9)))
+   16)
+  ("a COND whose test is a number written out, and an AND of a number of 16 bits"
+   ((defun main ()
+      (let ((x 5) (a 1) (s 300))
+        (+ (cond (1 x)) (if (> (+ 1 (and a s)) 300) 1 0)))))
+   6)
+  ("an AND whose first part is NIL as the program runs gives NIL"
+   ((defun g (c) (when (> c 0) c))
+    (defun main ()
+      (+ (let ((r (and (g 0) 5))) (if r 1 2))
+         (* 10 (let ((r (and (g 1) 5))) (if r 1 2))))))
+   12)
+  ("an arm that may be NIL, of an IF whose test is a number, is never come to"
+   ((defun g (c) (when (> c 0) c))
+    (defun f (a b) (+ 1 (if a b (g 0))))
+    (defun main () (f 3 6)))
+   7)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()
@@ -549,6 +573,19 @@
     (defun main ()
       (let ((d (mb 2)) (y 3)) (if (or d (> y 0)) 1 2))))
    xo-lisp:type-mismatch)
+  ("an AND whose first part may be NIL, used as a number"
+   ((defun f (a b) (+ 1 (and a b)))
+    (defun g (c) (when (> c 0) c))
+    (defun main () (f (g 1) 7)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("an AND whose first part is a test, used as a number"
+   ((defun f (a b) (+ 1 (and (> a 1) b)))
+    (defun main () (f 3 7)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
+  ("an AND of a variable that a SETQ gives NIL further down, used as a number"
+   ((defun main ()
+      (let ((a 1) (r 0)) (setq r (+ 1 (and a 5))) (setq a nil) r)))
+   xo-lisp:type-mismatch nil "it may be NIL here")
   ("a number or NIL given to what goes into an instruction"
    ((defun main ()
       (let ((d nil))
