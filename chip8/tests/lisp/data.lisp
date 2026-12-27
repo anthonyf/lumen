@@ -179,3 +179,100 @@
    ((defun xo-lisp/tests/own::pop (n) (declare (type (unsigned-byte 8) n)) (+ n 10))
     (defun main () (funcall #'xo-lisp/tests/own::pop 1)))
    11))
+
+;;; --- An index outside its array -------------------------------------------
+
+(defun stops-outside-p (forms index)
+  "Whether the program FORMS stops itself at INDEX, outside an array."
+  (handler-case (progn (run-program forms) (values nil "It ran to its end."))
+    (index-outside-array (stopped)
+      (values (eql index (stopped-index stopped))
+              (format nil "It stopped at ~D." (stopped-index stopped))))))
+
+(defmacro define-stop-tests (&body tests)
+  "Each of TESTS is (name program index): the program stops itself at
+INDEX, which is outside an array."
+  `(progn
+     ,@(loop for (name program index) in tests
+             collect `(define-test ,name (stops-outside-p ',program ,index)))))
+
+(define-stop-tests
+  ("reading one past the end of an array stops the program"
+   ((defun f (i) (let ((a (make-array 3))) (aref a i)))
+    (defun main () (f 3)))
+   3)
+  ("reading far past the end stops it"
+   ((defun f (i) (let ((a (make-array 3))) (aref a i)))
+    (defun main () (f 200)))
+   200)
+  ("writing one past the end stops it, and nothing is written"
+   ((defun f (i) (let ((a (make-array 3))) (setf (aref a i) 9) 1))
+    (defun main () (f 3)))
+   3)
+  ("an index of 16 bits past a small array"
+   ((defun f (i) (declare (type (unsigned-byte 16) i))
+      (let ((a (make-array 3))) (aref a i)))
+    (defun main () (+ (f 2) (f 258))))
+   258)
+  ("an index of 16 bits one past an array of 300"
+   ((defun f (i) (declare (type (unsigned-byte 16) i))
+      (let ((a (make-array 300))) (aref a i)))
+    (defun main () (f 300)))
+   300)
+  ("an index whose high byte alone is past an array of 300"
+   ((defun f (i) (declare (type (unsigned-byte 16) i))
+      (let ((a (make-array 300))) (aref a i)))
+    (defun main () (f 600)))
+   600)
+  ("an index of 256 into an array of 256"
+   ((defun f (i) (declare (type (unsigned-byte 16) i))
+      (let ((a (make-array 256))) (aref a i)))
+    (defun main () (f 256)))
+   256)
+  ("an index past an array of numbers of 16 bits"
+   ((defun f (i) (let ((a (make-array 3 :initial-element 1000))) (aref a i)))
+    (defun main () (f 3)))
+   3)
+  ("an index worked out, in an INCF of an element"
+   ((defun f (i) (let ((a (make-array 4))) (incf (aref a (* i 2))) (aref a 0)))
+    (defun main () (f 2)))
+   4))
+
+(define-run-tests
+  ("the last element of an array, by an index worked out"
+   ((defun f (i) (let ((a (make-array 3))) (setf (aref a i) 9) (+ (aref a i) (aref a 0))))
+    (defun main () (f 2)))
+   9)
+  ("every element of an array of 300, by an index of 16 bits"
+   ((defun f (i) (declare (type (unsigned-byte 16) i))
+      (let ((a (make-array 300))) (setf (aref a i) 4) (aref a i)))
+    (defun main () (+ (f 299) (f 0) (f 255) (f 256) (f 200) (f 44))))
+   24)
+  ("an index of 8 bits into an array of 300 needs no check"
+   ((defun f (i) (let ((a (make-array 300))) (setf (aref a i) 4) (aref a i)))
+    (defun main () (f 255)))
+   4)
+  ("the array is as it was when an index past it is not come to"
+   ((defun f (i) (let ((a (make-array 3))) (if (< i 3) (aref a i) 7)))
+    (defun main () (f 5)))
+   7))
+
+(define-refusal-tests
+  ("an index known when compiled that is one past the end"
+   ((defun main () (let ((a (make-array 3))) (aref a 3))))
+   xo-lisp:out-of-bounds nil "numbered from 0 to 2")
+  ("a write at an index known when compiled that is past the end"
+   ((defun main () (let ((a (make-array 3))) (setf (aref a 7) 1) 0)))
+   xo-lisp:out-of-bounds)
+  ("an index past the end that a variable stands for"
+   ((defun main () (let ((a (make-array 1)) (i 1)) (aref a i))))
+   xo-lisp:out-of-bounds nil "which has 1 element, numbered from 0."))
+
+(define-test "a program that runs out of memory says so, and not an index"
+  (handler-case
+      (progn (run-program '((defvar *all* nil)
+                            (defun main ()
+                              (let ((a (make-array 3)))
+                                (loop (push (aref a (random 3)) *all*))))))
+             (values nil "It ended."))
+    (out-of-memory () t)))
