@@ -23,6 +23,10 @@ signalled.")
       (handler-case (funcall function)
         (xo-lisp-error (condition)
           (push condition *refusals*)
+          ;; Too much put in place is counted over the whole program, and
+          ;; the rest of the program is not looked at: it would be
+          ;; refused for the same.
+          (when (too-much-expanded-p) (throw 'stop-compiling nil))
           nil))
       (funcall function)))
 
@@ -60,6 +64,18 @@ kept, and NIL is the value."
                  "Only definitions can be written outside a function, and ~A ~
                   is not one." head)))))
 
+(defun compile-own (lambda-form form)
+  "The function that LAMBDA-FORM is, which is Common Lisp that the program
+wrote, in the DEFMACRO or DEFTYPE that is FORM. What can't be read as
+Common Lisp is refused, and not left to stop the compiler."
+  (handler-case (handler-bind ((warning #'muffle-warning))
+                  (let ((*error-output* (make-broadcast-stream)))
+                    (compile nil lambda-form)))
+    (error (condition)
+      (refuse 'malformed-form form
+              "This ~A can't be read as the Common Lisp it is written in: ~A"
+              (first form) condition))))
+
 (define-definer "DEFUN" (form library-p)
   (define-function form library-p))
 
@@ -69,9 +85,10 @@ kept, and NIL is the value."
     (remhash name (program-readers *program*))
     (setf (gethash name (program-macros *program*))
           (let ((whole (gensym "FORM")))
-            (compile nil `(lambda (,whole)
+            (compile-own `(lambda (,whole)
                             (destructuring-bind ,lambda-list (rest ,whole)
-                              ,@body)))))))
+                              ,@body))
+                         form)))))
 
 (defun define-variable (form)
   (with-parts (name &optional init documentation) ((rest form) form)
@@ -100,12 +117,15 @@ kept, and NIL is the value."
   (with-parts (name lambda-list &rest body) ((rest form) form)
     (setf (gethash name (program-types *program*))
           (let ((arguments (gensym "ARGUMENTS")))
-            (compile nil `(lambda (,arguments)
+            (compile-own `(lambda (,arguments)
                             (destructuring-bind ,lambda-list ,arguments
-                              ,@body)))))))
+                              ,@body))
+                         form)))))
 
 (define-definer ("DECLAIM" :kind :whole) (form library-p)
   (dolist (declaration (rest form))
+    (unless (and (consp declaration) (proper-list-p declaration))
+      (refuse 'malformed-form form "~S is not a declaration." declaration))
     (cond ((named-p (first declaration) "INLINE")
            (dolist (name (rest declaration))
              (let ((fn (gethash name (program-functions *program*))))
@@ -124,30 +144,97 @@ kept, and NIL is the value."
           (t (refuse 'malformed-form form "There is no declaration ~A."
                      (first declaration))))))
 
+(defparameter *constant-functions*
+  '(+ - * / floor ceiling truncate round mod rem ash logand logior logxor
+    lognot logandc1 logandc2 min max 1+ 1- abs signum expt gcd lcm isqrt
+    integer-length logcount)
+  "What the form of a constant can be written with: the arithmetic of
+Common Lisp, by name. Nothing else is run when a program is compiled.")
+
+(defun constant-sized-p (number)
+  "Whether NUMBER is one that a constant may be worked out through: of no
+more than 128 bits, above and below the line if it is a fraction."
+  (typecase number
+    (integer (< (abs number) (expt 2 128)))
+    (ratio (and (< (abs (numerator number)) (expt 2 128))
+                (< (denominator number) (expt 2 128))))
+    (float (and (= number number) (< (abs number) (expt 2 128))))))
+
 (defun constant-form-value (form whole)
-  "The number that FORM comes to, worked out here and now."
-  (labels ((substitute-constants (form)
-             (cond ((and (symbolp form) form
+  "The number that FORM comes to, worked out here and now. It is made of
+numbers, the constants before it, and the arithmetic of Common Lisp: a
+form of the program is not run as Common Lisp, which could do anything."
+  (labels ((no ()
+             (refuse 'not-constant whole
+                     "~S is not a number that is known when the program is compiled."
+                     form))
+           (too-big (form)
+             ;; A number that is too big is not written out again.
+             (refuse 'not-constant whole
+                     "~:[~S~;A number written here~*~] is more than a ~
+                      constant can be worked out through: nothing on the ~
+                      way may be past 128 bits, nor a shift up be of more ~
+                      than 64, nor a power of more than 64 either way."
+                     (realp form) form))
+           (one-step (function form arguments)
+             (let ((result (handler-case (apply function arguments)
+                             (error () (no)))))
+               (unless (realp result) (no))
+               (unless (constant-sized-p result) (too-big form))
+               result))
+           (value (form)
+             (cond ((realp form)
+                    (unless (constant-sized-p form) (too-big form))
+                    form)
+                   ((and (symbolp form) form
                          (known (program-constants *program*) form))
                     (let ((node (funcall (known (program-constants *program*) form)
                                          form)))
-                      (if (literal-p node) (literal-value node) form)))
-                   ((consp form) (mapcar #'substitute-constants form))
-                   (t form))))
-    (let ((value (handler-case (eval (substitute-constants form))
-                   (error () nil))))
-      (unless (integerp value)
+                      (if (literal-p node) (literal-value node) (no))))
+                   ((and (consp form) (proper-list-p form) (symbolp (first form)))
+                    (let ((function (find (symbol-name (first form))
+                                          *constant-functions*
+                                          :key #'symbol-name :test #'string=))
+                          (arguments '()))
+                      (unless function
+                        (refuse 'not-constant whole
+                                "~S can't be used to work out a constant: ~
+                                 only the arithmetic of Common Lisp can, ~
+                                 which is ~{~(~A~)~^ ~}."
+                                (first form) *constant-functions*))
+                      (setf arguments (mapcar #'value (rest form)))
+                      ;; A shift up, or a power either way, by a number of
+                      ;; any size would make a number of any size.
+                      (when (member function '(ash expt))
+                        (unless (and (= 2 (length arguments))
+                                     (integerp (second arguments)))
+                          (no))
+                        (unless (if (eq function 'ash)
+                                    (<= (second arguments) 64)
+                                    (<= -64 (second arguments) 64))
+                          (too-big form)))
+                      ;; More than two are taken two at a time, so that
+                      ;; what they come to on the way is looked at too.
+                      (if (and (cddr arguments)
+                               (member function '(+ - * / min max gcd lcm
+                                                  logand logior logxor)))
+                          (reduce (lambda (so-far next)
+                                    (one-step function form (list so-far next)))
+                                  arguments)
+                          (one-step function form arguments))))
+                   (t (no)))))
+    (let ((result (value form)))
+      (unless (integerp result)
         (refuse 'not-constant whole
-                "~S is not a number that is known when the program is compiled."
-                form))
-      value)))
+                "~S comes to ~A, and a constant is a whole number."
+                form result))
+      result)))
 
 (defun define-function (form library-p)
   (unless (>= (length form) 3)
     (refuse 'malformed-form form "DEFUN takes a name, parameters and a body."))
   (with-parts (name lambda-list &rest body) ((rest form) form)
-    (unless (or (and name (symbolp name))
-                (and (consp name) (named-p (first name) "SETF") (symbolp (second name))))
+    (unless (or (and name (symbolp name)) (function-name-p name))
       (refuse 'malformed-form form "~S can't be the name of a function." name))
     (let* ((key (if (consp name) (list 'setf (second name)) name))
            (*definition* name))
@@ -364,6 +451,10 @@ been converted and checked."
     (let ((assembly (reverse *code*)))
       (multiple-value-bind (bytes labels) (assemble-forms assembly)
         (let ((end (cdr (assoc '%code-end labels))))
+          (when (> (+ chip8:+program-start+ (length bytes)) 65536)
+            (refuse 'too-big nil
+                    "The program is ~D bytes, and the machine has room for ~D."
+                    (length bytes) (- 65536 chip8:+program-start+)))
           (when (> end +code-end+)
             (refuse 'too-big nil
                     "The code is ~D bytes, and ~D is all that can be ~
@@ -388,12 +479,60 @@ it returns. Gives back a COMPILED. Signals XO-LISP-ERROR.
 With PARTIAL the program need not be whole: it is checked as far as it
 goes, and NIL comes back if there is no MAIN yet."
   (let ((*program* (make-program))
+        (*expanded* (list 0))
         (*stood-for* (make-hash-table :test #'eq))
         (*pending-inline* '())
         (*global-inits* '())
         (*code* '())
         (*used* '())
         (*definition* nil))
+    (unless (guarded (check-written forms main) t)
+      (return-from compile-program nil))
+    ;; A definition that can't be gone through is refused. The rest are
+    ;; not looked at then: they would be refused for what it defines,
+    ;; which is there.
+    (unless (every #'identity
+                   (mapcar (lambda (form) (guarded (check-definition form) t)) forms))
+      (return-from compile-program nil))
+    (setf main (string main))
+    ;; The catch is outside, since the refusal below can be the one that
+    ;; stops the compiling.
+    (catch 'stop-compiling
+      (handler-case (compile-written forms main partial)
+        ;; The compiler goes down into a form as deep as it is written.
+        (storage-condition ()
+          (guarded
+            (refuse 'malformed-form nil
+                    "Something in this program is nested too deep, or is too ~
+                     long, for the compiler to follow.")))))))
+
+(defun check-written (forms main)
+  "Refuse what can't be gone through: FORMS that are no list, a form that
+holds itself, and one too big to be a program for this machine."
+  (unless (typep main '(or string symbol character))
+    (refuse 'malformed-form nil "~S can't be the name of the function to begin in."
+            main))
+  (unless (handler-case (list-length forms) (error () nil))
+    (refuse 'malformed-form nil "A program is a list of definitions."))
+  t)
+
+(defun check-definition (form)
+  "Refuse FORM if it holds itself, or is too big to be of a program for
+this machine."
+  (unless (small-enough-p form)
+    ;; Where it is, and what it defines if that can be told, are said.
+    (let ((*place* (or (and *places* (gethash form *places*)) *place*))
+          (*definition* (and (consp form) (consp (cdr form))
+                             (symbolp (second form))
+                             (second form))))
+      (refuse 'malformed-form nil
+              "The definition that begins ~A holds itself, or is far too big ~
+               for a program."
+              (let ((*print-length* 4) (*print-level* 3) (*print-circle* t))
+                (prin1-to-string form))))))
+
+(defun compile-written (forms main partial)
+  (progn
     (define-all *library* :library t)
     (define-all forms)
     (let* ((functions (reverse (program-function-order *program*)))
@@ -476,7 +615,9 @@ goes, and NIL comes back if there is no MAIN yet."
   "Compile FORMS as COMPILE-PROGRAM does, but gather what is refused: one
 mistake stops one definition, and the rest are still looked at. Gives back
 the refusals, in the order they were found, and the COMPILED if there were
-none."
+none. A definition that can't be gone through at all, which holds itself
+or is nested too deep, or a program that puts too much in place, is
+refused and the rest of the program is not looked at."
   (let* ((*collecting* t)
          (*refusals* '())
          (compiled (compile-program forms :main main :partial partial)))
@@ -489,9 +630,18 @@ none."
   (with-open-file (stream path)
     (let ((*package* (find-package '#:xo-lisp-user))
           (*read-eval* nil))
-      (loop for form = (read stream nil stream)
-            until (eq form stream)
-            collect form))))
+      (handler-case (loop for form = (read stream nil stream)
+                          until (eq form stream)
+                          collect form)
+        ;; A bracket left open, a package that is not there, a number no
+        ;; float holds: what is wrong with the text, and not with the file.
+        ;; Whatever stops the reader, running out of stack on brackets
+        ;; without end among it.
+        ((or error storage-condition) (condition)
+          (refuse 'malformed-form nil "This can't be read: ~A"
+                  (if (typep condition 'end-of-file)
+                      "it ends inside a form, with a bracket left open."
+                      (remove #\Newline (princ-to-string condition)))))))))
 
 (defun compile-rom (path &key output (main "MAIN"))
   "Compile the program in the file at PATH, and write its ROM beside it, or
