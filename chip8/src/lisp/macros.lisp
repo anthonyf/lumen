@@ -187,6 +187,22 @@ written here that the key could be."
 (define-function-macro 1+ (n) `(+ ,n 1))
 (define-function-macro 1- (n) `(- ,n 1))
 (define-function-macro zerop (n) `(= ,n 0))
+
+;;; The bits of a number, as Common Lisp writes for them. With LOGAND it
+;;; is how a sum is asked to wrap: (ldb (byte 8 0) (+ a b)).
+(define-function-macro ldb (bytespec n)
+  (unless (and (proper-list-p bytespec) (= 3 (length bytespec))
+               (symbolp (first bytespec)) (string= "BYTE" (first bytespec))
+               (typep (second bytespec) '(integer 1 16))
+               (typep (third bytespec) '(integer 0 15)))
+    (refuse 'malformed-form bytespec
+            "LDB takes its bits as (byte size position), with numbers: a ~
+             size from 1 to 16 and a position from 0 to 15."))
+  (destructuring-bind (size position) (rest bytespec)
+    (let ((mask (1- (ash 1 size))))
+      (if (zerop position)
+          `(logand ,n ,mask)
+          `(logand (ash ,n ,(- position)) ,mask)))))
 (define-function-macro plusp (n) `(> ,n 0))
 (define-function-macro minusp (n) `(< ,n 0))
 (define-function-macro evenp (n) `(= 0 (logand ,n 1)))

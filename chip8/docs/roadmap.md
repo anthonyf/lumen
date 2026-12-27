@@ -15,7 +15,7 @@ it. No program can write over itself, read what was freed, or be left
 running as something its source doesn't say.
 
 Much of this holds already. What is freed can't be read again, which is
-what the ownership check is for. Arithmetic wraps within its type. The
+what the ownership check is for. Arithmetic that passes the end of its type stops the program. The
 stack of return addresses can't overflow, since a function may call
 itself only where that is a jump. What is left:
 
@@ -38,26 +38,20 @@ itself only where that is a jump. What is left:
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.
-- **A number that passes the end of its type. Open, and leaning to
-  stopping the program.** Arithmetic wraps today: 250 and 10 make 4 in
-  a byte, and 2 less 3 makes 255. Common Lisp gives 260 and -1, or
-  signals an error where the type is declared, so a program that wraps
-  does not give what its forms give there. A wrap is seldom meant.
-  Stopping the program, as an index outside its array does, would say
-  where the mistake is, at the cost of a test of the carry after each
-  sum, difference and product that the compiler can't see to be inside
-  its type. To settle: whether it stops; how a wrap that is meant is
-  written, as `(logand (+ a b) 255)`, `(mod (+ a b) 256)` or a form of
-  its own; what the timers, `random` and the library's own counting do;
-  and whether the check is left out where the range of the operands is
-  known, as it would be for an index.
+- **A number that passes the end of its type. Done.** A sum, a
+  difference, a product or a shift up that its type does not hold stops
+  the program, as an index outside its array does. A wrap that is meant
+  is written `(logand (+ a b) 255)` or `(ldb (byte 8 0) (+ a b))`, which
+  give the same in Common Lisp and cost nothing here. Left: leaving the
+  check out where the range of the operands is known, as it would be for
+  an index; `coerce` to a narrower type; and that each step has to fit
+  the type, where Common Lisp would carry a bigger number on to the next.
 - **`asm`.** A form in assembly can do anything, and is outside the aim: a
   program that has none is what the promise is made to.
 - **Tests** of each: `car` and `setf` of `car` of `nil`. Programs made at
   random, once there is a system that makes them, are the check on the
   whole: one that runs has to give what its forms give as Common Lisp,
-  taken as a number of the type the program gives, since arithmetic here
-  wraps and there it doesn't.
+  taken as a number of the type the program gives.
 
 ## Types that have others within them
 

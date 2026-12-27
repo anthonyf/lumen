@@ -210,8 +210,10 @@ else."
   (reference var)
   (assignment var (value :node))
   (conditional (test :node) (then :node) (else :node))
-  (binding (vars :vars) (body :node) block-p) ; LET: each VAR has its INIT.
-                                ; BLOCK-P if it was made of a BLOCK
+  (binding (vars :vars) (body :node) block-p held-p) ; LET: each VAR has its INIT.
+                                ; BLOCK-P if it was made of a BLOCK,
+                                ; HELD-P if it holds the arguments of
+                                ; the primitive that is its body
   (series (forms :nodes))       ; PROGN
   (tags (items :items))         ; TAGBODY: labels and nodes
   (jump label releases)         ; GO, after freeing what RELEASES own
