@@ -30,7 +30,7 @@ deep."
               "Macros, inline functions and types are put in place more ~
                than 200,000 times in this program, ~A the last of them: ~
                one makes more of itself each time, or the program is far ~
-               too big. Nothing after this is looked at."
+               too big. The rest of the program is not looked at."
               (if (consp form) (first form) form)))))
 
 (defun too-much-expanded-p ()
