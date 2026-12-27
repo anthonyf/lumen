@@ -1554,8 +1554,10 @@ wrap round to nought.
 ### Running out of memory
 
 That the heap will not reach the top of memory can't be ruled out when the
-program is compiled. It is the one thing in this design that can fail as a
-program runs. There is no stack in memory to run out, and the machine's own
+program is compiled. It is one of three things in this design that can
+fail as a program runs: an index outside its array and a division by
+nought are the others, and come after. There is no stack in memory to run
+out, and the machine's own
 stack of return addresses can't overflow: see "Return addresses".
 
 **Decided.** When it happens the program halts, and says so.
@@ -1574,7 +1576,8 @@ stack of return addresses can't overflow: see "Return addresses".
   size of the block that was wanted. The same routine is where a program
   stops for any other reason the language gives: see "An index outside
   its array". Why is left in `VB` and the number in `VD` and `VE`, for the
-  emulator and for a test to read.
+  emulator and for a test to read. A 2 is an index outside its array and
+  a 3 a division by nought.
 
 ### An index outside its array
 
@@ -1605,7 +1608,12 @@ that was to be divided. It used to give 0 for numbers of 8 bits and
 - **The check is in the routine that divides**, once for each width, and
   not at each division.
 - **A division by a number known to be nought when the program is
-  compiled is refused.**
+  compiled is refused**, where the compiler comes to it: one in a branch
+  that a test known when compiled leaves out is not looked at.
+- **It is made wherever it is written**, whether or not what it gives is
+  wanted, as reading an element of an array is.
+
+### Finding out why a program stopped
 
 **Decided.** To find out why:
 
@@ -1613,9 +1621,9 @@ that was to be divided. It used to give 0 for numbers of 8 bits and
   with the program as it was at that moment.
 - The compiler writes a map of the program: the address of every function
   and of every constant. With it, the return addresses on the machine's
-  stack say which function was allocating, and what called it.
+  stack say which function the program stopped in, and what called it.
 
-**Open.** The codes, and where on the screen they are drawn.
+**Open.** Where on the screen the codes are drawn.
 
 ## The machine functions
 
@@ -2196,15 +2204,19 @@ place:
   called did not see, and that gave another answer. What comes with the
   language has variables of its own, and is not held to this. What would
   lift it is on the roadmap, under "A global variable that is bound".
-- A `case` with a key that is not a number: a symbol, a keyword or a
-  character. In Common Lisp the keys are what is written, not worked
-  out, so such a clause is for that symbol and never for a number. Here
-  it used to be read as a variable and compared, which gave another
-  answer, and `:otherwise` was taken for `otherwise`. Symbols are not
-  values yet, so there is nothing such a key could be the same as, and
-  the clause is refused, since it is most often a mistake: the name of
-  a constant, which would not stand for its number in Common Lisp
-  either.
+- A `case` with a key that is not a whole number: a symbol, a keyword,
+  a character, or anything else that can be written. In Common Lisp the
+  keys are what is written, not worked out, so such a clause is for that
+  very thing and never for a number. Here a symbol used to be read as a
+  variable and compared, which gave another answer, and `:otherwise` was
+  taken for `otherwise`. It is refused, since it is most often a
+  mistake: the name of a constant, which would not stand for its number
+  in Common Lisp either. `(nil)` and `(t)` as keys, for a key that is a
+  number or NIL or is true or false, are right and are refused too:
+  they are not built, and `if` or `cond` does as well.
+- A clause of a `case` for whatever is left, `t` or `otherwise`, that is
+  not the last, and a clause of a `case` that is no list: Common Lisp
+  warns of each and goes on.
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured
