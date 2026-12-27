@@ -175,6 +175,7 @@ string before the forms is taken for documentation and dropped."
 NIL: that is looked at when the whole program has been converted."
   (when (number-type-p type)
     (setf (var-declared var) form)
+    (when (nvar-p (var-null var)) (setf (nvar-declared-p (var-null var)) t))
     (push (list var form *definition* *place*) (program-declared *program*)))
   (unify (with-own-widths type) (var-type var) form))
 
@@ -667,8 +668,14 @@ slots of DEFINER."
 where it is only tested, and may be one too; or :EFFECT, where it is not
 wanted."
   (let ((node (convert-form form context)))
-    (when (eq context :value) (oblige node form))
-    node))
+    (cond ((not (eq context :value)) node)
+          ;; What is known now to be a number or NIL, as a variable that
+          ;; is declared one is: it is the number, or the program stops.
+          ((maybe-type-p (node-type node))
+           (make-primitive :name "%NUMBER" :arguments (list node) :form form
+                           :type (second (prune (node-type node)))))
+          (t (oblige node form)
+             node))))
 
 (defun convert-form (form context)
   (cond ((and (consp form) (eq (first form) *held*))
@@ -1268,7 +1275,11 @@ that says."
 
 (defun null-p (null)
   "Whether NULL, as NULL-OF gives it, has turned out to say NIL may be."
-  (if (nvar-p null) (nvar-state null) null))
+  (if (nvar-p null)
+      ;; What is declared a number is one, whatever it is given: what it
+      ;; is given is looked at as the program runs.
+      (and (nvar-state null) (not (nvar-declared-p null)))
+      null))
 
 (defun oblige (node form)
   "What NODE gives is used as it is at FORM, and not tested or given to a
@@ -1298,6 +1309,7 @@ NIL if it never may."
            ;; which matters to a place that is tested: see SETTLE-FIRSTS.
            (when (and (nvar-p null) (first-of-list-p value))
              (push (list null type form) (program-firsts *program*)))
+           (when (and nil-p (nvar-p null)) (setf (nvar-nil-given-p null) t))
            (when (nvar-p null)
              (let ((from (if nil-p t (null-of value))))
                (cond ((eq from t) (may-be-nil null))
@@ -1320,8 +1332,13 @@ NIL if it never may."
     (series (and (series-forms node)
                  (first-of-list-p (first (last (series-forms node))))))))
 
-(defun flow-to (value var form)
-  (flow value (var-type var) (place-null var) form))
+(defun flow-to (value var form &key local)
+  "VALUE as it is given to VAR at FORM. LOCAL says that VAR is a variable
+of a LET, given what it starts as or a new value by SETQ."
+  (let ((null (place-null var)))
+    (when (and local (nvar-p null) (eq :local (var-kind var)))
+      (setf (nvar-local-p null) t))
+    (flow value (var-type var) null form)))
 
 ;;; A variable of the function's own that a test has found not to be NIL
 ;;; is read as the number it is, where the test has come out that way.
@@ -1343,12 +1360,14 @@ those found not to be NIL here."
     (cond ((and entry (narrowable-p (node-type node)))
            (let ((var (reference-var node))
                  (type (prune (node-type node))))
-             (push (list var (cdr entry) form *definition* *place*)
-                   (program-narrowed *program*))
-             (make-primitive :name "%VALUE" :arguments (list node) :form form
-                             :type (if (maybe-type-p type)
-                                       (second type)
-                                       (node-type node)))))
+             (let ((read (make-primitive :name "%VALUE" :arguments (list node)
+                                         :form form
+                                         :type (if (maybe-type-p type)
+                                                   (second type)
+                                                   (node-type node)))))
+               (push (list var (cdr entry) form *definition* *place* read)
+                     (program-narrowed *program*))
+               read)))
           (t node))))
 
 ;;; Which variables are not NIL where a test has come out true, and which
@@ -1565,7 +1584,7 @@ two bytes or NIL can't be held yet."
       (declare-variables declarations vars form)
       (dolist (var vars)
         (setf (var-init var)
-              (flow-to (var-init var) var (node-form (var-init var)))))
+              (flow-to (var-init var) var (node-form (var-init var)) :local t)))
       (let ((body (let ((*vars* (append (mapcar (lambda (var) (cons (var-name var) var))
                                                 (reverse vars))
                                         *vars*)))
@@ -1587,7 +1606,7 @@ gives."
         (var-given var))
   ;; It gives the number, where the variable is declared a number or NIL:
   ;; whether it may be NIL is for what is given to say.
-  (make-assignment :var var :value (flow-to value var form)
+  (make-assignment :var var :value (flow-to value var form :local t)
                    :form form
                    :type (if (maybe-type-p (var-type var))
                              (second (prune (var-type var)))

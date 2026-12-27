@@ -660,33 +660,16 @@ to OUTPUT. Gives back where the ROM is, and the COMPILED."
 
 ;;; --- A number or NIL, when the whole program has been converted -----------
 
-(defun refuse-narrowed ()
-  "Refuse each reading of a variable as a number, where a test found it
-not to be NIL, if that does not hold for good: the variable is given NIL,
-or what may be NIL, after what it starts as, or one it was known through
-is given anything."
-  (loop for (var through form definition place) in (reverse (program-narrowed *program*))
-        do (guarded
-            (let ((*definition* definition) (*place* place))
-              ;; Only of what has turned out a number or NIL: a list is
-              ;; NIL when it is empty, and is tested as it always was.
-              (when (and (number-or-nil-p (var-type var) (place-null var))
-                         (some #'null-p (var-given var)))
-                (refuse 'type-mismatch form
-                        "~A is given NIL, or what may be NIL, by a SETQ in ~
-                         this function, so a test doesn't make it a number: ~
-                         it may be NIL here. Keep what it holds in a ~
-                         variable of its own first: (let ((n ~:*~A)) (when ~
-                         n ...))."
-                        (var-name var)))
-              (dolist (other through)
-                (when (and (number-or-nil-p (var-type var) (place-null var))
-                           (var-given other))
-                  (refuse 'type-mismatch form
-                          "~A is known not to be NIL here only by what ~A ~
-                           started as, and ~:*~A is given a new value: it ~
-                           may be NIL here. Test ~2:*~A itself."
-                          (var-name var) (var-name other)))))))
+(defun check-narrowed ()
+  "Each reading of a variable as a number, where a test found it not to
+be NIL, is looked at again as the program runs if the test does not hold
+for good: the variable is given NIL, or what may be NIL, after what it
+starts as, or one it was known through is given anything."
+  (loop for (var through nil nil nil read) in (program-narrowed *program*)
+        do (when (and (number-or-nil-p (var-type var) (place-null var))
+                      (or (some #'null-p (var-given var))
+                          (some #'var-given through)))
+             (setf (primitive-name read) "%NUMBER")))
   (setf (program-narrowed *program*) '()))
 
 (defun refuse-declared ()
@@ -694,10 +677,12 @@ is given anything."
   (loop for (var form definition place) in (reverse (program-declared *program*))
         do (guarded
             (let ((*definition* definition) (*place* place))
-              (when (and (null-p (var-null var)) (number-type-p (var-type var)))
+              (when (and (nvar-p (var-null var))
+                         (nvar-nil-given-p (var-null var))
+                         (number-type-p (var-type var)))
                 (refuse 'type-mismatch form
-                        "~A is declared ~A, and is given NIL, or what may be ~
-                         NIL. Declare it (or null ~:*~A) if it is to hold NIL."
+                        "~A is declared ~A, and is given NIL. Declare it ~
+                         (or null ~:*~A) if it is to hold NIL."
                         (var-name var) (type-words (var-type var)))))))
   (setf (program-declared *program*) '()))
 
@@ -728,17 +713,13 @@ NIL."
   (or (maybe-type-p type)
       (and (null-p null) (number-type-p type))))
 
-(defun refuse-obliged ()
-  "Refuse each number or NIL that is used as a number."
-  (loop for (node form definition place) in (reverse (program-obliged *program*))
-        do (guarded
-            (let ((*definition* definition) (*place* place))
-              (when (number-or-nil-p (node-type node) (null-of node))
-                (refuse 'type-mismatch form
-                        "This is a number or NIL, and a number is wanted: it ~
-                         may be NIL here. Test it first, as in (when x ...) ~
-                         or (if x ... ...), and use it where it has been ~
-                         found not to be NIL.")))))
+(defun check-obliged ()
+  "Each number or NIL that is used as a number is looked at as the
+program runs, which stops if it is NIL: Common Lisp signals an error
+there."
+  (loop for (node) in (program-obliged *program*)
+        do (when (number-or-nil-p (node-type node) (null-of node))
+             (setf (gethash node (program-checked *program*)) t)))
   (setf (program-obliged *program*) '()))
 
 (defun refuse-kept ()
@@ -784,9 +765,20 @@ knows only its type."
     (setf (var-type var) (as-number-or-nil (var-type var) form))))
 
 (defun settle-node (node)
+  "NODE as SETTLE-NODE-1 leaves it, looked at as the program runs if it
+gives a number or NIL where a number is wanted."
+  (let ((settled (settle-node-1 node)))
+    (if (and (gethash node (program-checked *program*))
+             (maybe-type-p (node-type settled)))
+        (make-primitive :name "%NUMBER" :arguments (list settled)
+                        :type (second (node-type settled))
+                        :form (node-form node))
+        settled)))
+
+(defun settle-node-1 (node)
   "NODE with the type of a number or NIL wherever that is what it gives,
-and each of its variables with what it holds, and without the %FLOW and
-%VALUE in it that do nothing."
+and each of its variables with what it holds, and without the %FLOW,
+%VALUE and %NUMBER in it that do nothing."
   ;; A SETQ of a variable that holds a number or NIL, where what is given
   ;; is a number, gives that number.
   (when (and (assignment-p node)
@@ -797,14 +789,16 @@ and each of its variables with what it holds, and without the %FLOW and
     (let ((type (node-type node)))
       (map-children #'settle-node node)
       (setf (node-type node) (as-number-or-nil type (node-form node)))
-      (return-from settle-node
+      (return-from settle-node-1
         (make-primitive :name "%VALUE" :arguments (list node) :type type
                         :form (node-form node)))))
   (map-children #'settle-node node)
   (when (binding-p node)
     (dolist (var (binding-vars node)) (settle-var var (node-form node))))
   (let ((flow-p (and (primitive-p node) (string= "%FLOW" (primitive-name node))))
-        (value-p (and (primitive-p node) (string= "%VALUE" (primitive-name node)))))
+        (value-p (and (primitive-p node)
+                      (member (primitive-name node) '("%VALUE" "%NUMBER")
+                              :test #'string=))))
     (when (and (not value-p)
                (null-p (null-of node))
                (number-type-p (node-type node)))
@@ -813,7 +807,13 @@ and each of its variables with what it holds, and without the %FLOW and
            (let ((argument (first (primitive-arguments node))))
              (cond ((not (maybe-type-p (node-type node)))
                     ;; NIL given to a place that holds what NIL is one of.
-                    (cond ((not (nil-type-p (node-type argument))) argument)
+                    (cond ((maybe-type-p (node-type argument))
+                           ;; A number or NIL given to what is declared a
+                           ;; number: the number, or the program stops.
+                           (make-primitive :name "%NUMBER" :arguments (list argument)
+                                           :type (second (node-type argument))
+                                           :form (node-form node)))
+                          ((not (nil-type-p (node-type argument))) argument)
                           ;; NIL as the arm of an IF that gives a number,
                           ;; whose test is never false: it is never come
                           ;; to, and stands as nought. See SETTLE-TESTED.
@@ -854,24 +854,27 @@ may be another's test, so they are gone through until nothing changes."
     (setf (program-tested *program*) '())))
 
 (defun settle-firsts ()
-  "A variable given the first of a list of numbers, or what is popped from
-one, holds NIL if the list was empty: as Common Lisp has it. That is so of
-a variable that is tested, which is then a number or NIL. One that is
-never tested is a number, and the program stops if the list is empty.
-Only a number of 8 bits or NIL is held, so one of 16 is a number too."
-  (loop with declared = (loop for (var) in (program-declared *program*)
-                              when (number-type-p (var-type var))
-                                collect (var-null var))
-        for (null type) in (program-firsts *program*)
-        do (when (and (nvar-tested-p null)
-                      ;; What is declared a number is one: it is given
-                      ;; the first of a list as a number, or the program
-                      ;; stops.
-                      (not (member null declared))
-                      (let ((type (prune type)))
-                        (and (number-type-p type)
-                             (= 1 (type-size (resolve type))))))
-             (may-be-nil null)))
+  "A place given the first of a list of numbers, or what is popped from
+one, holds NIL if the list was empty: as Common Lisp has it. A variable of
+a LET holds a number or NIL then, and is looked at where it is used as a
+number, as the program runs. A parameter does if it is tested. Anything
+else is a number, and the program stops where it is given the first of an
+empty list: what a function or an IF gives, a number of 16 bits, a
+variable that is declared a number, and one that a LAMBDA that is kept
+uses or an ASM names, which take only numbers so far."
+  (let ((numbers (append (loop for (var) in (program-asm-vars *program*)
+                               collect (var-null var))
+                         (loop for closure in (program-closures *program*)
+                               append (loop for captured in (closure-captures closure)
+                                            collect (var-null (captured-var captured)))))))
+    (loop for (null type) in (program-firsts *program*)
+          do (when (and (or (nvar-local-p null) (nvar-tested-p null))
+                        (not (nvar-declared-p null))
+                        (not (member null numbers))
+                        (let ((type (prune type)))
+                          (and (number-type-p type)
+                               (= 1 (type-size (resolve type))))))
+               (may-be-nil null))))
   (setf (program-firsts *program*) '()))
 
 (defun settle-numbers-or-nil (fns)
@@ -880,9 +883,9 @@ and make each place that holds a number or NIL one of that type."
   (settle-firsts)
   (settle-tested)
   (refuse-declared)
-  (refuse-narrowed)
+  (check-narrowed)
   (refuse-asm)
-  (refuse-obliged)
+  (check-obliged)
   (refuse-kept)
   (dolist (var (program-global-order *program*))
     (guarded (let ((*definition* (var-name var))) (settle-var var (var-name var)))))
