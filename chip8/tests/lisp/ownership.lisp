@@ -1193,3 +1193,59 @@
         (dotimes (i rounds) (setq xs (list 3 4)) (setq s (keep (move xs))))
         s)))
    3))
+
+(define-test "a mistake in a function called does not hide the mistakes of what calls it"
+  (let ((refusals (xo-lisp:check-program
+                   '((defun f (n) (let ((xs (list 1 2)) (k nil)) (setq k (move xs)) (+ n (car xs))))
+                     (defun g (n) (let ((ys (list 1 2)) (k nil)) (setq k (move ys)) (+ n (car ys))))
+                     (defun main ()
+                       (let ((zs (list 1 2)) (k nil))
+                         (+ (f 1) (g 1)) (setq k (move zs)) (car zs)))))))
+    (values (= 3 (length refusals))
+            (format nil "~D mistakes were found, and there are 3." (length refusals)))))
+
+(define-test "a form in a message of what was moved is not broken over lines"
+  (handler-case
+      (progn (xo-lisp:compile-program
+              '((defvar *g* nil) (defvar *k* nil)
+                (defun show () (car *g*))
+                (defun main () (setq *g* (list 3 4)) (setq *k* (move *g*)) (show)))
+              :main "MAIN")
+             (values nil "It was compiled."))
+    (xo-lisp:used-after-move (condition)
+      (let ((text (princ-to-string condition)))
+        ;; The form is written out, and the sentence goes on after it.
+        (values (and (search "*G*). Call SHOW before that" text) t) text)))))
+
+(define-refusal-tests
+  ("a list read after a loop it is moved in, by a function it is given to"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun len (xs) (length xs))
+    (defun main ()
+      (let ((g (list 1)))
+        (dotimes (i 2) (setq g (list i)) (keep (move g)))
+        (len g))))
+   xo-lisp:used-after-move g "it would hold nothing where it is used at (")
+  ("a list moved before a loop that is entered from below, and moved in it"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs (list 1 2)) (ys (list 3)) (i 0) (s 0))
+        (dotimes (j 2) (setq s (+ s (keep (move ys)))))
+        (tagbody (go b)
+         a (setq s (+ s 1))
+         b (setq s (+ s (keep (move xs))))
+           (when (< i 3) (setq i (+ i 1)) (go a)))
+        s)))
+   xo-lisp:used-after-move ys))
+
+(define-leak-tests
+  ("a list filled and moved after a label that is only come to from below, each time round"
+   ((defun keep (xs) (declare (owned xs)) (car xs))
+    (defun main ()
+      (let ((xs nil) (i 0) (s 0))
+        (declare (type (list (unsigned-byte 8)) xs))
+        (tagbody (go test)
+         body (setq xs (list 3 9 9)) (setq s (keep (move xs)))
+         test (when (< i rounds) (setq i (+ i 1)) (go body)))
+        s)))
+   3))

@@ -46,12 +46,23 @@ itself only where that is a jump. What is left:
   refused before; and what such a call put in the variable was never
   freed when the caller gave it something new, which it is now. Left:
   it is worked out for whole functions, so a function that fills the
-  variable on only one way through it is not known to have.
+  variable on only one way through it is not known to have, though it
+  read the variable only on that way; and functions that end by
+  calling each other are not known to fill anything.
 - **A variable moved in a loop. Done.** It had to be given something new
   before the loop went round, though it was filled at the top of the
   loop before anything read it. Now it is refused only if something
   reads it, once the loop has gone round, before it is filled: in the
-  loop, after it, or in a function called.
+  loop, after it, or in a function called. It goes by the order things
+  are written in, so a variable filled on one side of an `if` is not
+  known to be filled.
+- **A label of a `tagbody` that is only come to from below it. Done.**
+  What follows a label that nothing falls into, and that no `go` before
+  it jumps to, was taken for what the program never comes to, though a
+  `go` after it comes back to it. Nothing there was checked: a variable
+  moved there was read after as NIL, and the compiler stopped with an
+  error of its own if a variable was moved before. It is checked now,
+  as the body of a loop is.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.

@@ -2524,7 +2524,7 @@ These were settled in the building, and none has been agreed:
   refused as reading it after `(move *g*)` is, until something new is
   put in it. A function that reads a global variable before putting
   anything in it, itself or in something it calls, can't be called
-  while the variable is moved. So a variable that was moved is never
+  while the variable is moved. So a variable that was moved is not
   read, by the function that moved it or by any other, and a program
   gives what it gives as Common Lisp, where `(move x)` is only `x`. A
   function that puts something in a global variable on every way
@@ -2535,15 +2535,25 @@ These were settled in the building, and none has been agreed:
   it needs nothing of its caller. A function kept as a value counts as
   every function it might be. A function that ends by calling itself
   can't have moved a global variable that it reads the next time
-  round, as a loop can't.
+  round, as a loop can't; it fills what it fills on every way through
+  it that ends without that call. Functions that end by calling each
+  other leave moved what any of them does, and are not known to fill
+  anything.
 - **A variable moved in a loop has to be filled before it is read
   again.** It holds nothing the next time round. That is refused where
   something reads the variable, once the loop has gone round, before
   anything new is put in it: at the top of the loop, after the loop,
   or in a function that is called. A loop that fills the variable at
-  the top and moves it after is taken. It is worked out by the order
-  things are written in and not by what numbers are, so a variable
-  filled on one side of an `if` is not known to be filled.
+  the top and moves it after is taken. Moving the variable again,
+  pushing on it, popping it and testing whether it is empty all read
+  it: a loop that fills the variable only when it finds it empty is
+  refused, since the variable would be empty every time, where Common
+  Lisp still has the list. It is worked out by the order things are
+  written in and not by what numbers are, so a variable filled on one
+  side of an `if` is not known to be filled. A label that is only come
+  to from below it, as the body of a loop that is entered at its test,
+  is taken as a loop is: whatever is moved where the jump back is made
+  may be empty there.
 - **Nothing an argument borrows from may be changed by a later argument of
   the same call**, nor what a variable of a LET borrows by the value of a
   later variable of that LET.

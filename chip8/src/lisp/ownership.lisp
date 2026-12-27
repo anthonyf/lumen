@@ -51,6 +51,9 @@ them.")
 (defvar *assigns* nil
   "FN -> the global variables that it, or something it calls, may put
 something in.")
+(defvar *moves* nil
+  "FN -> the global variables that it, or something it calls, moves out
+of.")
 (defvar *waits* nil
   "FN -> the functions still being checked that what is noted of FN waits
 on: FN ends by calling them, or by calling what does.")
@@ -512,15 +515,17 @@ from at once has the root :DEAD: it would be gone before the borrow."
       (when (and mark (listp *moved*) (assoc mark *moved*))
         (pushnew var (gethash *fn* *needs*))))
     ;; Nor since the loop last came round.
-    (when (and *round-marks* (listp *moved*))
+    (when (listp *moved*)
       (dolist (mark (gethash var *round-marks*))
         (when (assoc mark *moved*)
-          (push (cons mark form) *round-reads*))))))
+          ;; A name alone says little of where it is read.
+          (push (cons mark (if (or (consp form) (null *within*)) form *within*))
+                *round-reads*))))))
 
 (defun unmark (var)
   (when (listp *moved*)
     (let ((mark (entry-mark var))
-          (rounds (and *round-marks* (gethash var *round-marks*))))
+          (rounds (gethash var *round-marks*)))
       (setf *moved* (remove-if (lambda (entry)
                                  (or (eq (car entry) var)
                                      (and mark (eq (car entry) mark))
@@ -973,7 +978,14 @@ given only by putting the other arguments in it."
                                     ;; is certain.
                                     (setf *surely* '())
                                     (when (come-back-to-p item node)
-                                      (mark-round item))
+                                      ;; Nothing falls into it and nothing
+                                      ;; before it jumps to it, but what
+                                      ;; follows is come to from below:
+                                      ;; whatever is moved where that jump
+                                      ;; is made may be empty here.
+                                      (let ((dead (eq *moved* :dead)))
+                                        (when dead (setf *moved* '()))
+                                        (mark-round item node dead)))
                                     (setf (gethash item *label-states*)
                                           (list :seen *moved*))
                                     item))))
@@ -1099,17 +1111,34 @@ given only by putting the other arguments in it."
     (some (lambda (item) (and (node-p item) (jumps-p item)))
           (member label (tags-items tags)))))
 
-(defun mark-round (label)
+(defun moved-after (label tags)
+  "The variables that something at or after LABEL in TAGS may move: those
+it moves itself, and the global variables that a function it calls may."
+  (let ((found '()))
+    (labels ((look (node)
+               (typecase node
+                 (moved (pushnew (moved-var node) found))
+                 (call (dolist (var (and *moves* (gethash (call-fn node) *moves*)))
+                         (pushnew var found))))
+               (map-children (lambda (child) (look child) child) node)))
+      (dolist (item (member label (tags-items tags)))
+        (when (node-p item) (look item))))
+    found))
+
+(defun mark-round (label tags &optional all)
   "Put in *MOVED* a mark for each variable that could be moved before the
-program comes back to LABEL."
-  (when (and *round-marks* (listp *moved*))
-    (dolist (var (append (loop for entry in *scope*
-                               when (eq (first entry) :owner) collect (second entry))
-                         (remove-if-not #'entry-mark
-                                        (program-global-order *program*))))
-      (let ((mark (list :round label var)))
-        (push mark (gethash var *round-marks*))
-        (push (list mark) *moved*)))))
+program comes back to LABEL: every variable if ALL, since what was moved
+before the program first came here is not known then."
+  (when (listp *moved*)
+    (let ((moved (and (not all) (moved-after label tags))))
+      (dolist (var (append (loop for entry in *scope*
+                                 when (eq (first entry) :owner) collect (second entry))
+                           (remove-if-not #'entry-mark
+                                          (program-global-order *program*))))
+        (when (or all (member var moved))
+          (let ((mark (list :round label var)))
+            (push mark (gethash var *round-marks*))
+            (push (list mark) *moved*)))))))
 
 (defun settle-rounds ()
   "The function has been gone through. Gives mark -> the entry of *MOVED*
@@ -1167,54 +1196,73 @@ puts one with what was moved where a call was made."
 
 (defun note-assigns (fns)
   "Note, of each of FNS, the global variables that it or something it calls
-may put something in."
+may put something in, and those it may move out of."
   (dolist (fn fns)
     (when (fn-body fn)
       (labels ((look (node)
                  (when (and (assignment-p node) (entry-mark (assignment-var node)))
                    (pushnew (assignment-var node) (gethash fn *assigns*)))
+                 (when (and (moved-p node) (entry-mark (moved-var node)))
+                   (pushnew (moved-var node) (gethash fn *moves*)))
                  (map-children (lambda (child) (look child) child) node)))
         (look (fn-body fn)))))
-  (loop while (let ((grown nil))
-                (dolist (fn fns grown)
-                  (when (fn-body fn)
-                    (dolist (called (raw-calls (fn-body fn)))
-                      (dolist (var (gethash called *assigns*))
-                        (unless (member var (gethash fn *assigns*))
-                          (push var (gethash fn *assigns*))
-                          (setf grown t)))))))))
+  (dolist (table (list *assigns* *moves*))
+    (loop while (let ((grown nil))
+                  (dolist (fn fns grown)
+                    (when (fn-body fn)
+                      (dolist (called (raw-calls (fn-body fn)))
+                        (dolist (var (gethash called table))
+                          (unless (member var (gethash fn table))
+                            (push var (gethash fn table))
+                            (setf grown t))))))))))
 
 (defun note-call (called form)
   "CALLED is called here, its arguments worked out. Do to the state what
 is noted of it: what it may leave moved is moved, and what it fills holds
 something."
   (when (and *entries* (listp *moved*))
-    (multiple-value-bind (kind found) (gethash called *fn-kinds*)
-      (cond ((or (null (fn-body called)) (member called *unchecked*)))
-            ((not found) (check-ownership called))
-            ;; It is still being checked: this function ends by calling it,
-            ;; or it could be entered while it waits. What it leaves is not
-            ;; known yet, and is put with this function's when it is.
-            ((eq kind :working) (pushnew called (gethash *fn* *waits*)))))
-    (dolist (other (gethash called *waits*))
-      (pushnew other (gethash *fn* *waits*)))
-    (let ((call (list *fn* called
-                      (remove-if #'mark-p *moved*)
-                      (loop for entry in *moved*
-                            when (and (mark-p entry) (eq :entry (first (car entry))))
-                              collect (second (car entry)))
-                      form *definition* *place*
-                      (round-marks-here))))
-      (push call *calls-made*)
-      (when (eighth call) (push call *round-calls*)))
-    ;; Whether one it may put something in is still empty is not known.
-    (setf *surely* (set-difference *surely* (gethash called *assigns*)))
-    (mapc #'unmark (gethash called *fills*))
-    (dolist (var (gethash called *leaves*))
-      (unless (assoc var *moved*)
-        (let ((entry (cons var form)))
-          (setf (gethash entry *moved-by*) called)
-          (push entry *moved*))))))
+    (let ((working nil))
+      (multiple-value-bind (kind found) (gethash called *fn-kinds*)
+        (cond ((or (null (fn-body called)) (member called *unchecked*)))
+              ;; A mistake in it is its own, and not one of this function.
+              ((not found) (call-guarded (lambda () (check-ownership called))))
+              ;; It is still being checked: this function ends by calling
+              ;; it, or it could be entered while it waits. What it leaves
+              ;; is not known yet, and is put with this function's when it
+              ;; is.
+              ((eq kind :working)
+               (setf working t)
+               (pushnew called (gethash *fn* *waits*)))))
+      (dolist (other (gethash called *waits*))
+        (pushnew other (gethash *fn* *waits*)))
+      (let ((call (list *fn* called
+                        (remove-if #'mark-p *moved*)
+                        (loop for entry in *moved*
+                              when (and (mark-p entry) (eq :entry (first (car entry))))
+                                collect (second (car entry)))
+                        form *definition* *place*
+                        (round-marks-here))))
+        (push call *calls-made*)
+        (when (eighth call) (push call *round-calls*)))
+      ;; Whether one it may put something in is still empty is not known.
+      (setf *surely* (set-difference *surely* (gethash called *assigns*)))
+      (cond (working
+             ;; This is the last thing the function does, and CALLED is gone
+             ;; through again from its start: what it fills is what it
+             ;; fills on the ways through it that end without this call.
+             ;; So nothing is taken from them here.
+             (setf *moved* (remove-if (lambda (entry)
+                                        (and (mark-p entry)
+                                             (eq :entry (first (car entry)))))
+                                      *moved*)))
+            ;; What it fills is not known while it waits.
+            ((null (gethash called *waits*))
+             (mapc #'unmark (gethash called *fills*))))
+      (dolist (var (gethash called *leaves*))
+        (unless (assoc var *moved*)
+          (let ((entry (cons var form)))
+            (setf (gethash entry *moved-by*) called)
+            (push entry *moved*)))))))
 
 (defun note-end (fn)
   "FN's body has been checked, and the state is that where it returns."
@@ -1238,22 +1286,22 @@ something."
                 (remove-if (lambda (var)
                              (or (assoc var *moved*)
                                  (member var round)
-                                 (assoc (entry-mark var) *moved*)
-                                 ;; What it ends by calling may yet move it.
-                                 (gethash fn *waits*)))
-                           owning)))))
-    ;; What ends by calling FN leaves what FN leaves.
-    (when *entries*
-     (maphash (lambda (other waits)
-               (when (member fn waits)
-                 (setf (gethash other *waits*) (remove fn waits))
-                 (unless (eq other fn)
-                   (setf (gethash other *leaves*)
-                         (union (gethash other *leaves*) (gethash fn *leaves*)))
-                   (setf (gethash other *fills*)
-                         (set-difference (gethash other *fills*)
-                                         (gethash fn *leaves*))))))
-             *waits*))))
+                                 (assoc (entry-mark var) *moved*)))
+                           owning))))
+      ;; What ends by calling FN leaves what FN leaves, and fills no more
+      ;; than FN does; and it waits on what FN still waits on.
+      (let ((still (remove fn (gethash fn *waits*))))
+        (maphash (lambda (other waits)
+                   (when (member fn waits)
+                     (setf (gethash other *waits*) (union (remove fn waits) still))
+                     (unless (eq other fn)
+                       (setf (gethash other *leaves*)
+                             (union (gethash other *leaves*) (gethash fn *leaves*)))
+                       (setf (gethash other *fills*)
+                             (set-difference (intersection (gethash other *fills*)
+                                                           (gethash fn *fills*))
+                                             (gethash fn *leaves*))))))
+                 *waits*)))))
 
 (defun check-calls ()
   "Refuse each call to a function that uses a global variable which was
