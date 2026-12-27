@@ -117,7 +117,10 @@
 (define-macro case (key &rest clauses)
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
-       (cond ,@(loop for (keys . body) in clauses
+       (cond ,@(loop for (keys . forms) in clauses
+                     ;; A clause with no forms gives NIL, where one of a
+                     ;; COND gives what its test gives.
+                     for body = (or forms '(nil))
                      collect (cond ((or (eq keys t) (named-p keys "OTHERWISE"))
                                     `(t ,@body))
                                    ((listp keys)
