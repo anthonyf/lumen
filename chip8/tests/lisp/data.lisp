@@ -330,11 +330,11 @@ INDEX, which is outside an array."
         (+ (aref a 4) *v*))))
    6000)
   ("an array filled with a parameter kept in memory"
-   ((defun f (a b c d e g h i j k)
-      (let ((arr (make-array 3 :initial-element k)))
-        (+ (aref arr 0) (aref arr 2) a b c d e g h i j k)))
-    (defun main () (f 1 1 1 1 1 1 1 1 1 9)))
-   36))
+   ((defun f (a b c d e g h i j k l)
+      (let ((arr (make-array 3 :initial-element l)))
+        (+ (aref arr 0) (aref arr 2) a b c d e g h i j k l)))
+    (defun main () (f 1 1 1 1 1 1 1 1 1 1 9)))
+   37))
 
 (define-stop-tests
   ("of two indexes outside, in the arguments of a call, the first stops the program"
