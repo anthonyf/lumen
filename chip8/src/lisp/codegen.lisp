@@ -674,12 +674,14 @@ remainder if REMAINDER-P."
     (destructuring-bind (a b) (primitive-arguments node)
       (let* ((size (node-size node))
              (operand (gen-pair a b size)))
-        ;; UNSIGNED-ONLY is what the divisions are.
-        (when (and unsigned-only (eq :constant (first operand))
-                   (zerop (ldb (byte (* 8 size) 0) (second operand))))
-          (refuse 'divide-by-nought (node-form node)
-                  "This divides by nought, which stops a program."))
-        (funcall operator size operand)))))
+        ;; UNSIGNED-ONLY is what the divisions are. One by a number
+        ;; known to be nought stops the program where it is come to, and
+        ;; is not refused: a test may keep the program from it.
+        (if (and unsigned-only (eq :constant (first operand))
+                 (zerop (ldb (byte (* 8 size) 0) (second operand))))
+            (progn (use-routine "%STOP")
+                   (emit 'jp (if (= size 1) '%divide-by-nought-8 '%divide-by-nought)))
+            (funcall operator size operand))))))
 
 (defun gen-shift (node)
   (destructuring-bind (value count) (primitive-arguments node)

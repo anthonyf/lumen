@@ -1076,19 +1076,22 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
     (defun main () (f 7 0)))
    99))
 
-(define-refusal-tests
-  ("dividing by nought, written"
-   ((defun f (a) (floor a 0))
-    (defun main () (f 3)))
-   xo-lisp:divide-by-nought nil "divides by nought")
-  ("the remainder by a variable that is nought"
-   ((defun f (a) (let ((z 0)) (mod a z)))
-    (defun main () (f 3)))
-   xo-lisp:divide-by-nought)
-  ("dividing a number of 16 bits by nought, written"
-   ((defun f (a) (declare (type (unsigned-byte 16) a)) (rem a 0))
-    (defun main () (f 3)))
-   xo-lisp:divide-by-nought))
+(define-test "dividing by nought, written, stops the program"
+  (stops-dividing-p '((defun f (a) (floor a 0)) (defun main () (f 3))) 3))
+
+(define-test "the remainder by a variable known to be nought stops the program"
+  (stops-dividing-p '((defun f (a) (let ((z 0)) (mod a z))) (defun main () (f 3))) 3))
+
+(define-test "dividing a number of 16 bits by nought, written, stops the program"
+  (stops-dividing-p '((defun f (a) (declare (type (unsigned-byte 16) a)) (rem a 0))
+                      (defun main () (f 700)))
+                    700))
+
+(define-run-tests
+  ("a division by nought, written, behind a test known only as the program runs"
+   ((defun f (a) (if (> a 250) (floor a 0) 5))
+    (defun main () (f 200)))
+   5))
 
 (define-test "a division by nought whose value is not wanted stops the program"
   (stops-dividing-p '((defun f (a b) (floor a b) 5) (defun main () (f 200 0))) 200))
@@ -1102,11 +1105,9 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
    ((defun main () (let ((z 3)) (if (not (not (= z 3))) 1 2))))
    1))
 
-(define-refusal-tests
-  ("dividing by nought, written, where the value is not wanted"
-   ((defun f (a) (floor a 0) 5)
-    (defun main () (f 3)))
-   xo-lisp:divide-by-nought))
+(define-test "dividing by nought, written, where the value is not wanted, stops the program"
+  (stops-dividing-p '((defun f (a) (floor a 0) 5) (defun main () (f 3))) 3))
+
 ;;; --- A number that no type holds --------------------------------------------
 
 (define-run-tests
