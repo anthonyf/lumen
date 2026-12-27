@@ -32,6 +32,17 @@
   (bytes 0 0)
   (ret))
 
+(define-routine "%POINT-CELL" (:needs ("%POINT" "%STOP"))
+  ;; I := V0:V1, which is a cell of a list: if it is the empty list the
+  ;; program stops, since there is nothing there to read as a number, or
+  ;; to write.
+  %point-cell
+  (ld vc v0)
+  (or vc v1)
+  (sne vc 0)
+  (jp %no-element)
+  (jp %point))
+
 (define-routine "%POINT-DE" ()
   ;; I := VD:VE.
   %point-de
@@ -60,7 +71,8 @@
 ;;;
 ;;; A program that can't go on stops in one place, which says why. VB is
 ;;; why: 1 for no memory left, 2 for an index outside its array, 3 for a
-;;; division by nought. VD:VE is the number that goes with it: how many
+;;; division by nought, 5 for the first of an empty list where a number
+;;; was wanted, or a write to the empty list. VD:VE is the number that goes with it: how many
 ;;; bytes were wanted, the index, or what was to be divided.
 ;;; Both are drawn, the reason first, and the machine is left going round
 ;;; at %HALTED with the registers as they are, for whoever looks.
@@ -78,6 +90,11 @@
   (ld vd 0)
   %out-of-bounds
   (ld vb 2)
+  (jp %stop)
+  %no-element
+  (ld vd 0)
+  (ld ve 0)
+  (ld vb 5)
   (jp %stop)
   %out-of-memory
   (ld vb 1)
@@ -293,6 +310,14 @@ is not into the heap, which is NIL, or something in the ROM."
 ;;; is in the second byte of its slot.
 
 (defun point () (call-routine "%POINT"))
+(defun point-cell () (call-routine "%POINT-CELL"))
+
+(defun skip-if-nil (label)
+  "Go to LABEL if V0:V1 is NIL, which it then is still."
+  (emit 'ld (v +vc+) (v 0))
+  (emit 'or (v +vc+) (v 1))
+  (emit 'sne (v +vc+) 0)
+  (emit 'jp label))
 (defun repoint () (call-entry "%POINT" '%repoint))
 
 (defun offset-i (offset)
@@ -326,12 +351,36 @@ is not into the heap, which is NIL, or something in the ROM."
     (emit 'ld 'i '%point-address)
     (emit 'ld (v 1) '[i])))
 
+;;; The empty list has no cells. Its CAR and its CDR are NIL, as Common
+;;; Lisp has them, and nothing is read. Where the CAR is a number, NIL is
+;;; not one: a test of it is false, and anything else that wants it stops
+;;; the program, as using NIL for a number is an error there. Writing to
+;;; the empty list stops the program too.
+
+(defun number-node-p (node) (integer-type-p (resolve (node-type node))))
+
 (defun gen-slot-reader (offset)
   (lambda (node)
     (gen (first (primitive-arguments node)))
-    (point)
-    (offset-i offset)
-    (load-slot (node-size node))))
+    (cond ((number-node-p node)
+           (point-cell)
+           (offset-i offset)
+           (load-slot (node-size node)))
+          (t (let ((end (make-label)))
+               (skip-if-nil end)
+               (point)
+               (offset-i offset)
+               (load-slot (node-size node))
+               (emit-label end))))))
+
+(defun test-car (node label sense)
+  "The tester of CAR: a number is there to be had unless the list is empty."
+  (cond ((number-node-p node)
+         (gen (first (primitive-arguments node)))
+         (emit 'or (v 0) (v 1))
+         (emit (if sense 'se 'sne) (v 0) 0)
+         (emit 'jp label))
+        (t (gen-test-value node label sense))))
 
 (defun gen-slot-writer (offset)
   (lambda (node)
@@ -339,19 +388,33 @@ is not into the heap, which is NIL, or something in the ROM."
       (when (owned-type-p (node-type value))
         ;; What was there is owned by the cell, and goes.
         (gen cell)
-        (point)
+        (point-cell)
         (offset-i offset)
         (emit 'ld (v 1) '[i])
         (call-routine (free-routine (node-type value))))
       (gen cell)
-      (point)
+      (point-cell)
       (store-slot value offset))))
 
-(defun gen-pop (node)
+(defun gen-pop (node &optional (wanted :value) label sense)
+  "Take the first off the list in the variable. WANTED is :VALUE; :MAYBE,
+for a number or NIL; :EFFECT, if what was first is not wanted; or :TEST, to go to LABEL if it is true,
+when SENSE, or if it is false, when not. An empty list is left as it is,
+and what it gives is NIL."
   (let ((var (reference-var (first (primitive-arguments node))))
-        (kept +popped-cell+))
+        (kept +popped-cell+)
+        (end (make-label)))
     (load-var var)
-    (point)
+    (cond ((eq wanted :test)
+           (emit 'ld (v +vc+) (v 0))
+           (emit 'or (v +vc+) (v 1))
+           (emit 'sne (v +vc+) 0)
+           (emit 'jp (if sense end label))
+           (point))
+          ((and (eq wanted :value) (number-node-p node))
+           (point-cell))
+          (t (skip-if-nil end)
+             (point)))
     (offset-i 2)
     (emit 'ld (v 1) '[i])
     (store-var var)
@@ -364,8 +427,19 @@ is not into the heap, which is NIL, or something in the ROM."
     (call-routine "%HEAP-P")
     (emit 'se 'vf 0)
     (call-routine (free-block-routine 4))
-    (emit 'ld 'i kept)
-    (load-slot (node-size node))))
+    (ecase wanted
+      (:value (emit 'ld 'i kept)
+       (load-slot (node-size node)))
+      (:maybe (emit 'ld 'i kept)
+       (emit 'ld (v 1) '[i])
+       (emit 'ld (v 0) 1))
+      (:effect)
+      (:test (when sense (emit 'jp label))))
+    (emit-label end)))
+
+(defun test-pop (node label sense)
+  (cond ((number-node-p node) (gen-pop node :test label sense))
+        (t (gen-test-value node label sense))))
 
 (defun list-of (node)
   "The type of the elements of NODE, which is made a list."
@@ -388,6 +462,19 @@ is not into the heap, which is NIL, or something in the ROM."
   :typer (lambda (node)
            (setf (node-type node) (list-of (first (primitive-arguments node)))))
   :generator (gen-slot-reader 0)
+  :tester #'test-car
+  :gives :borrow
+  :pure-p t)
+
+;;; The CAR of a cell that is known to be one, as DOLIST's is: nothing is
+;;; looked at, and what it gives is a number always.
+(define-primitive "%FIRST" (1)
+  :typer (lambda (node)
+           (setf (node-type node) (list-of (first (primitive-arguments node)))))
+  :generator (lambda (node)
+               (gen (first (primitive-arguments node)))
+               (point)
+               (load-slot (node-size node)))
   :gives :borrow
   :pure-p t)
 
@@ -427,6 +514,7 @@ is not into the heap, which is NIL, or something in the ROM."
              (setf (var-assigned-p (reference-var place)) t)
              (setf (node-type node) (list-of place))))
   :generator #'gen-pop
+  :tester #'test-pop
   :takes '(:pop)
   :gives :fresh)
 

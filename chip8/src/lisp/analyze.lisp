@@ -84,6 +84,17 @@ constant or an address."
          (values nil nil)))
     (t (values nil nil))))
 
+(defun empty-read (node)
+  "The CAR or the POP that gives NODE its value, if that is a number: of
+the empty list it is NIL, which no number is. NIL if NODE is not such."
+  (typecase node
+    (primitive (and (member (primitive-name node) '("CAR" "%POP") :test #'string=)
+                    (number-type-p (node-type node))
+                    node))
+    (binding (empty-read (binding-body node)))
+    (series (and (series-forms node)
+                 (empty-read (first (last (series-forms node))))))))
+
 (defun constant-truth (node)
   "Whether NODE is true, and whether that is known now. Only NIL is false,
 so a number is always true."

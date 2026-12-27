@@ -1206,6 +1206,10 @@ NIL if it never may."
                (unify (if (maybe-type-p wanted) (second wanted) type)
                       (if (maybe-type-p found) (second found) (node-type value))
                       form)))
+           ;; The first of a list of numbers is NIL if the list is empty,
+           ;; which matters to a place that is tested: see SETTLE-FIRSTS.
+           (when (and (nvar-p null) (first-of-list-p value))
+             (push (list null type form) (program-firsts *program*)))
            (when (nvar-p null)
              (let ((from (if nil-p t (null-of value))))
                (cond ((eq from t) (may-be-nil null))
@@ -1219,6 +1223,14 @@ NIL if it never may."
                  ;; A place that holds what NIL is one of, as a list.
                  (t (when nil-p (unify type (node-type value) form))
                     value))))))
+
+(defun first-of-list-p (node)
+  "Whether NODE gives the CAR of a list, or what is popped from one."
+  (typecase node
+    (primitive (and (member (primitive-name node) '("CAR" "%POP") :test #'string=) t))
+    (binding (first-of-list-p (binding-body node)))
+    (series (and (series-forms node)
+                 (first-of-list-p (first (last (series-forms node))))))))
 
 (defun flow-to (value var form)
   (flow value (var-type var) (place-null var) form))
@@ -1309,6 +1321,7 @@ and those that are not where it is false."
                    (t (values '() '()))))
     (reference
      (let ((var (reference-var test)))
+       (when (nvar-p (var-null var)) (setf (nvar-tested-p (var-null var)) t))
        (if (member (var-kind var) '(:local :parameter))
            (if (var-init var)
                ;; It is true as what it was first given was, which is
