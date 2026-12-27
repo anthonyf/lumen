@@ -1029,3 +1029,89 @@
    ((defun f (k) (case k (1 2) () (t k)))
     (defun main () (f 5)))
    xo-lisp:malformed-form nil "and NIL is not one"))
+
+;;; --- Dividing by nought ----------------------------------------------------
+
+(defun stops-dividing-p (forms dividend)
+  "Whether the program FORMS stops itself dividing DIVIDEND by nought."
+  (handler-case (progn (run-program forms) (values nil "It ran to its end."))
+    (divided-by-nought (stopped)
+      (values (eql dividend (stopped-dividend stopped))
+              (format nil "It stopped dividing ~D." (stopped-dividend stopped))))))
+
+(defmacro define-division-stop-tests (&body tests)
+  "Each of TESTS is (name operator dividend [wide-p]): dividing DIVIDEND by
+nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
+  `(progn
+     ,@(loop for (name operator dividend wide-p) in tests
+             collect `(define-test ,name
+                        (stops-dividing-p
+                         '((defun f (a b)
+                             ,@(and wide-p '((declare (type (unsigned-byte 16) a b))))
+                             (,operator a b))
+                           (defun main () (f ,dividend 0)))
+                         ,dividend)))))
+
+(define-division-stop-tests
+  ("FLOOR by nought stops the program"             floor 7)
+  ("MOD by nought stops the program"               mod 7)
+  ("TRUNCATE by nought stops the program"          truncate 9)
+  ("REM by nought stops the program"               rem 9)
+  ("nought by nought stops the program"            floor 0)
+  ("FLOOR of 16 bits by nought stops the program"  floor 700 t)
+  ("MOD of 16 bits by nought stops the program"    mod 700 t)
+  ("REM of 16 bits by nought stops the program"    rem 256 t))
+
+(define-run-tests
+  ("dividing by a number of 16 bits whose low byte is nought"
+   ((defun f (a b) (declare (type (unsigned-byte 16) a b)) (+ (floor a b) (mod a b)))
+    (defun main () (f 700 256)))
+   190)
+  ("dividing by a number of 16 bits whose high byte is nought"
+   ((defun f (a b) (declare (type (unsigned-byte 16) a b)) (+ (floor a b) (mod a b)))
+    (defun main () (f 700 3)))
+   234)
+  ("a division that is not come to, by nought"
+   ((defun f (a b) (if (= b 0) 99 (floor a b)))
+    (defun main () (f 7 0)))
+   99))
+
+(define-test "dividing by nought, written, stops the program"
+  (stops-dividing-p '((defun f (a) (floor a 0)) (defun main () (f 3))) 3))
+
+(define-test "the remainder by a variable known to be nought stops the program"
+  (stops-dividing-p '((defun f (a) (let ((z 0)) (mod a z))) (defun main () (f 3))) 3))
+
+(define-test "dividing a number of 16 bits by nought, written, stops the program"
+  (stops-dividing-p '((defun f (a) (declare (type (unsigned-byte 16) a)) (rem a 0))
+                      (defun main () (f 700)))
+                    700))
+
+(define-run-tests
+  ("a division by nought, written, behind a test known only as the program runs"
+   ((defun f (a) (if (> a 250) (floor a 0) 5))
+    (defun main () (f 200)))
+   5))
+
+(define-test "a division by nought whose value is not wanted stops the program"
+  (stops-dividing-p '((defun f (a b) (floor a b) 5) (defun main () (f 200 0))) 200))
+
+(define-run-tests
+  ("a division by nought in a branch that NOT of what is known leaves out"
+   ((defun f (a) (let ((z 0)) (if (not (= z 0)) (mod a z) 9)))
+    (defun main () (f 7)))
+   9)
+  ("NOT of what is known is known"
+   ((defun main () (let ((z 3)) (if (not (not (= z 3))) 1 2))))
+   1))
+
+(define-test "dividing by nought, written, where the value is not wanted, stops the program"
+  (stops-dividing-p '((defun f (a) (floor a 0) 5) (defun main () (f 3))) 3))
+
+(define-test "a division by nought written before an index outside is what stops the program"
+  (stops-dividing-p '((defun k (x l) (declare (type (unsigned-byte 8) x)) (+ x (car l)))
+                      (defun f (p z i)
+                        (let ((a (make-array 3 :initial-element 1)))
+                          (k (floor p z) (list (aref a i) 2))))
+                      (defun main () (f 9 0 7)))
+                    9))

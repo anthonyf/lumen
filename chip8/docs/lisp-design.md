@@ -1554,9 +1554,10 @@ wrap round to nought.
 ### Running out of memory
 
 That the heap will not reach the top of memory can't be ruled out when the
-program is compiled. It is one of the things in this design that can fail
-as a program runs: an index outside its array, which comes after, is
-another. There is no stack in memory to run out, and the machine's own
+program is compiled. It is one of three things in this design that can
+fail as a program runs: an index outside its array and a division by
+nought are the others, and come after. There is no stack in memory to run
+out, and the machine's own
 stack of return addresses can't overflow: see "Return addresses".
 
 **Decided.** When it happens the program halts, and says so.
@@ -1575,7 +1576,8 @@ stack of return addresses can't overflow: see "Return addresses".
   size of the block that was wanted. The same routine is where a program
   stops for any other reason the language gives: see "An index outside
   its array". Why is left in `VB` and the number in `VD` and `VE`, for the
-  emulator and for a test to read.
+  emulator and for a test to read. A 2 is an index outside its array and
+  a 3 a division by nought.
 
 ### An index outside its array
 
@@ -1593,11 +1595,30 @@ written.
   out, and the compiler can't always see that.
 - **Nor is one of a type that can't pass the end**: a number of 8 bits
   into an array of 256 elements or more.
-- **Any other costs a comparison and a jump** each time it is used: four
+- **Any other index costs a comparison and a jump** each time it is used: four
   or five instructions for an index of 8 bits, and from six to twelve
   for one of 16. Leaving the check out where the
   compiler can see the index is inside, as in a `dotimes` up to the
   array's own length, is on the roadmap.
+
+### Dividing by nought
+
+**Decided.** It stops the program, as it signals an error in Common
+Lisp. `floor`, `truncate`, `mod` and `rem` by a number that is nought go
+to the routine where a program stops, which draws a 3 and the number
+that was to be divided. It used to give 0 for numbers of 8 bits and
+65535 for numbers of 16.
+
+- **The check is in the routine that divides**, once for each width, and
+  not at each division.
+- **A division by a number known to be nought when the program is
+  compiled stops the program** where it is come to, and is not refused,
+  as an index known to be outside its array is not: a test may keep the
+  program from it.
+- **It is made wherever it is written**, whether or not what it gives is
+  wanted, as reading an element of an array is.
+
+### Finding out why a program stopped
 
 **Decided.** To find out why:
 
@@ -1605,9 +1626,9 @@ written.
   with the program as it was at that moment.
 - The compiler writes a map of the program: the address of every function
   and of every constant. With it, the return addresses on the machine's
-  stack say which function was allocating, and what called it.
+  stack say which function the program stopped in, and what called it.
 
-**Open.** The codes, and where on the screen they are drawn.
+**Open.** Where on the screen the codes are drawn.
 
 ## The machine functions
 
@@ -2051,7 +2072,7 @@ test is adding a line:
   `lambda` it was given makes a closure of it there.
 - The heap: a free list for each size, the pointer that moves up, and the
   halt when memory runs out, which draws the size that was wanted. An
-  index outside its array halts there too.
+  index outside its array halts there too, and a division by nought.
 - Cons cells and lists, structures, arrays of numbers, quoted lists of
   numbers as constants in the ROM.
 - Ownership and borrowing: `move`, `owned`, `mutable`, the freeing put in

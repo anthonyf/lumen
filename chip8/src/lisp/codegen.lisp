@@ -104,13 +104,13 @@ block or a type."
   (load v2 v3)
   (ret))
 
-(define-routine "%DIV8" ()
+(define-routine "%DIV8" (:needs ("%STOP"))
   ;; V0 by VE: the quotient into V0, the remainder into V1. By nought,
-  ;; the quotient is nought and the remainder is what was divided.
+  ;; the program stops.
   %div8
   (ld vc 0)
   (sne ve 0)
-  (jp %div8-done)
+  (jp %divide-by-nought-8)
   %div8-loop
   (ld vd v0)
   (sub vd ve)
@@ -124,9 +124,15 @@ block or a type."
   (ld v0 vc)
   (ret))
 
-(define-routine "%DIV16" ()
+(define-routine "%DIV16" (:needs ("%STOP"))
   ;; V0:V1 by VD:VE: the quotient into V0:V1, the remainder into VD:VE.
+  ;; By nought, the program stops.
   %div16
+  (se vd 0)
+  (jp %div16-divide)
+  (sne ve 0)
+  (jp %divide-by-nought)
+  %div16-divide
   (ld i #.+saved-registers+)
   (save v2 v5)
   (ld v2 0)
@@ -666,8 +672,16 @@ remainder if REMAINDER-P."
       (refuse 'not-built (node-form node)
               "Division of numbers with a sign is not built yet."))
     (destructuring-bind (a b) (primitive-arguments node)
-      (let ((size (node-size node)))
-        (funcall operator size (gen-pair a b size))))))
+      (let* ((size (node-size node))
+             (operand (gen-pair a b size)))
+        ;; UNSIGNED-ONLY is what the divisions are. One by a number
+        ;; known to be nought stops the program where it is come to, and
+        ;; is not refused: a test may keep the program from it.
+        (if (and unsigned-only (eq :constant (first operand))
+                 (zerop (ldb (byte (* 8 size) 0) (second operand))))
+            (progn (use-routine "%STOP")
+                   (emit 'jp (if (= size 1) '%divide-by-nought-8 '%divide-by-nought)))
+            (funcall operator size operand))))))
 
 (defun gen-shift (node)
   (destructuring-bind (value count) (primitive-arguments node)
@@ -803,18 +817,20 @@ when VF is then BORROW. For two, ROUTINE leaves TRUTH in V0 when it is."
   (lambda (values) (values (if (apply function values) 1 0) t)))
 
 (defmacro define-arithmetic (&body rows)
-  "Each of ROWS is (name function generator [spreader]): a primitive of two
-numbers that gives a number. FUNCTION works it out when both are known, if
+  "Each of ROWS is (name function generator [spreader [stops-p]]): a
+primitive of two numbers that gives a number, which may stop the program
+if STOPS-P. FUNCTION works it out when both are known, if
 there is one that can; GENERATOR makes its code; and SPREADER says what it
 means with more arguments or fewer."
   `(progn
-     ,@(loop for (name function generator spreader) in rows
+     ,@(loop for (name function generator spreader stops-p) in rows
              collect `(define-primitive ,name (2)
                         :typer #'type-arithmetic
                         :folder ,(and function `(folder ,function))
                         :generator ,generator
                         :spreader ,spreader
-                        :pure-p t))))
+                        :pure-p t
+                        :stops-p ,stops-p))))
 
 (define-arithmetic
   ("+"        #'+      (arithmetic-generator #'gen-add)       (any-number 0))
@@ -823,10 +839,10 @@ means with more arguments or fewer."
   ("LOGAND"   #'logand (arithmetic-generator (bitwise 'and))  (any-number -1))
   ("LOGIOR"   #'logior (arithmetic-generator (bitwise 'or))   (any-number 0))
   ("LOGXOR"   #'logxor (arithmetic-generator (bitwise 'xor))  (any-number 0))
-  ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t))
-  ("TRUNCATE" nil      (arithmetic-generator (division nil) :unsigned-only t))
-  ("MOD"      nil      (arithmetic-generator (division t) :unsigned-only t))
-  ("REM"      nil      (arithmetic-generator (division t) :unsigned-only t)))
+  ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t) nil t)
+  ("TRUNCATE" nil      (arithmetic-generator (division nil) :unsigned-only t) nil t)
+  ("MOD"      nil      (arithmetic-generator (division t) :unsigned-only t) nil t)
+  ("REM"      nil      (arithmetic-generator (division t) :unsigned-only t) nil t))
 
 (defmacro define-comparisons (&body rows)
   "Each of ROWS is (name function tester): a primitive of two numbers that
@@ -866,6 +882,15 @@ makes the code that jumps on it."
   :generator #'gen-boolean
   :tester (lambda (node label sense)
             (gen-test (first (primitive-arguments node)) label (not sense)))
+  ;; Known where what it is of is known: a test of (NOT (= z 0)) with z
+  ;; known leaves out the branch that is never taken, as one of (= z 0)
+  ;; does.
+  :teller (lambda (node)
+            (multiple-value-bind (truth known)
+                (constant-truth (first (primitive-arguments node)))
+              (if known
+                  (values (if truth 0 1) t)
+                  (values nil nil))))
   :pure-p t)
 
 (define-primitive "ASH" (2)

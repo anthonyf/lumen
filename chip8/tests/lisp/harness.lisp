@@ -249,6 +249,12 @@ another run going on in this Lisp doesn't change them."
              (format stream "The program stopped at an index outside its array: ~D."
                      (stopped-index condition)))))
 
+(define-condition divided-by-nought (stopped)
+  ((dividend :initarg :dividend :reader stopped-dividend))
+  (:report (lambda (condition stream)
+             (format stream "The program stopped at a division of ~D by nought."
+                     (stopped-dividend condition)))))
+
 (defun signal-stopped (machine)
   "Signal why the program in MACHINE stopped itself: see %STOP."
   (let ((v (chip8:machine-v machine)))
@@ -256,6 +262,8 @@ another run going on in this Lisp doesn't change them."
       (1 (error 'out-of-memory))
       (2 (error 'index-outside-array
                 :index (+ (* 256 (aref v 13)) (aref v 14))))
+      (3 (error 'divided-by-nought
+                :dividend (+ (* 256 (aref v 13)) (aref v 14))))
       (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
 (defun label-address (compiled name)
