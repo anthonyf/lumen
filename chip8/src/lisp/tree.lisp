@@ -38,6 +38,8 @@
                                               ; place): see REFUSE-NARROWED
   (declared '())                              ; (VAR form definition place):
                                               ; each declared a number
+  (asm-vars '())                              ; (VAR form definition place):
+                                              ; each variable an ASM names
   (obliged '())                               ; (node form definition place):
                                               ; see OBLIGE
   (kept '())                                  ; (FN form definition place):

@@ -266,11 +266,18 @@ So far:
   variable, a parameter, a field of a structure, and what a function
   that is called by name gives can.
 - A function that is kept as a value can't give a number or NIL, unless
-  it is kept only where a function that gives nothing is wanted. It
-  takes one only in a parameter that the function itself declares
-  `(or null (unsigned-byte 8))`: the type of a function can't say so.
+  it is kept only where a function that gives nothing is wanted, nor
+  take one: the type of a function can't say so.
 - A number or NIL is compared with NIL, by `eq`, `null` or `not`, and not
   with a number: `(= x 5)` is refused until `x` is tested.
+- The parts of an `or`, as the arms of an `if`, are of one type, though
+  it is only tested: `(or n flag)`, with `n` a number or NIL and `flag`
+  true or false, is refused. `(or (and n t) flag)` is not.
+- An `asm` takes a variable that holds a number, and not one that holds a
+  number or NIL, though it has been tested: bind the number to a
+  variable of its own.
+- What a test finds is kept for 128 variables, and through 64 others at
+  most; past that, a variable has to be tested again.
 - A function whose last form is a number down one path and NIL down
   another gives a number or NIL though no caller looks at it, which
   costs two instructions where it returns.

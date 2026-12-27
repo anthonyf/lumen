@@ -45,6 +45,10 @@
                              (when (and (zerop at)
                                         (apply #'named-p (first instruction) *asm-writers*))
                                (setf (var-assigned-p var) t))
+                             ;; It has to hold a number, and never NIL:
+                             ;; see REFUSE-ASM.
+                             (push (list var form *definition* *place*)
+                                   (program-asm-vars *program*))
                              (list :var var)))
                           ((apply #'named-p thing *asm-words*) thing)
                           ((known (program-constants *program*) thing)
@@ -119,13 +123,18 @@ instruction holds in itself."
                (cond ((and (consp thing) (eq (first thing) :var))
                       (let* ((var (second thing))
                              (alias (var-alias var)))
-                        (cond ((or (nil-type-p (var-type var))
-                                   (maybe-type-p (var-type var)))
+                        (cond ((or (maybe-type-p (var-type var))
+                                   ;; NIL, or what is only ever NIL or
+                                   ;; of no type that is known.
+                                   (and (tvar-p (prune (var-type var)))
+                                        (null-p (place-null var))))
                                (refuse 'type-mismatch (node-form node)
                                        "~A is ~:[NIL~;a number or NIL~] here, ~
-                                        and a number is wanted. Test it ~
-                                        first, and use it where it has been ~
-                                        found not to be NIL."
+                                        and an ASM takes a variable that ~
+                                        holds a number. Where it has been ~
+                                        found not to be NIL, bind the number ~
+                                        to a variable of its own, as in ~
+                                        (let ((n ~:*~:*~A)) ...), and use that."
                                        (var-name var)
                                        (maybe-type-p (var-type var))
                                        :about (var-name var)))

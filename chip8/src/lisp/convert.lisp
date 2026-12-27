@@ -615,23 +615,8 @@ once. It takes none that can be left out or are given by name."
         ((gethash head (program-macros program))
          (let ((*expansions* (1+ *expansions*)))
            (convert (expand (gethash head (program-macros program)) form) context)))
-        ;; Only an IF is a test made of tests: any other form that is
-        ;; tested gives what it gives.
         ((gethash name *specials*)
-         (funcall (gethash name *specials*) form
-                  (if (and (eq context :test) (string/= name "IF")) :any context)))
-        ;; An OR that is only tested need not give the value that was
-        ;; true, so its parts need not be of one type: (or n flag).
-        ((and (eq context :test) (string= name "OR") (gethash name *macros*)
-              (proper-list-p form))
-         (convert (stands-for
-                   (labels ((either (parts)
-                              (cond ((null parts) nil)
-                                    ((null (rest parts)) (first parts))
-                                    (t `(if ,(first parts) t ,(either (rest parts)))))))
-                     (either (rest form)))
-                   form)
-                  :test))
+         (funcall (gethash name *specials*) form context))
         ((gethash name *macros*)
          (convert (expand (gethash name *macros*) form) context))
         ((gethash name *primitives*)
@@ -1121,7 +1106,7 @@ THROUGH once: any one way of knowing it will do."
       (let ((seen '()) (count 0))
         (loop for (var . through) in set
               for few = (remove-duplicates through)
-              unless (or (member var seen) (> (length few) 32) (> count 64))
+              unless (or (member var seen) (> (length few) 64) (> count 128))
                 collect (progn (push var seen) (incf count)
                                (cons var few))))))
 
@@ -1244,23 +1229,16 @@ two bytes or NIL can't be held yet."
       (multiple-value-bind (not-nil-then not-nil-else) (not-nil-by test)
         (let ((then (convert-narrowed not-nil-then then inner))
               (else (convert-narrowed not-nil-else else inner)))
-          (case context
-            (:effect
+          (if (eq context :effect)
               (make-conditional :test test :then then :else else :form form
-                                :type :void))
-            ;; Only tested, its arms need not be of one type: (or n flag)
-            ;; is true as either is.
-            (:test
-              (make-conditional :test test :then then :else else :form form
-                                :type :boolean))
-            (t
+                                :type :void)
               ;; What the IF gives is a place that each arm gives to.
               (let ((type (make-tvar))
                     (null (make-nvar)))
                 (make-conditional :test test
                                   :then (flow then type null form)
                                   :else (flow else type null form)
-                                  :form form :type type :null null)))))))))
+                                  :form form :type type :null null))))))))
 
 (define-special "LET" (form context)
   (unless (and (rest form) (proper-list-p (second form)))
@@ -1905,9 +1883,16 @@ refused unless that is a function."
                             "~A is declared to take ~D argument~:P, and the ~
                              LAMBDA it was given takes ~D."
                             function (length (second declared)) (length new)))
+                  ;; What the type says is a number is given no NIL,
+                  ;; though the LAMBDA may give its variable one after.
                   (loop for var in new
                         for type in (second declared)
-                        do (declare-type var type form)))
+                        do (unify type (var-type var) form)
+                           (when (number-type-p type)
+                             (let ((init (var-init var)))
+                               (if (nil-type-p (node-type init))
+                                   (unify type (node-type init) (node-form init))
+                                   (oblige init (node-form init)))))))
                 (dolist (var new)
                   (setf (var-init var)
                         (flow-to (var-init var) var (node-form (var-init var)))))
