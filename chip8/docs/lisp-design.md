@@ -518,10 +518,25 @@ would go on, and never goes on with a number that was not there:
 - A number of 16 bits or NIL is not held, so a variable given the first
   of a list of them is a number, though it is tested. Testing the
   `car` itself, `(if (car xs) ...)`, is right for any list.
-- What a function gives back, and what an `if` gives, is a number where
-  it ends in the first of a list: `(defun head (xs) (car xs))` stops for
-  an empty list, though its caller tests what it gives. Test the list
-  instead, `(if xs (car xs) ...)`, or declare what holds it.
+- What a function gives back, and what an `if` or a `block` gives to a
+  variable, is a number where it ends in the first of a list:
+  `(defun head (xs) (car xs))` stops for an empty list, though its
+  caller tests what it gives. Test the list instead,
+  `(if xs (car xs) ...)`, or declare what holds it. An `if` that is
+  itself the test, `(when (if c (car xs) 5) ...)`, is right.
+- A variable that is given the first of a list and is not itself tested
+  is a number, so `(let ((x (car xs))) (if (null xs) 0 (+ x 1)))` stops
+  for an empty list where it is given, though it is never used then.
+  Test the variable, or the list before reading it. The same holds for
+  one copied to another variable that is tested, for a parameter given
+  by name, for what a structure is made with, and for the key of a
+  `case`.
+- A variable declared a number is one: given the first of an empty list,
+  the program stops.
+
+Still wrong, and not of the empty list only: a field read or written
+through NIL where a structure was wanted, as `(s-f (car xs))` of an empty
+list of structures, reads and writes the machine's address 0.
 
 ### Data
 

@@ -842,7 +842,7 @@ may be another's test, so they are gone through until nothing changes."
                             (not (and (number-type-p (node-type test))
                                       (not (null-p (null-of test)))
                                       ;; The first of an empty list is NIL.
-                                      (not (empty-read test)))))
+                                      (not (may-end-in-empty-read-p test)))))
                       do (may-be-nil null)
                     else collect entry))
         (when (= before (length left)) (return))))
@@ -854,8 +854,15 @@ one, holds NIL if the list was empty: as Common Lisp has it. That is so of
 a variable that is tested, which is then a number or NIL. One that is
 never tested is a number, and the program stops if the list is empty.
 Only a number of 8 bits or NIL is held, so one of 16 is a number too."
-  (loop for (null type) in (program-firsts *program*)
+  (loop with declared = (loop for (var) in (program-declared *program*)
+                              when (number-type-p (var-type var))
+                                collect (var-null var))
+        for (null type) in (program-firsts *program*)
         do (when (and (nvar-tested-p null)
+                      ;; What is declared a number is one: it is given
+                      ;; the first of a list as a number, or the program
+                      ;; stops.
+                      (not (member null declared))
                       (let ((type (prune type)))
                         (and (number-type-p type)
                              (= 1 (type-size (resolve type))))))

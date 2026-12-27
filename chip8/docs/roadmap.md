@@ -31,8 +31,13 @@ itself only where that is a jump. What is left:
   stops. What is left: the first of a list of numbers of 16 bits, and
   what a function or an `if` gives that ends in the first of a list,
   can't be NIL yet, so those stop for an empty list where Common Lisp
-  would go on. A number of 16 bits or NIL, and a result that is known to
-  be tested, would lift them.
+  would go on, and so does a variable that is given the first of an
+  empty list and is never tested, though it is never used. A number of
+  16 bits or NIL, a result that is known to be tested, and a check where
+  such a variable is used and not where it is given, would lift them.
+- **NIL where a structure is wanted.** A field read or written through
+  NIL, as `(s-f (car xs))` of an empty list of structures, reads and
+  writes the machine's address 0. It has to stop the program.
 - **A number that passes the end of its type. Open, and leaning to
   stopping the program.** Arithmetic wraps today: 250 and 10 make 4 in
   a byte, and 2 less 3 makes 255. Common Lisp gives 260 and -1, or
