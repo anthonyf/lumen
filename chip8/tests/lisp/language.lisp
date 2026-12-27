@@ -511,6 +511,20 @@
     (defun f (a b) (+ 1 (if a b (g 0))))
     (defun main () (f 3 6)))
    7)
+  ("a COND clause that is T alone gives T"
+   ((defun f (b) (if (cond (t) (b b)) 1 2))
+    (defun main () (+ (f nil) (* 10 (if (cond ((> 1 2) nil) (t)) 1 2)))))
+   11)
+  ("a COND clause with no forms gives what its test gives"
+   ((defun g (c) (when (> c 0) c))
+    (defun f (c) (let ((v (cond ((g c)) (t 9)))) v))
+    (defun main () (+ (f 4) (f 0))))
+   13)
+  ("a CASE clause with no forms gives NIL, whichever clause it is"
+   ((defun f (k) (if (case k (1) (2 t) (t)) 1 2))
+    (defun g (k) (if (case k (1 t) (otherwise)) 1 2))
+    (defun main () (+ (f 1) (* 3 (f 2)) (* 10 (f 5)) (* 30 (g 1)) (* 100 (g 7)))))
+   255)
   ("two that are neither NIL"
    ((defun f (c) (when c 3))
     (defun main ()
