@@ -180,8 +180,112 @@ which arguments it passes:
 ```
 
 **Decided.** A parameter that names no value for when it is left out gets
-`nil`, as in Common Lisp. `nil` is nought, so for a parameter that is a
-number, an argument left out looks the same as 0.
+`nil`, as in Common Lisp. `nil` is no number: a parameter that is used as
+a number has to name the number it gets when it is left out, as
+`(&optional (n 0))` does.
+
+**Decided.** `nil` is no number. It is false, the empty list, and no
+structure and no function; given where a number is wanted, it is refused.
+It used to count as 0 there, and 0 is true, so a variable that held a
+number and was given `nil` was true where Common Lisp has it false.
+
+**Decided.** A place can hold a number or NIL, and what it is given says
+whether it does. A variable, a parameter, what a function gives back,
+what an `if` or a `block` gives: each is a place, and each is of the type
+of all that is given to it. Given only numbers, it holds a number, as it
+always did, and costs nothing more. Given a number one way and NIL
+another, as `(when c 5)` is, or a `found` that starts as `nil`, or a
+parameter that may be left out, it holds a number or NIL: a byte more,
+that says which, so that 0 is not NIL.
+
+A number or NIL is not a number, and is refused where a number is
+wanted, since NIL there is an error in Common Lisp. It is tested, and
+where it has been found not to be NIL it is the number:
+
+```lisp
+(let ((at (position-of 7 xs)))      ; a number or NIL
+  (if at (+ at 1) 0))               ; a number, where AT is true
+```
+
+`when`, `unless`, `cond`, `and`, `or`, `not` and `null` all say so, being
+made of `if`: `(and at (> at 3))`, `(or at 0)`, and
+`(when (or (null best) (> x best)) (setq best x))` are as they are in
+Common Lisp. A type can be said: `(or null (unsigned-byte 8))`.
+
+It does not matter which is written first: a function that gives a number
+or NIL may be defined after the one that calls it, and a variable may be
+given its NIL after its number. Whether a place may hold NIL is worked
+out from the whole program, apart from the types.
+
+A variable that is declared a number, as `(unsigned-byte 8)`, is never
+NIL: given NIL, or what may be NIL, it is refused.
+
+A test that leaves says so for what comes after it, up to the next tag
+of a `tagbody`, which can be come to from elsewhere. The test is one of
+the forms that are run in turn, or the last thing in a `let` or a
+`progn` that is one:
+
+```lisp
+(let ((at (position-of 7 xs)))
+  (when (null at) (return-from find 0))
+  (+ at 1))                         ; a number from here on
+```
+
+**Decided.** A test makes a variable a number only if no `setq` in the
+function gives it NIL, or what may be NIL: what it starts as is the only
+NIL it holds. Then it is a number wherever the test has come out that
+way, whatever else runs between, and there is nothing to follow from one
+form to the next. A variable that is given NIL again and again, as the
+next of something walked along is, is copied into a variable of its own
+that is tested:
+
+```lisp
+(loop (let ((k next))               ; NEXT is given NIL by a SETQ below
+        (when (null k) (return sum))
+        (incf sum k)
+        (setq next (after k))))
+```
+
+It is refused where it is used as a number without that, and the refusal
+says to do so. Only testing it again is always allowed: what is only
+tested is read as it is.
+
+A variable known through another, as `x` is by `(let ((none (null x)))
+(if none 0 (+ x 1)))`, is known only if the other is never given a new
+value.
+
+So far:
+
+- Only a number of 8 bits or NIL is held. One of 16 is refused.
+- Only a variable of the function's own is known not to be NIL by a
+  test. A global variable is not, since any function may change it: put
+  what it holds in a `let` first.
+- A `lambda` that is kept can't capture a variable that holds a number or
+  NIL: a closure captures only numbers so far.
+- A list or an array holds numbers, or lists, and not a number or NIL. A
+  variable, a parameter, a field of a structure, and what a function
+  that is called by name gives can.
+- A function that is kept as a value can't give a number or NIL, unless
+  it is kept only where a function that gives nothing is wanted, nor
+  take one: the type of a function can't say so.
+- A number or NIL is compared with NIL, by `eq`, `null` or `not`, and not
+  with a number: `(= x 5)` is refused until `x` is tested.
+- The parts of an `or`, as the arms of an `if`, are of one type, though
+  it is only tested: `(or n flag)`, with `n` a number or NIL and `flag`
+  true or false, is refused. `(or (and n t) flag)` is not.
+- An `asm` takes a variable that holds a number, and not one that holds a
+  number or NIL, though it has been tested: bind the number to a
+  variable of its own.
+- What a test finds is kept for 128 variables, and through 64 others at
+  most; past that, a variable has to be tested again.
+- An `and` or a `when` gives a number or NIL, though what it tests is a
+  number, which is never NIL, or a constant: `(and a b)` of two numbers
+  is refused where a number is wanted, as is a number or NIL used in the
+  arm of an `(if nil ...)` that never runs. So a number of 16 bits can't
+  be the last part of an `and` either, though the `and` is only tested.
+- A function whose last form is a number down one path and NIL down
+  another gives a number or NIL though no caller looks at it, which
+  costs two instructions where it returns.
 
 **Decided.** A function can't tell whether an argument was left out or
 given: there is no third part to a parameter, as Common Lisp's
@@ -1990,6 +2094,14 @@ program's, and it is listed here until it is lifted, with what it is
 refused for and what would lift it. A refusal that is added goes on this
 list, or it is of a program that is wrong.
 
+**Decided.** The situations the checkers of types and of ownership meet
+are kept as a catalogue of small programs, `tests/lisp/catalog.lisp`:
+each is accepted, or refused because it has to be, or refused by a rule
+of the language, or refused though it need not be, with why; and one
+that is accepted and wrong is kept there until it is put right. What an entry says Common Lisp gives is checked by
+running it as Common Lisp. A situation that a review finds goes there.
+`(xo-lisp/tests:catalog)` prints it.
+
 A closure copies the numbers it captures, and a copy and the variable can
 come apart. Every program refused with `changed-capture` is right in
 Common Lisp. Where the closure can't outlast the function that made it,
@@ -2039,16 +2151,6 @@ place:
   the `let`, and only there.
 - A `let` of a global variable that holds a list, a structure, an array
   or a closure.
-- A `let` of a global variable that holds a number, given NIL, or given
-  what is not yet known to be a number where the `let` is written: a
-  variable that starts as NIL and is given a number further down. NIL
-  counts as nought where a number is wanted, and nought is true, so NIL
-  can't be let in. What is told of it goes by the order the program is
-  written in. Until NIL is no number at all, which is on the roadmap,
-  some NILs still get in: one that a function defined further down gives,
-  a parameter that is given NIL, the first of an empty list, an element
-  of an array, a value that is NIL down one branch and a number down the
-  other, and NIL that THE is told is a number.
 - A `dolist` that goes along a list with a global variable, and has a
   form for its value.
 - A `let` that binds a global variable and gives, as its value, a list
@@ -2068,6 +2170,24 @@ by where it is written: a `lambda` written outside, that a function put
 in place calls in the `let`, can't leave it either. What comes with the
 language has variables of its own, and a global variable of the program
 with the name of one is not touched by it.
+
+A `let` that gives NIL to a global variable that holds a number makes it a
+variable that holds a number or NIL, as a `setq` of it would: what reads
+it has to test it, through a variable of its own, before it is used as a
+number.
+- A number or NIL where more is needed than is built: see "A place can
+  hold a number or NIL" above. A number of 16 bits or NIL; a global
+  variable used as a number after it is tested; a number or NIL captured
+  by a `lambda` that is kept, held in a list or an array, given by a
+  function that is kept as a value, or taken by one in a parameter it
+  does not declare; a number or NIL compared
+  with a number; a variable that a `setq` gives NIL, used as a number
+  after a test of it and not of a copy.
+
+And one that is accepted and wrong, since it is only known as the program
+runs: the first of an empty list of numbers, `(car nil)`, is 0 here, and
+0 is true. It is NIL in Common Lisp. So is what `pop` and `nth` give past
+the end.
 
 ### Where it differs from the design, or adds to it
 
