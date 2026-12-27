@@ -403,7 +403,7 @@ bignums: anything larger than 16 bits can be a library, if it is ever needed.
 **Decided.** A number written in a program has to be one that some type
 holds, from -32768 to 65535, and one outside that is refused, in a form
 and in a quoted list alike. So is a `defconstant` that comes to such a
-number, though the numbers it is worked out from may be any. It used to
+number, though what it is worked out from may be more. It used to
 be cut down to its low 16 bits, so that `(= k 65541)` held for a `k` of 5.
 What a program works out as it runs wraps. What the compiler works out
 ahead for it, as `(+ 65535 6)`, wraps where it stands alone, and is
@@ -430,18 +430,18 @@ lcm isqrt integer-length logcount`. It is not run as Common Lisp, which
 could do anything, and take for ever doing it. On the way it may come to
 a fraction, or to more than a number of the program can be, but nothing
 on the way, a number written among them, may be past 128 bits, nor a
-shift up or a power be of more than 64. What it comes to is a whole
+shift up be of more than 64, nor a power of more than 64 either way. What it comes to is a whole
 number. The body of a `defmacro` is run as Common Lisp, since that is what
 a macro is.
 
 **Decided.** The compiler is to give a ROM or refuse, whatever it is
 given, and not stop with an error of Lisp's own. Refused: a definition
 that holds itself, or is of more than 30,000 conses; one nested thousands
-deep, which is as deep as the stack of the Lisp it runs in goes; a macro,
-an inline function or a type put in place more than 200,000 times, as
-one that makes two of itself is; a type written with itself; a file that
-can't be read. The first two stop the rest of the program being looked
-at. The tests hold the compiler to this by damaging programs that are
+deep, which is as deep as the stack of the Lisp it runs in goes; a
+definition in which macros, inline functions and types are put in place
+more than 200,000 times, as one that makes two of itself is; a type
+written with itself; a file that can't be read. The first three stop the
+rest of the program being looked at. The tests hold the compiler to this by damaging programs that are
 right: see `tests/lisp/damage.lisp`.
 
 What it is not held to: the body of a `defmacro` is Common Lisp that the

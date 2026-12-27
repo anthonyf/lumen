@@ -182,7 +182,7 @@ as malformed, in words that have SAYS in them."
   ("a macro that makes two of itself, twenty-five deep"
    ((defmacro m (n) (if (= n 0) 1 `(progn (m ,(1- n)) (m ,(1- n)))))
     (defun main () (m 25)))
-   xo-lisp:malformed-form nil "more than 200,000 times")
+   xo-lisp:malformed-form nil "than 200,000 times here")
   ("a constant worked out with what is not arithmetic"
    ((defconstant k (char-code #\a)) (defun main () k))
    xo-lisp:not-constant nil "only the arithmetic of Common Lisp can"))
@@ -224,4 +224,38 @@ as malformed, in words that have SAYS in them."
     (deftype t11 () '(function (t10 t10) t10)) (deftype t12 () '(function (t11 t11) t11))
     (deftype t13 () '(function (t12 t12) t12)) (deftype t14 () '(function (t13 t13) t13))
     (defun main () (let ((x 1)) (declare (type t14 x)) x)))
-   xo-lisp:malformed-form nil "more than 200,000 times"))
+   xo-lisp:malformed-form nil "than 200,000 times here"))
+
+(define-refusal-tests
+  ("a constant that is past 128 bits on the way, among many"
+   ((defconstant k (* 170141183460469231731687303715884105728
+                      170141183460469231731687303715884105728 0))
+    (defun main () k))
+   xo-lisp:not-constant nil "more than a constant can be worked out through")
+  ("a constant from a number written past 128 bits"
+   ((defconstant k (min 0 680564733841876926926749214863536422912)) (defun main () k))
+   xo-lisp:not-constant nil "A number written here is more than"))
+
+(define-run-tests
+  ("a constant of many numbers taken two at a time"
+   ((defconstant k (+ (* 2 3 4) (- 100 1 2 3) (max 1 9 4) (logior 1 2 4) (/ 120 2 3)))
+    (defun main () k))
+   154))
+
+(define-test "after a type that makes too many of itself, the next definition is right"
+  (let ((refusals
+          (xo-lisp:check-program
+           (append
+            '((deftype t0 () '(unsigned-byte 8)))
+            (loop for i from 1 to 14
+                  collect `(deftype ,(intern (format nil "TY~D" i) '#:xo-lisp/tests) ()
+                             '(function (,(if (= i 1) 't0
+                                              (intern (format nil "TY~D" (1- i)) '#:xo-lisp/tests))
+                                         ,(if (= i 1) 't0
+                                              (intern (format nil "TY~D" (1- i)) '#:xo-lisp/tests)))
+                               ,(if (= i 1) 't0
+                                    (intern (format nil "TY~D" (1- i)) '#:xo-lisp/tests)))))
+            '((defun f (x) (declare (type ty14 x)) 1)
+              (defun h (x) (the (unsigned-byte 8) x))
+              (defun main () (h 3)))))))
+    (= 1 (length refusals))))
