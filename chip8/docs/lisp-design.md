@@ -421,23 +421,28 @@ Common Lisp: `+ - * / floor ceiling truncate round mod rem ash logand
 logior logxor lognot logandc1 logandc2 min max 1+ 1- abs signum expt gcd
 lcm isqrt integer-length logcount`. It is not run as Common Lisp, which
 could do anything, and take for ever doing it. On the way it may come to
-a fraction, or to more than a number of the program can be, but not to
-more than 128 bits, and not by a shift up or a power of more than 64. The
-body of a `defmacro` is run as Common Lisp, since that is what a macro is.
+a fraction, or to more than a number of the program can be, but nothing
+on the way, a number written among them, may be past 128 bits, nor a
+shift up or a power be of more than 64. What it comes to is a whole
+number. The body of a `defmacro` is run as Common Lisp, since that is what
+a macro is.
 
 **Decided.** The compiler is to give a ROM or refuse, whatever it is
-given, and not stop with an error of Lisp's own. Refused, each with its
-own message: a form that holds itself; a definition of more than 30,000
-conses; one nested thousands deep, which is as deep as the stack of the
-Lisp it runs in goes; a macro or an inline function put in place more
-than 200,000 times, as one that makes two of itself is; a type written
-with itself; a file that can't be read. The tests hold it to that by
-damaging programs that are right: see `tests/lisp/damage.lisp`.
+given, and not stop with an error of Lisp's own. Refused: a definition
+that holds itself, or is of more than 30,000 conses; one nested thousands
+deep, which is as deep as the stack of the Lisp it runs in goes; a macro,
+an inline function or a type put in place more than 200,000 times, as
+one that makes two of itself is; a type written with itself; a file that
+can't be read. The first two stop the rest of the program being looked
+at. The tests hold the compiler to this by damaging programs that are
+right: see `tests/lisp/damage.lisp`.
 
 What it is not held to: the body of a `defmacro` is Common Lisp that the
 program wrote, and can loop for ever or do anything else to the
-compiler; and a program can be made that is inside every limit above and
-still takes a minute to refuse.
+compiler; a file of hundreds of megabytes, or a number of millions of
+digits, is read by Lisp's reader before the compiler sees it; and a
+program can be made that is inside every limit above and still takes
+some seconds to refuse.
 
 **Open.** How signed comparison is compiled. The machine compares unsigned
 only; flipping the top bit of both sides before comparing is one way.

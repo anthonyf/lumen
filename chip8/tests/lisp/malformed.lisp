@@ -193,12 +193,35 @@ as malformed, in words that have SAYS in them."
     (defun main () k))
    74))
 
-(define-test "one definition that holds itself is refused, and the rest still looked at"
+(define-test "a definition that holds itself is the one thing refused, and named"
   (let* ((form (list 'unknown-thing 1))
          (refusals (progn
                      (setf (cdr (last form)) form)
                      (xo-lisp:check-program
                       (list (list 'defun 'bad '() form)
-                            '(defun other () (no-such-function))
-                            '(defun main () 1))))))
-    (= 2 (length refusals))))
+                            '(defun other () (bad))
+                            '(defun main () (other)))))))
+    (and (= 1 (length refusals))
+         (eq 'bad (xo-lisp:refusal-definition (first refusals))))))
+
+(define-refusal-tests
+  ("a constant through a power far below nought"
+   ((defconstant k (floor (expt 3 -30000000))) (defun main () k))
+   xo-lisp:not-constant nil "more than a constant can be worked out through")
+  ("a constant through a fraction of a hundred thousand bits"
+   ((defconstant k (floor (expt 2 -100000))) (defun main () k))
+   xo-lisp:not-constant)
+  ("a constant that is not whole"
+   ((defconstant k (/ 7 2)) (defun main () k))
+   xo-lisp:not-constant nil "comes to 7/2, and a constant is a whole number")
+  ("a type that makes three of itself, fourteen deep"
+   ((deftype t0 () '(unsigned-byte 8))
+    (deftype t1 () '(function (t0 t0) t0)) (deftype t2 () '(function (t1 t1) t1))
+    (deftype t3 () '(function (t2 t2) t2)) (deftype t4 () '(function (t3 t3) t3))
+    (deftype t5 () '(function (t4 t4) t4)) (deftype t6 () '(function (t5 t5) t5))
+    (deftype t7 () '(function (t6 t6) t6)) (deftype t8 () '(function (t7 t7) t7))
+    (deftype t9 () '(function (t8 t8) t8)) (deftype t10 () '(function (t9 t9) t9))
+    (deftype t11 () '(function (t10 t10) t10)) (deftype t12 () '(function (t11 t11) t11))
+    (deftype t13 () '(function (t12 t12) t12)) (deftype t14 () '(function (t13 t13) t13))
+    (defun main () (let ((x 1)) (declare (type t14 x)) x)))
+   xo-lisp:malformed-form nil "more than 200,000 times"))
