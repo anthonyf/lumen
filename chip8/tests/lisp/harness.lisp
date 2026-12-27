@@ -12,7 +12,7 @@
 (defpackage #:xo-lisp/tests
   (:use #:cl)
   (:import-from #:xo-lisp #:move #:asm #:owned #:mutable)
-  (:export #:run-tests #:record-roms #:catalog))
+  (:export #:run-tests #:record-roms #:catalog #:damage))
 (in-package #:xo-lisp/tests)
 
 ;;; --- Tests, and what they report ----------------------------------------
