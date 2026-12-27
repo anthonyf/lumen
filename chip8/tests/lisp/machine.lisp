@@ -224,3 +224,40 @@
     (defun main ()
       (asm (ld i (if (< *p* 2) dot dot)) (drw v0 v0 1) (ld v0 vf))))
    xo-lisp:not-built nil "Give it to a variable outside the ASM"))
+
+(define-run-tests
+  ("I pointed where a variable that stands for a number says"
+   ((defsprite dot "#.......")
+    (defun main ()
+      (let ((p 1000))
+        (the (unsigned-byte 8) (asm (ld i p) (ld i dot) (ld v0 [i]))))))
+   128)
+  ("I pointed at a constant, and at one worked out from it"
+   ((defconstant +p+ 1000)
+    (defsprite dot "#.......")
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i +p+) (ld i (+ +p+ 4)) (ld i dot) (ld v0 [i])))))
+   128)
+  ("a sprite drawn three calls deep, where every variable is kept in memory"
+   ((defsprite dot "#.......")
+    (defun dr (s x y) (declare (type (sprite 1) s) (type (unsigned-byte 8) x y))
+      (draw-on 3 s x y)
+      (if (draw-on 3 s x y) 1 2))
+    (defun mid (s a b c d e f) (declare (type (sprite 1) s)) (+ (dr s a b) c d e f))
+    (defun top (s a b c d e f) (declare (type (sprite 1) s)) (+ (mid s a b c d e f) c d e f))
+    (defun main () (top dot 5 6 0 0 0 0)))
+   1)
+  ("I pointed where a global says, between two more globals as registers"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6)
+    (defun main ()
+      (asm (ld i *s*) (drw *x* *y* 1))
+      (if (the boolean (asm (ld i *s*) (drw *x* *y* 1) (ld v0 vf))) 1 2)))
+   1)
+  ("globals changed in an ASM before and after I is pointed where another says"
+   ((defsprite dot "#.......")
+    (defvar *s* dot) (defvar *x* 5) (defvar *y* 6) (defvar *z* 1)
+    (defun main ()
+      (asm (ld *y* 9) (ld *z* 4) (add *x* *y*) (ld i *s*) (add *y* *z*) (drw *x* *y* 1))
+      (+ *x* (* 10 *y*) (* 100 *z*))))
+   32))

@@ -1824,9 +1824,12 @@ registers, so like `wait` they are small functions and not inline.
   program is compiled: the rows of `DRW`, the planes of `PLANE`, the mask of
   `RND`, and how far `SCD` and `SCU` scroll. The compiler refuses a call
   where one of these is worked out as the program runs.
-- **A sprite or a sound where `I` is set**: if it is a constant, the compiler
-  writes a long load of its address, and if it is a value worked out as the
-  program runs, the routine that follows a pointer.
+- **A sprite or a sound where `I` is set**: if it is a constant, or a
+  number that is known, the compiler writes a long load of its address. If
+  it is a variable, its two bytes go straight to the routine that follows
+  a pointer, and no register that the instructions round it use is
+  changed: not `V0` and `V1`. Anything else, which would have to be worked
+  out there, is refused: it can be given to a variable outside the `asm`.
 
 **Open.**
 
