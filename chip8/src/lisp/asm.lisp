@@ -14,6 +14,58 @@
   '("LD" "ADD" "SUB" "SUBN" "OR" "AND" "XOR" "SHR" "SHL" "RND")
   "The instructions that change their first operand.")
 
+(defun asm-writes-p (instruction at)
+  "Whether INSTRUCTION changes its operand numbered AT. LOAD changes both
+of those it names."
+  (or (named-p (first instruction) "LOAD")
+      (and (zerop at)
+           (apply #'named-p (first instruction) *asm-writers*))))
+
+(defun assembly-writes-p (node var)
+  "Whether the ASM that is NODE changes VAR."
+  (some (lambda (instruction)
+          (and (consp instruction)
+               (loop for thing in (rest instruction)
+                     for at from 0
+                     thereis (and (consp thing) (eq (first thing) :var)
+                                  (eq (second thing) var)
+                                  (asm-writes-p instruction at)))))
+        (assembly-forms node)))
+
+(defun check-run (instruction form)
+  "INSTRUCTION, of the ASM that is FORM, if it fills no run of registers
+that a variable ends. Which registers lie between two variables, or
+between V0 and one, is not for a program to know: the compiler keeps
+variables where it likes. One variable alone, as (load x x), is one
+register."
+  (labels ((named-var-p (thing) (and (consp thing) (eq (first thing) :var)))
+         (no (which why)
+           (refuse 'malformed-form form
+                   "~S fills ~A, and which registers those are is not for a ~
+                    program to know: the compiler keeps variables where it ~
+                    likes. ~:[Fill V0 and V1, and take what is wanted from ~
+                    them~;Give LOAD one variable twice, as (load x x), to ~
+                    fill that one~]."
+                   (cons (first instruction)
+                         (mapcar (lambda (thing)
+                                   (if (named-var-p thing) (var-name (second thing)) thing))
+                                 (rest instruction)))
+                   why
+                   (named-p (first instruction) "LOAD")
+                   :about (var-name which))))
+    (destructuring-bind (&optional one two &rest more) (rest instruction)
+      (declare (ignore more))
+      (cond ((named-p (first instruction) "LOAD")
+             (when (and (or (named-var-p one) (named-var-p two))
+                        (not (and (named-var-p one) (named-var-p two)
+                                  (eq (second one) (second two)))))
+               (no (second (if (named-var-p one) one two))
+                   "every register from the first of these to the last")))
+            ((and (named-p (first instruction) "LD") (named-var-p one)
+                  (symbolp two) (named-p two "[I]" "R"))
+             (no (second one) "every register from V0 to this one"))))
+    instruction))
+
 (defun asm-register-p (symbol)
   (and (chip8:register-number symbol) t))
 
@@ -42,8 +94,7 @@
                                (gethash thing (program-globals *program*)))
                            (let ((var (or (cdr (assoc thing *vars*))
                                           (gethash thing (program-globals *program*)))))
-                             (when (and (zerop at)
-                                        (apply #'named-p (first instruction) *asm-writers*))
+                             (when (asm-writes-p instruction at)
                                (setf (var-assigned-p var) t))
                              ;; It has to hold a number, and never NIL:
                              ;; see REFUSE-ASM.
@@ -64,10 +115,12 @@
                     collect (cond ((and item (symbolp item)) (cdr (assoc item labels)))
                                   ((and (consp item) (proper-list-p item)
                                         (symbolp (first item)))
-                                   (cons (first item)
-                                         (loop for thing in (rest item)
-                                               for at from 0
-                                               collect (operand thing item at))))
+                                   (check-run
+                                    (cons (first item)
+                                          (loop for thing in (rest item)
+                                                for at from 0
+                                                collect (operand thing item at)))
+                                    form))
                                   (t (refuse 'malformed-form form
                                              "~S is not an instruction." item))))))))
 
@@ -108,10 +161,7 @@ instruction holds in itself."
                    (setf found (cons var (scratch instruction)))
                    (push found loaded)
                    (load-var var (cdr found)))
-                 ;; LOAD changes every register from its first to its last.
-                 (when (or (named-p (first instruction) "LOAD")
-                           (and (zerop at)
-                                (apply #'named-p (first instruction) *asm-writers*)))
+                 (when (asm-writes-p instruction at)
                    (pushnew var written))
                  (v (cdr found))))
              (constant-operand (value instruction at)
@@ -174,8 +224,10 @@ instruction holds in itself."
                                        (not (eq :boolean (resolve (node-type target)))))
                             (refuse 'malformed-form (node-form node)
                                     "I is pointed at an address, from 0 to ~
-                                     65535, and ~S is not one."
-                                    (node-form target)))
+                                     65535, and ~A is not one."
+                                    (if (eq (first thing) :var)
+                                        (var-name (second thing))
+                                        (node-form target))))
                           (emit 'ld 'i (list 'long number)))
                          ((reference-p target)
                           (point-at-var (reference-var target)))
@@ -225,17 +277,6 @@ instruction holds in itself."
                               (not (var-registers (second thing)))
                               (not (asm-needs-number-p instruction at)))
                      (in-memory (second thing) instruction at)))))
-      ;; An instruction that fills a run of registers changes those between
-      ;; the ones it names, and which variables are in them is not told
-      ;; here: every variable fetched from memory is put back.
-      (when (some (lambda (instruction)
-                    (and (consp instruction)
-                         (or (named-p (first instruction) "LOAD")
-                             (and (named-p (first instruction) "LD")
-                                  (symbolp (third instruction))
-                                  (named-p (third instruction) "[I]")))))
-                  (assembly-forms node))
-        (dolist (entry loaded) (pushnew (car entry) written)))
       (dolist (instruction (assembly-forms node))
         ;; A skip goes over one instruction of the machine's. What is
         ;; written after it has to be one, and not several.

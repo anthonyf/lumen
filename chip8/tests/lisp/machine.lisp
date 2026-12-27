@@ -306,21 +306,6 @@
    xo-lisp:malformed-form nil "A skip goes over one instruction"))
 
 (define-run-tests
-  ("LOAD over a run of three variables in memory, and I pointed after"
-   ((defsprite data "#......." ".#......" "..#.....") (defsprite two "##......")
-    (defvar *s* two) (defvar *a* 1) (defvar *b* 2) (defvar *c* 3)
-    (defun main ()
-      (the (unsigned-byte 8)
-           (asm (ld v0 *a*) (ld v0 *b*) (ld v0 *c*) (ld i data) (load *a* *c*)
-                (ld i *s*) (ld v0 *b*)))))
-   64)
-  ("LOAD over a run of three variables in memory keeps all three"
-   ((defsprite data "#......." ".#......" "..#.....")
-    (defvar *a* 1) (defvar *b* 2) (defvar *c* 3)
-    (defun main ()
-      (asm (ld v0 *a*) (ld v0 *b*) (ld v0 *c*) (ld i data) (load *a* *c*))
-      (+ *a* *b* *c*)))
-   224)
   ("a skip that is taken, over one instruction"
    ((defun main () (the (unsigned-byte 8) (asm (ld v0 1) (se v0 1) (ld v0 7)))))
    1)
@@ -339,3 +324,48 @@
   ("I pointed at what is true"
    ((defun main () (let ((p t)) (asm (ld i p))) 1))
    xo-lisp:malformed-form))
+
+(define-refusal-tests
+  ("LOAD from one variable to another"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1) (defvar *c* 3)
+    (defun main () (asm (ld i data) (load *a* *c*)) (+ *a* *c*)))
+   xo-lisp:malformed-form nil "Give LOAD one variable twice")
+  ("LOAD from a register to a variable"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1)
+    (defun main () (asm (ld i data) (load v0 *a*)) *a*))
+   xo-lisp:malformed-form)
+  ("every register up to a variable filled from memory"
+   ((defsprite data "#......." ".#......" "..#.....")
+    (defvar *a* 1)
+    (defun main () (asm (ld i data) (ld *a* [i])) *a*))
+   xo-lisp:malformed-form nil "every register from V0 to this one")
+  ("every register up to a variable filled from the flags"
+   ((defvar *a* 1)
+    (defun main () (asm (ld *a* r)) *a*))
+   xo-lisp:malformed-form)
+  ("I pointed where a variable that is less than nought says"
+   ((defun main () (let ((p -1)) (asm (ld i p))) 1))
+   xo-lisp:malformed-form nil "and P is not one"))
+
+(define-run-tests
+  ("a variable in memory read before an ASM that fills it with LOAD"
+   ((defsprite data "#.......")
+    (defun go1 (f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 b)
+      (+ b (the (unsigned-byte 8) (asm (ld i data) (load b b) (ld v0 1)))
+         f0 f1 f2 f3 f4 f5 f6 f7 f8 f9))
+    (defun main () (go1 1 1 1 1 1 1 1 1 1 1 2)))
+   13)
+  ("a variable read before an ASM that changes it"
+   ((defvar *q* 3)
+    (defun main ()
+      (let ((x *q*))
+        (+ x (the (unsigned-byte 8) (asm (ld x 9) (ld v0 1)))))))
+   4)
+  ("V0 and V1 filled from memory, with a variable in memory read after"
+   ((defsprite data "#......." ".#......")
+    (defvar *a* 5)
+    (defun main ()
+      (the (unsigned-byte 8) (asm (ld i data) (ld v1 [i]) (add v0 v1) (add v0 *a*)))))
+   197))
