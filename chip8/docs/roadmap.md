@@ -29,9 +29,8 @@ itself only where that is a jump. What is left:
   `cdr`, `pop` and `nth` of an empty list give NIL, as in Common Lisp,
   and nothing is read; used as a number, or written to, the program
   stops. What is left: the first of a list of numbers of 16 bits, and
-  one given to a variable that a kept `lambda` or an `asm` uses, can't
-  be NIL yet, so those stop for an empty list where Common Lisp would
-  go on.
+  one given to a variable that is declared a number, can't be NIL yet,
+  so those stop for an empty list where Common Lisp would go on.
 - **NIL where a number is used. Done.** A number or NIL used as a number
   is looked at as the program runs, and stops it if it is NIL, as Common
   Lisp signals an error. It was refused before, which turned away right

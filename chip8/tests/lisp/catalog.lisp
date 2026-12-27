@@ -679,6 +679,37 @@
     (defun main () (let ((x (when (= *n* 1) 4))) (+ x 1) 9)))
    :stops "The sum is worked out though it is not wanted, as Common Lisp works it out."
    :lisp-signals t)
+  ;; What is only given on is not looked at.
+  ("a variable given NIL after the test, and copied to another that is tested"
+   (let ((x 5) (y 0)) (when x (setq x nil) (setq y x)) (if y 1 2))
+   :gives 2)
+  ("a variable given NIL after the test, as a part of an OR"
+   (let ((x 5)) (when x (setq x nil) (or x 7)))
+   :gives 7)
+  ("a variable given NIL after the test, given to a function that tests it"
+   ((defun g (a) (if a 1 2))
+    (defun main () (let ((x 5)) (when x (setq x nil) (g x)))))
+   :gives 2)
+  ("a variable given NIL after the test, and given back by its function"
+   ((defun f () (let ((x 5)) (when x (setq x nil) x)))
+    (defun main () (if (f) 1 2)))
+   :gives 2)
+  ("a variable known through another that is given a new value, and given back"
+   (let ((z 1)) (let ((none (null z))) (setq z nil) (if none 1 z)))
+   :gives nil)
+  ("a variable known through another that is given a new value, as the last of an AND"
+   (let* ((x nil) (y x)) (setq y 1) (and y x))
+   :gives nil)
+  ("a variable given what is popped after the test at the head of a loop, and copied"
+   (let ((l (list 1 2 3)) (x 0) (last 0) (n 0))
+     (loop (unless x (return)) (setq x (pop l)) (setq last x) (incf n))
+     (if last 100 n))
+   :gives 4)
+  ("a number or NIL compared with a number by EQ, where it is NIL"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4))) (if (eq x 0) 1 2))))
+   :stops "EQ takes two numbers."
+   :lisp-gives 2 :lifts "an EQ of a number or NIL with a number")
   ;; Where only numbers are held, NIL can't be put, and the program stops
   ;; though Common Lisp goes on.
   ("NIL put in a list of numbers"

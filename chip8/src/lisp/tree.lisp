@@ -79,8 +79,13 @@
 (defstruct nvar
   state           ; T once it is known that it may
   tested-p        ; whether what is in the place is ever tested
-  local-p         ; whether the place is a variable of a LET
   nil-given-p     ; whether NIL itself, written out, is given to the place
+  direct-to       ; places that are DIRECT-P if this one is, and that
+                  ; hold NIL only if more than that is so: what an IF
+                  ; gives, of what its second arm does
+  direct-p        ; whether NIL, or what is a number or NIL by what it
+                  ; is, is given to the place: not only the first of a
+                  ; list, or another place that such a thing is given to
   declared-p      ; whether the place is declared a number, and so is one
   (to '()))       ; the NVARs of the places that what is here is given to
 

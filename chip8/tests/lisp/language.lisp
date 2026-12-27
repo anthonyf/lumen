@@ -633,6 +633,42 @@
    #.(chain-of-calls 17)
    xo-lisp:calls-too-deep))
 
+;;; What takes only numbers is given a variable that holds the first of a
+;;; list: it is looked at there, and nothing is refused.
+(define-run-tests
+  ("the first of a list in a variable, given to what goes into an instruction"
+   ((defun main () (let ((l (list 3 4))) (let ((x (car l))) (buzz x) x))))
+   3)
+  ("the first of a list given by SETQ to a variable that goes into an instruction"
+   ((defun main () (let ((l (list 3 4)) (x 0)) (setq x (car l)) (buzz x) x)))
+   3)
+  ("what a function gives of a list, given to what goes into an instruction"
+   ((defun hd (l) (car l))
+    (defun main () (let ((l (list 3 4))) (buzz (hd l)) 1)))
+   1)
+  ("the first of a list in a variable that a LAMBDA that is kept uses"
+   ((defun mk (l) (let ((x (car l))) (lambda (y) (+ x y))))
+    (defun main ()
+      (let ((l (list 3 4)))
+        (let ((f (mk l)))
+          (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+          (funcall f 2)))))
+   5)
+  ("the first of a list in a variable, given to a function that is also kept as a value"
+   ((defun ap (g)
+      (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
+      (funcall g 1))
+    (defun g (e) (+ e 1))
+    (defun main () (let ((l (list 3 4))) (let ((x (car l))) (+ (ap #'g) (g x))))))
+   6))
+
+(define-test "the first of an empty list in a variable, given to what goes into an instruction, stops the program"
+  (handler-case
+      (progn (run-program '((defun main ()
+                              (let ((l (list 3))) (pop l) (let ((x (car l))) (buzz x) 7)))))
+             nil)
+    (nil-as-number () t)))
+
 (define-run-tests
   ("calls sixteen deep are taken"
    #.(chain-of-calls 16)
