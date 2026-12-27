@@ -462,6 +462,7 @@ is not into the heap, which is NIL, or something in the ROM."
     (dolist (item (reverse thing))
       (let ((label (make-label "Q"))
             (slot (cond ((integerp item)
+                         (check-number-fits item form)
                          (unify element (make-integer-tvar item) form)
                          (list (byte-of item :high) (byte-of item :low)))
                         ((listp item)

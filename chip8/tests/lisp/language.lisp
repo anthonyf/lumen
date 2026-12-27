@@ -1077,3 +1077,37 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
    ((defun f (a) (declare (type (unsigned-byte 16) a)) (rem a 0))
     (defun main () (f 3)))
    xo-lisp:divide-by-nought))
+
+;;; --- A number that no type holds --------------------------------------------
+
+(define-run-tests
+  ("the largest number and the least that can be written"
+   ((defun f (a b) (declare (type (unsigned-byte 16) a) (type (signed-byte 16) b))
+      (if (and (= a 65535) (= b -32768)) 1 2))
+    (defun main () (f 65535 -32768)))
+   1))
+
+(define-refusal-tests
+  ("a number more than 16 bits hold, compared"
+   ((defun f (k) (if (= k 65541) 7 1))
+    (defun main () (f 5)))
+   xo-lisp:type-mismatch nil "the numbers go from -32768 to 65535")
+  ("a number one more than 16 bits hold"
+   ((defun main () 65536))
+   xo-lisp:type-mismatch nil "65536 is more than a number can be")
+  ("a number less than 16 bits with a sign hold"
+   ((defun main () -32769))
+   xo-lisp:type-mismatch nil "-32769 is less than a number can be")
+  ("a number too big as the first value of a variable"
+   ((defun main () (let ((x 70000)) x)))
+   xo-lisp:type-mismatch)
+  ("a number too big in a quoted list"
+   ((defun main () (let ((l '(1 70000))) (car (cdr l)))))
+   xo-lisp:type-mismatch)
+  ("a number too big as a global variable's value"
+   ((defvar *x* 70000) (defun main () *x*))
+   xo-lisp:type-mismatch)
+  ("a number too big as the key of a CASE"
+   ((defun f (k) (case k (65536 7) (t 1)))
+    (defun main () (f 0)))
+   xo-lisp:type-mismatch))

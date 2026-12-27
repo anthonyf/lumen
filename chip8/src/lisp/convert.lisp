@@ -105,6 +105,15 @@ program wrote EXPANDER, so whatever goes wrong in it is the program's."
 
 ;;; --- Bodies and declarations --------------------------------------------
 
+(defun check-number-fits (number form)
+  "Refuse FORM, where NUMBER is written, if no type holds NUMBER: it would
+be cut down to a number that some type does hold, which is another."
+  (unless (<= -32768 number 65535)
+    (refuse 'type-mismatch form
+            "~D is ~:[less~;more~] than a number can be here: the numbers ~
+             go from -32768 to 65535."
+            number (plusp number))))
+
 (defun parse-body (body)
   "The declarations at the start of BODY, and the forms after them. A
 string before the forms is taken for documentation and dropped."
@@ -532,7 +541,9 @@ wanted."
          (let ((node (convert (third form))))
            (unify (second form) (node-type node) (third form))
            node))
-        ((integerp form) (constant form (make-integer-tvar form) form))
+        ((integerp form)
+         (check-number-fits form form)
+         (constant form (make-integer-tvar form) form))
         ((null form) (nil-node form))
         ((eq form t) (constant 1 :boolean form))
         ((characterp form) (not-built form "Characters are"))
