@@ -200,8 +200,8 @@ that says which, so that 0 is not NIL.
 
 A number or NIL is not a number. Used as one, as in `(+ at 1)`, it is
 looked at as the program runs: if it is NIL the program stops, with a 6
-for why, where Common Lisp signals an error. Nothing is refused for it,
-since whether it is NIL there is often known only as the program runs.
+for why, where Common Lisp signals an error. It is not refused, since
+whether it is NIL there is often known only as the program runs.
 
 Where it has been tested and found not to be NIL it is the number, and
 nothing is looked at:
@@ -271,14 +271,20 @@ So far:
   test. A global variable is not, since any function may change it: it
   is looked at at each use, and costs nothing if it is put in a `let`
   first.
-- A `lambda` that is kept can't capture a variable that holds a number or
-  NIL: a closure captures only numbers so far.
+- A `lambda` that is kept can't capture a variable that is given NIL, or
+  a number or NIL by what it is, as `(when c 5)`: a closure captures
+  only numbers so far. One that is given only the first of a list, or a
+  variable that holds one, is a number, looked at where it is given.
 - A list or an array holds numbers, or lists, and not a number or NIL. A
   variable, a parameter, a field of a structure, and what a function
   that is called by name gives can.
 - A function that is kept as a value can't give a number or NIL, unless
   it is kept only where a function that gives nothing is wanted, nor
-  take one: the type of a function can't say so.
+  take one: the type of a function can't say so. What it gives that is
+  only the first of a list is a number, looked at where it gives it.
+- `eq` takes two numbers, so a number or NIL compared with a number by
+  it is looked at, and stops the program if it is NIL: `(eq x nil)`,
+  `(null x)` and `(not x)` ask whether it is.
 - A list or an array of numbers holds no NIL, nor does a field declared
   a number: a number or NIL put there is looked at, and the program
   stops if it is NIL, though Common Lisp would put it there. The key of
@@ -286,9 +292,11 @@ So far:
 - The parts of an `or`, as the arms of an `if`, are of one type, though
   it is only tested: `(or n flag)`, with `n` a number or NIL and `flag`
   true or false, is refused. `(or (and n t) flag)` is not.
-- An `asm` takes a variable that holds a number, and not one that holds a
-  number or NIL, though it has been tested: bind the number to a
-  variable of its own.
+- An `asm` takes a variable that holds a number, and not one that is
+  given NIL or `(when c 5)`, though it has been tested: bind the number
+  to a variable of its own. One that is given only the first of a list,
+  or a variable that holds one, is a number, looked at where it is
+  given.
 - What a test finds is kept for 128 variables, and through 64 others at
   most; past that, a variable has to be tested again.
 - An `and` whose last part is a number of 16 bits, and whose other parts
@@ -564,7 +572,9 @@ goes on with a number that was not there:
 - A variable declared a number is one.
 - A variable that a `lambda` that is kept uses, or that an `asm` names,
   is a number: those take only numbers so far. So is what a function
-  that is kept as a value gives or takes.
+  that is kept as a value gives or takes. Given a variable that holds
+  the first of a list, as `(buzz x)` is, it is looked at there, and the
+  program stops if there was none.
 - `(car nil)` written out, with no list to be empty, in a variable.
 
 Still wrong, and not of the empty list only: a field read or written
@@ -1831,8 +1841,12 @@ the other way.
 a number or NIL holds a byte that says which, and where it is used as a
 number without a test having found it one, the byte is looked at first:
 three instructions. Common Lisp signals an error there, so a program
-that is right in Common Lisp never stops for it, but for where only a
-number can be held: see "A place can hold a number or NIL".
+that is right in Common Lisp does not stop for it, but for where only a
+number can be held, and where it is compared by `eq` with a number,
+which takes two numbers so far: see "A place can hold a number or NIL".
+
+What is only given on is not looked at: put in another variable, given
+to a function, given back, or tested.
 
 It was refused where the program was compiled, until the refusals came
 to turn away programs that were right: a variable that a loop gives what
