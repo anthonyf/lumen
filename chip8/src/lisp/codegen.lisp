@@ -1360,6 +1360,17 @@ NIL if the list is empty."
                      (values nil nil))
                     (t (constant-value argument))))))
 
+;;; A number or NIL where a number is wanted: the number, or the program
+;;; stops, as Common Lisp signals an error for NIL there.
+(define-primitive "%NUMBER" (1)
+  :generator (lambda (node)
+               (gen (first (primitive-arguments node)))
+               (use-routine "%STOP")
+               (emit 'sne (v 0) 0)
+               (emit 'jp '%no-number)
+               (emit 'ld (v 0) (v 1)))
+  :stops-p t)
+
 ;;; The first of a list that a THE says is a number: worked out wherever
 ;;; it is come to, so that the program stops if the list is empty.
 (define-primitive "%THE" (1)

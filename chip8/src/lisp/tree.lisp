@@ -6,6 +6,8 @@
 ;;; --- The program --------------------------------------------------------
 
 (defstruct program
+  (checked (make-hash-table :test #'eq)) ; nodes that give a number or NIL
+                  ; where a number is wanted: looked at as the program runs
   (firsts '())    ; (nvar type form): places given the first of a list of
                   ; numbers, which is NIL if the list is empty
   (functions (make-hash-table :test #'equal)) ; name, or (SETF name) -> FN
@@ -77,6 +79,14 @@
 (defstruct nvar
   state           ; T once it is known that it may
   tested-p        ; whether what is in the place is ever tested
+  nil-given-p     ; whether NIL itself, written out, is given to the place
+  direct-to       ; places that are DIRECT-P if this one is, and that
+                  ; hold NIL only if more than that is so: what an IF
+                  ; gives, of what its second arm does
+  direct-p        ; whether NIL, or what is a number or NIL by what it
+                  ; is, is given to the place: not only the first of a
+                  ; list, or another place that such a thing is given to
+  declared-p      ; whether the place is declared a number, and so is one
   (to '()))       ; the NVARs of the places that what is here is given to
 
 (defstruct var
