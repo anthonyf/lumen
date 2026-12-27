@@ -2536,9 +2536,11 @@ These were settled in the building, and none has been agreed:
   every function it might be. A function that ends by calling itself
   can't have moved a global variable that it reads the next time
   round, as a loop can't; it fills what it fills on every way through
-  it that ends without that call. Functions that end by calling each
-  other leave moved what any of them does, and are not known to fill
-  anything.
+  it that ends without that call, unless it moves the variable on a
+  way that goes round, when it is taken to leave it moved. Functions
+  that end by calling each other leave moved what any of them does,
+  and what they fill is not always known: it can depend on which of
+  them is called first.
 - **A variable moved in a loop has to be filled before it is read
   again.** It holds nothing the next time round. That is refused where
   something reads the variable, once the loop has gone round, before
