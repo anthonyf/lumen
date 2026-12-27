@@ -405,8 +405,15 @@ holds, from -32768 to 65535, and one outside that is refused, in a form
 and in a quoted list alike. So is a `defconstant` that comes to such a
 number, though the numbers it is worked out from may be any. It used to
 be cut down to its low 16 bits, so that `(= k 65541)` held for a `k` of 5.
-What a program works out as it runs wraps, and so does what the compiler
-works out ahead for it, as `(+ 65535 6)`; what it writes is what it means.
+What a program works out as it runs wraps. What the compiler works out
+ahead for it, as `(+ 65535 6)`, wraps where it stands alone, and is
+refused where it meets another number that no type holds with it, which
+any number does with 65541. What a program writes is what it means.
+
+**Open.** That is not one rule. `(- (+ 65535 6) 6)` is 65535 in Common
+Lisp and was 65535 here until it was refused, and `(+ 65535 6)` alone is
+5 here and 65541 there. It belongs with the question of whether a sum
+past its type should stop the program: see the roadmap.
 
 **Decided.** Numbers that are met in one place have to be ones that one
 type holds: two values of one variable, two items of one list, the two
