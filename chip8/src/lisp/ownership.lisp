@@ -567,6 +567,12 @@ that NODE in its turn ends with."
     (series (note-last (first (last (series-forms node))) outer))
     (conditional (note-last (conditional-then node) outer)
                  (note-last (conditional-else node) outer))
+    ;; What is given on as a number or NIL, or looked at for NIL, is the
+    ;; last thing still: only how the number is held comes after it.
+    (primitive
+     (when (member (primitive-name node) '("%FLOW" "%VALUE" "%NUMBER")
+                   :test #'string=)
+       (note-last (first (primitive-arguments node)) outer)))
     (binding
      (setf (gethash node *ending-with*) outer)
      ;; A block's value is whatever is put in its result, after which the

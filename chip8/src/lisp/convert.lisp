@@ -175,6 +175,7 @@ string before the forms is taken for documentation and dropped."
 NIL: that is looked at when the whole program has been converted."
   (when (number-type-p type)
     (setf (var-declared var) form)
+    (when (nvar-p (var-null var)) (setf (nvar-declared-p (var-null var)) t))
     (push (list var form *definition* *place*) (program-declared *program*)))
   (unify (with-own-widths type) (var-type var) form))
 
@@ -667,8 +668,14 @@ slots of DEFINER."
 where it is only tested, and may be one too; or :EFFECT, where it is not
 wanted."
   (let ((node (convert-form form context)))
-    (when (eq context :value) (oblige node form))
-    node))
+    (cond ((not (eq context :value)) node)
+          ;; What is known now to be a number or NIL, as a variable that
+          ;; is declared one is: it is the number, or the program stops.
+          ((maybe-type-p (node-type node))
+           (make-primitive :name "%NUMBER" :arguments (list node) :form form
+                           :type (second (prune (node-type node)))))
+          (t (oblige node form)
+             node))))
 
 (defun convert-form (form context)
   (cond ((and (consp form) (eq (first form) *held*))
@@ -1225,6 +1232,14 @@ the context :EFFECT nothing comes of what its body gives."
 ;;; A value that may be NIL is refused where it is used as a number: it is
 ;;; converted for its value, and not given to a place or tested.
 
+(defun be-direct (nvar)
+  "NVAR's place is given NIL, or what is a number or NIL by what it is,
+and so is every place it is given to: see SETTLE-NUMBER-PLACES."
+  (unless (nvar-direct-p nvar)
+    (setf (nvar-direct-p nvar) t)
+    (mapc #'be-direct (nvar-to nvar))
+    (mapc #'be-direct (nvar-direct-to nvar))))
+
 (defun may-be-nil (nvar)
   "NVAR's place may hold NIL, and so may every place it is given to."
   (unless (nvar-state nvar)
@@ -1261,14 +1276,22 @@ that says."
                              (place-null (assignment-var node)))
                             (t (null-of given))))
                     (null-of value))))
-             (primitive (if (string= "%FLOW" (primitive-name node))
+             ;; What is given to a place may be NIL as the place may. A
+             ;; variable read where a test found it a number may be, if
+             ;; the test turns out not to hold: see CHECK-NARROWED.
+             (primitive (if (member (primitive-name node) '("%FLOW" "%VALUE")
+                                    :test #'string=)
                             (primitive-data node)
                             (node-null node)))
              (t (node-null node))))))
 
 (defun null-p (null)
   "Whether NULL, as NULL-OF gives it, has turned out to say NIL may be."
-  (if (nvar-p null) (nvar-state null) null))
+  (if (nvar-p null)
+      ;; What is declared a number is one, whatever it is given: what it
+      ;; is given is looked at as the program runs.
+      (and (nvar-state null) (not (nvar-declared-p null)))
+      null))
 
 (defun oblige (node form)
   "What NODE gives is used as it is at FORM, and not tested or given to a
@@ -1298,19 +1321,43 @@ NIL if it never may."
            ;; which matters to a place that is tested: see SETTLE-FIRSTS.
            (when (and (nvar-p null) (first-of-list-p value))
              (push (list null type form) (program-firsts *program*)))
+           (when (and nil-p (nvar-p null)) (setf (nvar-nil-given-p null) t))
            (when (nvar-p null)
              (let ((from (if nil-p t (null-of value))))
-               (cond ((eq from t) (may-be-nil null))
+               (cond ((eq from t)
+                      (be-direct null)
+                      (may-be-nil null))
                      ((nvar-p from)
-                      (if (nvar-state from)
-                          (may-be-nil null)
-                          (push null (nvar-to from)))))))
-           (cond ((narrowable-p type)
-                  (make-primitive :name "%FLOW" :arguments (list value)
-                                  :type type :data null :form (node-form value)))
+                      ;; Kept though FROM is known to hold NIL by now:
+                      ;; how it comes to may be told yet.
+                      (push null (nvar-to from))
+                      (when (nvar-direct-p from) (be-direct null))
+                      (when (nvar-state from) (may-be-nil null))))))
+           (cond ((narrowable-p type) (flow-in value type null))
                  ;; A place that holds what NIL is one of, as a list.
                  (t (when nil-p (unify type (node-type value) form))
                     value))))))
+
+(defun flow-in (value type null)
+  "VALUE as what is given to a place of TYPE, which may hold NIL as NULL
+says. Where VALUE is a LET or a PROGN that ends in the first of a list,
+it is what the LET ends in that is given: the LET may own the list, and
+frees it once the first is read, when there is no telling a number from
+none."
+  (flet ((given (node)
+           (make-primitive :name "%FLOW" :arguments (list node)
+                           :type type :data null :form (node-form node))))
+    (cond ((not (first-of-list-p value)) (given value))
+          ((binding-p value)
+           (setf (binding-body value) (flow-in (binding-body value) type null)
+                 (node-type value) type)
+           value)
+          ((series-p value)
+           (let ((last (last (series-forms value))))
+             (setf (first last) (flow-in (first last) type null)
+                   (node-type value) type))
+           value)
+          (t (given value)))))
 
 (defun first-of-list-p (node)
   "Whether NODE gives the CAR of a list, or what is popped from one."
@@ -1343,12 +1390,14 @@ those found not to be NIL here."
     (cond ((and entry (narrowable-p (node-type node)))
            (let ((var (reference-var node))
                  (type (prune (node-type node))))
-             (push (list var (cdr entry) form *definition* *place*)
-                   (program-narrowed *program*))
-             (make-primitive :name "%VALUE" :arguments (list node) :form form
-                             :type (if (maybe-type-p type)
-                                       (second type)
-                                       (node-type node)))))
+             (let ((read (make-primitive :name "%VALUE" :arguments (list node)
+                                         :form form :data (make-nvar)
+                                         :type (if (maybe-type-p type)
+                                                   (second type)
+                                                   (node-type node)))))
+               (push (list var (cdr entry) form *definition* *place* read)
+                     (program-narrowed *program*))
+               read)))
           (t node))))
 
 ;;; Which variables are not NIL where a test has come out true, and which
@@ -1538,6 +1587,8 @@ two bytes or NIL can't be held yet."
                 (when (and (primitive-p else)
                            (string= "%FLOW" (primitive-name else)))
                   (setf (primitive-data else) null))
+                (push null (nvar-direct-to other))
+                (when (nvar-direct-p other) (be-direct null))
                 (push (list test other null) (program-tested *program*))
                 (make-conditional :test test
                                   :then then
