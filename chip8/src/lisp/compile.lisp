@@ -24,8 +24,8 @@ signalled.")
         (xo-lisp-error (condition)
           (push condition *refusals*)
           ;; Too much put in place is counted over the whole program, and
-          ;; nothing after it is looked at: it would be refused for the
-          ;; same.
+          ;; the rest of the program is not looked at: it would be
+          ;; refused for the same.
           (when (too-much-expanded-p) (throw 'stop-compiling nil))
           nil))
       (funcall function)))
