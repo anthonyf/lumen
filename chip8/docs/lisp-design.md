@@ -1554,8 +1554,9 @@ wrap round to nought.
 ### Running out of memory
 
 That the heap will not reach the top of memory can't be ruled out when the
-program is compiled. It is the one thing in this design that can fail as a
-program runs. There is no stack in memory to run out, and the machine's own
+program is compiled. It is one of the things in this design that can fail
+as a program runs: an index outside its array, which comes after, is
+another. There is no stack in memory to run out, and the machine's own
 stack of return addresses can't overflow: see "Return addresses".
 
 **Decided.** When it happens the program halts, and says so.
@@ -1585,12 +1586,16 @@ stops, which draws a 2 and the index. Nothing past the array is read or
 written.
 
 - **An index that is known when the program is compiled is not checked
-  as it runs.** One inside the array needs no check, and one outside it
-  is refused.
+  as it runs.** One inside the array needs no check. One outside it
+  stops the program where it is come to, and is not refused: the form
+  may be one that a test keeps the program from, as where a function
+  that looks at its index first is put in place with an index written
+  out, and the compiler can't always see that.
 - **Nor is one of a type that can't pass the end**: a number of 8 bits
   into an array of 256 elements or more.
-- **Any other costs a comparison and a jump**, four instructions for an
-  index of 8 bits, each time it is used. Leaving the check out where the
+- **Any other costs a comparison and a jump** each time it is used: four
+  or five instructions for an index of 8 bits, and from six to twelve
+  for one of 16. Leaving the check out where the
   compiler can see the index is inside, as in a `dotimes` up to the
   array's own length, is on the roadmap.
 
@@ -2378,4 +2383,5 @@ These were settled in the building, and none has been agreed:
   it can in Common Lisp: `(defun f (a &optional (b (+ a 1))) ...)` is
   refused.
 
-Nothing checks that an index is inside its array.
+An index outside its array stops the program: see "An index outside its
+array".
