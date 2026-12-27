@@ -495,13 +495,16 @@ goes, and NIL comes back if there is no MAIN yet."
                    (mapcar (lambda (form) (guarded (check-definition form) t)) forms))
       (return-from compile-program nil))
     (setf main (string main))
-    (handler-case (catch 'stop-compiling (compile-written forms main partial))
-      ;; The compiler goes down into a form as deep as it is written.
-      (storage-condition ()
-        (guarded
-          (refuse 'malformed-form nil
-                  "Something in this program is nested too deep, or is too ~
-                   long, for the compiler to follow."))))))
+    ;; The catch is outside, since the refusal below can be the one that
+    ;; stops the compiling.
+    (catch 'stop-compiling
+      (handler-case (compile-written forms main partial)
+        ;; The compiler goes down into a form as deep as it is written.
+        (storage-condition ()
+          (guarded
+            (refuse 'malformed-form nil
+                    "Something in this program is nested too deep, or is too ~
+                     long, for the compiler to follow.")))))))
 
 (defun check-written (forms main)
   "Refuse what can't be gone through: FORMS that are no list, a form that
@@ -613,7 +616,8 @@ this machine."
 mistake stops one definition, and the rest are still looked at. Gives back
 the refusals, in the order they were found, and the COMPILED if there were
 none. A definition that can't be gone through at all, which holds itself
-or is nested too deep, is refused with nothing else looked at."
+or is nested too deep, or a program that puts too much in place, is
+refused and the rest of the program is not looked at."
   (let* ((*collecting* t)
          (*refusals* '())
          (compiled (compile-program forms :main main :partial partial)))
