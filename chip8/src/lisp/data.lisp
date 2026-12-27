@@ -37,6 +37,16 @@ own, nor the keywords, nor none at all."
               (cond ((null (symbol-package name)) 2)
                     ((eq (symbol-package name) (find-package '#:keyword)) 1)
                     (t 0))))
+    ;; Lisp's own packages take no definitions: SBCL refuses one there
+    ;; whether or not the names it would make are there already. Those
+    ;; are the locked packages that came with it, which are named SB-;
+    ;; one that a program locked is the program's own.
+    (when (and (sb-ext:package-locked-p (symbol-package name))
+               (eql 0 (search "SB-" (package-name (symbol-package name)))))
+      (refuse 'malformed-form form
+              "A structure can't be called ~S: no name can be made in the ~
+               package it is from. Call it something else."
+              name))
     (when (stringp (first fields)) (pop fields))
     (let ((info (make-struct-info :name name))
           (*definition* name))
@@ -58,7 +68,28 @@ own, nor the keywords, nor none at all."
                               (resolve type)
                               (list (first field) type nil (second field))))))
       (flet ((name-of (control &rest arguments)
-               (intern (apply #'format nil control arguments) (symbol-package name))))
+               ;; What a structure defines is the program's to define
+               ;; as any function is: MAKE-ARRAY, of a field ARRAY of a
+               ;; structure MAKE, is not.
+               (let* ((spelled (apply #'format nil control
+                                      ;; As they are spelled, however
+                                      ;; symbols are printed just now.
+                                      (mapcar #'symbol-name arguments)))
+                      (made (handler-case (intern spelled (symbol-package name))
+                              (package-error ()
+                                (refuse 'malformed-form form
+                                        "A structure can't be called ~S: no name ~
+                                         can be made in the package it is from. ~
+                                         Call it something else."
+                                        name)))))
+                 (check-function-name made form)
+                 made)))
+        ;; Common Lisp's DEFSTRUCT defines these two as well, so they
+        ;; can't be names of its own either: COPY-TREE is, of a TREE.
+        (dolist (control '("COPY-~A" "~A-P"))
+          (let ((there (find-symbol (format nil control (symbol-name name))
+                                    (symbol-package name))))
+            (when there (check-function-name there form))))
         ;; The constructor takes each field by name.
         (setf (gethash (name-of "MAKE-~A" name) (program-readers *program*)) t)
         (setf (gethash (name-of "MAKE-~A" name) (program-macros *program*))
@@ -489,6 +520,7 @@ planes."
   (with-parts (name &rest rows) ((rest form) form)
     (unless (and name (symbolp name) rows)
       (refuse 'malformed-form form "DEFSPRITE takes a name, then the rows."))
+    (check-variable-name name form :global t)
     (let ((*definition* name))
       (multiple-value-bind (bytes count planes) (sprite-bytes rows form)
         (let ((label (make-label "SPRITE"))

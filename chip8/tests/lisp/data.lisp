@@ -134,7 +134,7 @@
 
 (defpackage #:xo-lisp/tests/own
   (:use #:cl)
-  (:shadow #:pop #:list #:first #:if))
+  (:shadow #:pop #:list #:first #:if #:= #:make-list #:copy-list))
 
 (define-run-tests
   ("a structure called by a shadowed name of Lisp's own"
