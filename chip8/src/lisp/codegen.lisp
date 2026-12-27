@@ -326,9 +326,10 @@ V0 and V1 are left alone."
     (series (mapc #'gen-effect (series-forms node)))
     (tags (gen-tags node))
     (primitive
-     (if (primitive-info-pure-p (primitive-info (primitive-name node)))
-         (mapc #'gen-effect (primitive-arguments node))
-         (gen node)))
+     (let ((info (primitive-info (primitive-name node))))
+       (if (and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
+           (mapc #'gen-effect (primitive-arguments node))
+           (gen node))))
     (t (gen node))))
 
 (defun gen-tail (node)
