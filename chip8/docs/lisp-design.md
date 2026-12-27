@@ -297,6 +297,41 @@ given: there is no third part to a parameter, as Common Lisp's
 `supplied-p` is. Where it matters, the parameter names a value that no
 caller would give.
 
+### Names
+
+**Decided.** Functions and variables are named apart, as in Common Lisp:
+a parameter or a variable of a `let` may be called `list` or `count`, and
+a function and a variable may have one name.
+
+**Decided.** A program can't give a meaning of its own to a name that
+Common Lisp has given one. Refused:
+
+- **anything defined for the whole program** under a name of Common
+  Lisp's, whatever that name is there: a function or a macro (`defun`,
+  `defmacro`, a function that `setf` calls), a variable (`defvar`,
+  `defparameter`, `defconstant`, `defsprite`), a type (`deftype`), and a
+  structure, with what it defines there: `(defstruct make (array ...))`
+  would define `make-array`, and `(defstruct tree ...)` `copy-tree`. So `car`, `when`, `if`, `pi`, `mod`, `declare`,
+  and `gensym`, which the language does not have, can't be defined.
+  Common Lisp does not let a program define these either.
+- **a parameter, or a variable of a `let` or of a loop,** called by a
+  constant or a variable of Common Lisp's: `t`, `pi`, `*package*`, `+`.
+  A constant can't be bound in Common Lisp. One of its variables can,
+  and is bound for all that is called meanwhile, which a variable here
+  is not: so it is refused, and not taken to mean something else.
+
+`(defun if (x) 5)` used to be taken. A package that shadows such a name
+has a name of its own that is spelled the same, and that one is the
+program's to define as a function, a variable or a structure. Some
+types go by how they are spelled, in whatever package: `list` and
+`boolean`, unless a structure of the program's defined before then is
+so called, and those
+written with what they take, as `(unsigned-byte 8)`,
+`(or null (unsigned-byte 8))` and `(array ...)` are. A `deftype` of the
+program's that is spelled as one of them, in a package that shadows the
+word, is taken, and is not what is meant where the type is written in
+one of those ways.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program

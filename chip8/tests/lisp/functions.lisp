@@ -108,7 +108,7 @@
     (defun main () (measure #'length '(1 2 3))))
    3)
   ("a program that gives = another meaning still calls the right function"
-   ((defun = (a b) nil)
+   ((defun xo-lisp/tests/own::= (a b) nil)
     (defun square (n) (* n n))
     (defun next (n) (+ n 1))
     (defun call-it (f n)
@@ -492,12 +492,12 @@
   ("a function passed on as a value that isn't of the type declared for it"
    ((declaim (inline outer wide))
     (defun wide (n) (declare (type (unsigned-byte 16) n)) (+ n 1000))
-    (defun real (g n)
+    (defun actual (g n)
       (declare (type (function ((unsigned-byte 16)) (unsigned-byte 16)) g))
       (funcall g n))
     (defun outer (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
-      (real f n))
+      (actual f n))
     (defun main () (outer #'wide 3)))
    xo-lisp:type-mismatch)
   ("a function given as an argument that isn't of the type declared for it"
@@ -1730,7 +1730,7 @@
 (define-run-tests
   ("a variable of the library is its own, whatever the program names"
    ((defvar xo-lisp::item 1)
-    (defvar count 2)
+    (defvar xo-lisp::cell 2)
     (defvar xo-lisp::result 3)
     (defvar xo-lisp::each 4)
     (defvar xo-lisp::initial 5)
@@ -1738,7 +1738,7 @@
       (+ (length (mapcar (lambda (x) (+ x 1)) (list 1 2)))
          (reduce (lambda (a b) (+ a b)) (list 1 2 1) 0)
          (count-if (lambda (x) (= x 2)) (list 2 2 3))
-         xo-lisp::item count xo-lisp::result xo-lisp::each xo-lisp::initial)))
+         xo-lisp::item xo-lisp::cell xo-lisp::result xo-lisp::each xo-lisp::initial)))
    23)
   ("a global variable given a value by SETQ, and its old one put back"
    ((defvar *g* 10)
