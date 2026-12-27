@@ -336,7 +336,15 @@ FOUND-P is whether VARIABLE is what was found, and TYPE what is wanted."
                              (tvar-high type) (tvar-high variable)))
                 (:nil (fail))
                 (:int (setf (tvar-low type) (min (tvar-low type) (tvar-low variable))
-                            (tvar-high type) (max (tvar-high type) (tvar-high variable))))))
+                            (tvar-high type) (max (tvar-high type) (tvar-high variable)))
+                 ;; One less than nought and one past what 16 bits with
+                 ;; a sign hold: no type holds both.
+                 (when (and (minusp (tvar-low type)) (> (tvar-high type) 32767))
+                   (refuse 'type-mismatch form
+                           "No type of number holds both ~D and ~D: a number ~
+                            of 16 bits is from 0 to 65535, or from -32768 to ~
+                            32767."
+                           (tvar-low type) (tvar-high type))))))
              ((assoc type *integers*)
               (destructuring-bind (least greatest &rest more)
                   (cddr (assoc type *integers*))

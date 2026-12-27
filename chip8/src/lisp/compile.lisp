@@ -64,7 +64,9 @@ kept, and NIL is the value."
   "The function that LAMBDA-FORM is, which is Common Lisp that the program
 wrote, in the DEFMACRO or DEFTYPE that is FORM. What can't be read as
 Common Lisp is refused, and not left to stop the compiler."
-  (handler-case (compile nil lambda-form)
+  (handler-case (handler-bind ((warning #'muffle-warning))
+                  (let ((*error-output* (make-broadcast-stream)))
+                    (compile nil lambda-form)))
     (error (condition)
       (refuse 'malformed-form form
               "This ~A can't be read as the Common Lisp it is written in: ~A"
@@ -138,23 +140,49 @@ Common Lisp is refused, and not left to stop the compiler."
           (t (refuse 'malformed-form form "There is no declaration ~A."
                      (first declaration))))))
 
+(defparameter *constant-functions*
+  '(+ - * / floor ceiling truncate round mod rem ash logand logior logxor
+    lognot min max 1+ 1- abs)
+  "What the form of a constant can be written with: the arithmetic of
+Common Lisp, by name. Nothing else is run when a program is compiled.")
+
 (defun constant-form-value (form whole)
-  "The number that FORM comes to, worked out here and now."
-  (labels ((substitute-constants (form)
-             (cond ((and (symbolp form) form
+  "The number that FORM comes to, worked out here and now. It is made of
+numbers, the constants before it, and the arithmetic of Common Lisp: a
+form of the program is not run as Common Lisp, which could do anything."
+  (labels ((no ()
+             (refuse 'not-constant whole
+                     "~S is not a number that is known when the program is compiled."
+                     form))
+           (value (form)
+             (cond ((integerp form) form)
+                   ((and (symbolp form) form
                          (known (program-constants *program*) form))
                     (let ((node (funcall (known (program-constants *program*) form)
                                          form)))
-                      (if (literal-p node) (literal-value node) form)))
-                   ((consp form) (mapcar #'substitute-constants form))
-                   (t form))))
-    (let ((value (handler-case (eval (substitute-constants form))
-                   (error () nil))))
-      (unless (integerp value)
-        (refuse 'not-constant whole
-                "~S is not a number that is known when the program is compiled."
-                form))
-      value)))
+                      (if (literal-p node) (literal-value node) (no))))
+                   ((and (consp form) (proper-list-p form) (symbolp (first form)))
+                    (let ((function (find (symbol-name (first form))
+                                          *constant-functions*
+                                          :key #'symbol-name :test #'string=))
+                          (arguments (mapcar #'value (rest form))))
+                      (unless function (no))
+                      ;; A shift by a number of any size would make a
+                      ;; number of any size.
+                      (when (and (eq function 'ash)
+                                 (not (and (= 2 (length arguments))
+                                           (<= -64 (second arguments) 64))))
+                        (no))
+                      (let ((result (handler-case (apply function arguments)
+                                      (error () (no)))))
+                        (unless (and (rationalp result)
+                                     (< (abs result) (expt 2 64)))
+                          (no))
+                        result)))
+                   (t (no)))))
+    (let ((result (value form)))
+      (unless (integerp result) (no))
+      result)))
 
 (defun define-function (form library-p)
   (unless (>= (length form) 3)
@@ -407,6 +435,35 @@ goes, and NIL comes back if there is no MAIN yet."
         (*code* '())
         (*used* '())
         (*definition* nil))
+    (unless (guarded (check-written forms main) t)
+      (return-from compile-program nil))
+    (setf main (string main))
+    (handler-case (compile-written forms main partial)
+      ;; The compiler goes down into a form as deep as it is written.
+      (storage-condition ()
+        (guarded
+          (refuse 'malformed-form nil
+                  "Something in this program is nested too deep, or is too ~
+                   long, for the compiler to follow."))))))
+
+(defun check-written (forms main)
+  "Refuse what can't be gone through: FORMS that are no list, a form that
+holds itself, and one too big to be a program for this machine."
+  (unless (typep main '(or string symbol character))
+    (refuse 'malformed-form nil "~S can't be the name of the function to begin in."
+            main))
+  (unless (handler-case (list-length forms) (error () nil))
+    (refuse 'malformed-form nil "A program is a list of definitions."))
+  (dolist (form forms)
+    (unless (small-enough-p form)
+      (refuse 'malformed-form nil
+              "The definition that begins ~A holds itself, or is far too big ~
+               for a program."
+              (let ((*print-length* 4) (*print-level* 3) (*print-circle* t))
+                (prin1-to-string form))))))
+
+(defun compile-written (forms main partial)
+  (progn
     (define-all *library* :library t)
     (define-all forms)
     (let* ((functions (reverse (program-function-order *program*)))
@@ -502,9 +559,16 @@ none."
   (with-open-file (stream path)
     (let ((*package* (find-package '#:xo-lisp-user))
           (*read-eval* nil))
-      (loop for form = (read stream nil stream)
-            until (eq form stream)
-            collect form))))
+      (handler-case (loop for form = (read stream nil stream)
+                          until (eq form stream)
+                          collect form)
+        ;; A bracket left open, a package that is not there, a number no
+        ;; float holds: what is wrong with the text, and not with the file.
+        ((or reader-error end-of-file stream-error arithmetic-error) (condition)
+          (refuse 'malformed-form nil "This can't be read: ~A"
+                  (if (typep condition 'end-of-file)
+                      "it ends inside a form, with a bracket left open."
+                      (remove #\Newline (princ-to-string condition)))))))))
 
 (defun compile-rom (path &key output (main "MAIN"))
   "Compile the program in the file at PATH, and write its ROM beside it, or
