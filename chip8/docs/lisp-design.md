@@ -2153,6 +2153,17 @@ place:
   or a closure.
 - A `dolist` that goes along a list with a global variable, and has a
   form for its value.
+- A `declare` in a `let` that names a global variable the `let` binds,
+  `ignorable` and `special` too: the variable has the type it was
+  defined with.
+- A function that calls itself as the last form of a `let` of a global
+  variable: the old value is put back after the call, so the call is not
+  the last thing the function does, and a function can call itself only
+  there.
+- A `let` that gives a global variable a number and uses it as a number,
+  or a `dotimes` or `do` that counts in it, where the variable is given
+  NIL anywhere in the program: it holds a number or NIL then, and a
+  global variable is not known to be a number by a test.
 - A `let` that binds a global variable and gives, as its value, a list
   that another variable of the same `let` owns.
 
