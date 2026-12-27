@@ -2142,6 +2142,50 @@ place:
   it: `(defun more (a &optional (b (+ a 1))) …)`. The value is worked out
   where the call is, and sees nothing of the caller. It used to see the
   caller's variables, and gave a wrong answer where one had the name.
+- A parameter, of a function or of a `lambda`, with the name of a global
+  variable. Common Lisp gives the global variable itself the argument for
+  as long as the function runs. It used to be a variable of the function
+  alone, which the functions it called did not see.
+- A `let` of a global variable that is left early, by `return-from`,
+  `return` or `go`: the variable has its old value again at the end of
+  the `let`, and only there.
+- A `let` of a global variable that holds a list, a structure, an array
+  or a closure.
+- A `dolist` that goes along a list with a global variable, and has a
+  form for its value.
+- A `declare` in a `let` that names a global variable the `let` binds,
+  `ignorable` and `special` too: the variable has the type it was
+  defined with.
+- A function that calls itself as the last form of a `let` of a global
+  variable: the old value is put back after the call, so the call is not
+  the last thing the function does, and a function can call itself only
+  there.
+- A `let` that gives a global variable a number and uses it as a number,
+  or a `dotimes` or `do` that counts in it, where the variable is given
+  NIL anywhere in the program: it holds a number or NIL then, and a
+  global variable is not known to be a number by a test.
+- A `let` that binds a global variable and gives, as its value, a list
+  that another variable of the same `let` owns.
+
+### A LET of a global variable
+
+**Decided.** A program that is accepted gives what it gives in Common
+Lisp, and one that does not is a bug. A global variable is one that
+`defvar` defined, wherever in the program that is, and a `let` of its
+name gives the variable itself the value for as long as the `let`'s forms
+run: every function called from them reads it, and the variable has its
+old value again afterwards. `let*`, `dotimes`, `dolist` and `do` bind as
+`let` does. The values of a `let` are all worked out before any is given.
+Whether something leaves the `let` early goes by where it runs and not
+by where it is written: a `lambda` written outside, that a function put
+in place calls in the `let`, can't leave it either. What comes with the
+language has variables of its own, and a global variable of the program
+with the name of one is not touched by it.
+
+A `let` that gives NIL to a global variable that holds a number makes it a
+variable that holds a number or NIL, as a `setq` of it would: what reads
+it has to test it, through a variable of its own, before it is used as a
+number.
 - A number or NIL where more is needed than is built: see "A place can
   hold a number or NIL" above. A number of 16 bits or NIL; a global
   variable used as a number after it is tested; a number or NIL captured

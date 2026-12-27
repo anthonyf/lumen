@@ -34,6 +34,8 @@
                                               ; each function kept that
                                               ; captures nothing
   (closures '())                              ; a CLOSURE for each LAMBDA kept
+  (rebound '())                               ; (VAR form definition place)
+                                              ; for each global a LET binds
   (narrowed '())                              ; (VAR through form definition
                                               ; place): see REFUSE-NARROWED
   (declared '())                              ; (VAR form definition place):
@@ -58,9 +60,18 @@
            (let ((word (find-symbol (symbol-name name) '#:xo-lisp)))
              (and word (not (eq word name)) (gethash word table))))))
 
+(defvar *rebinding* '()
+  "The names of the global variables that each LET of global variables
+binds, for each such LET that what is being converted runs in, the
+innermost first.")
+
 (defun make-label (&optional (stem "L"))
-  "A label that no other has, for the assembler."
-  (make-symbol (format nil "~A~D" stem (incf (program-labels *program*)))))
+  "A label that no other has, for the assembler. It is of where it is
+made: of the LETs of global variables that what is there runs in."
+  (let ((label (make-symbol (format nil "~A~D" stem
+                                    (incf (program-labels *program*))))))
+    (setf (get label 'rebinding) *rebinding*)
+    label))
 
 (defstruct struct-info
   name

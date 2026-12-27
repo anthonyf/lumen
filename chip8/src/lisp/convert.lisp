@@ -160,6 +160,28 @@ NIL: that is looked at when the whole program has been converted."
 
 ;;; --- Parameters ---------------------------------------------------------
 
+(defun check-not-global (name form)
+  "Refuse FORM, which has a parameter called NAME, if that is the name of a
+global variable."
+  (when (gethash name (program-globals *program*))
+    (refuse 'not-built form
+            "~A is a global variable, and a parameter can't have its name ~
+             yet: in Common Lisp the global variable itself would have the ~
+             argument for as long as the function runs. Give the parameter ~
+             another name, and bind the variable with a LET if that is ~
+             what is wanted."
+            name :about name)))
+
+(defun check-parameters-not-global (fn)
+  "Refuse FN, a function of the program, if a parameter of it has the name
+of a global variable. That is known once the whole program is read."
+  (unless (fn-library-p fn)
+    (let ((*definition* (fn-name fn))
+          (*place* (fn-place fn)))
+      (dolist (parameter (fn-parameters fn))
+        (when (symbol-package (var-name parameter))
+          (check-not-global (var-name parameter) (fn-lambda-list fn)))))))
+
 (defun parse-lambda-list (fn form)
   "Make FN's parameters from its lambda list."
   (let ((state :required))
@@ -527,6 +549,7 @@ once. It takes none that can be left out or are given by name."
                             (not (keywordp parameter))))
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
+                 ((check-not-global parameter form))
                  ((member (symbol-name parameter)
                           '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
                             "&ALLOW-OTHER-KEYS" "&WHOLE" "&ENVIRONMENT")
@@ -785,6 +808,7 @@ parameter NAME it is given to is declared to have."
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
 the function in place."
+  (check-parameters-not-global fn)
   (let* ((types '())
          (functions (loop for parameter in (fn-parameters fn)
                           for argument in arguments
@@ -872,6 +896,7 @@ the function in place."
 the context :EFFECT nothing comes of what its body gives."
   (unless (fn-converted-p fn)
     (setf (fn-converted-p fn) t)
+    (check-parameters-not-global fn)
     (let ((*fn* fn)
           (*definition* (fn-name fn))
           (*place* (fn-place fn))
@@ -1262,9 +1287,139 @@ two bytes or NIL can't be held yet."
                                   :else (flow else type null form)
                                   :form form :type type :null null))))))))
 
+;;; A LET of a global variable gives the variable itself a new value for as
+;;; long as the LET's forms run, as Common Lisp does: every function called
+;;; from them reads that value, and the variable has its old one again
+;;; afterwards.
+
+(defun rebinding-let (form context)
+  "The form to convert in place of FORM, a LET that binds a global
+variable, or NIL if it binds none."
+  (let ((items (second form)))
+    (when (and (proper-list-p items)
+               ;; What comes with the language is not the program's: a
+               ;; variable of it is its own, whatever the program names.
+               (not (and *inlining* (fn-library-p (first *inlining*))))
+               ;; One that is not written as a LET has it is refused as
+               ;; it was written.
+               (every (lambda (item)
+                        (or (symbolp item)
+                            (and (proper-list-p item) (symbolp (first item))
+                                 (<= (length item) 2))))
+                      items)
+               (some (lambda (item)
+                       (let ((name (if (consp item) (first item) item)))
+                         (and name (symbolp name)
+                              (gethash name (program-globals *program*)))))
+                     items))
+      (multiple-value-bind (declarations body) (parse-body (cddr form))
+        (let* ((globals '())
+               (items
+                 (loop for item in items
+                       for name = (if (consp item) (first item) item)
+                       collect
+                       (if (and name (symbolp name)
+                                (gethash name (program-globals *program*)))
+                           (let ((new (stands-for (make-symbol (symbol-name name))
+                                                  name))
+                                 (old (stands-for (make-symbol (symbol-name name))
+                                                  name)))
+                             (let ((var (gethash name (program-globals
+                                                       *program*))))
+                               (check-rebound var form)
+                               ;; Its type may only be known later.
+                               (push (list var form *definition* *place*)
+                                     (program-rebound *program*)))
+                             (when (assoc name globals)
+                               (refuse 'malformed-form form
+                                       "~A is bound twice in this LET." name))
+                             (push (list name new old) globals)
+                             (if (consp item)
+                                 (cons new (rest item))
+                                 new))
+                           item)))
+               (globals (reverse globals))
+               (names (mapcar #'first globals))
+               (restore (loop for (name nil old) in (reverse globals)
+                              collect `(setq ,name ,old)))
+               (result (make-symbol "RESULT")))
+          (when (loop for declaration in declarations
+                        thereis (and (consp declaration)
+                                     (proper-list-p declaration)
+                                     (intersection names (rest declaration))))
+            (refuse 'not-built form
+                    "A global variable that a LET binds can't be declared ~
+                     in it: it has the type it was defined with."))
+          (stands-for
+           `(let ,items
+              ,@(and declarations `((declare ,@declarations)))
+              (let ,(loop for (name nil old) in globals
+                          collect (list old name))
+                ,@(loop for (name new) in globals
+                        collect (stands-for `(,*rebind* ,name ,new) form))
+                ,@(if (eq context :effect)
+                      `((,*rebound* ,names ,@body) ,@restore)
+                      `((let ((,result (,*rebound* ,names ,@body)))
+                          ,@restore
+                          ,result)))))
+           form))))))
+
+(define-special "%REBIND" (form context)
+  (unless (eq (first form) *rebind*)
+    (refuse 'malformed-form form
+            "~A is the compiler's own, and can't be written in a program."
+            (first form)))
+  (destructuring-bind (name new) (rest form)
+    ;; NIL given to a global variable that holds a number makes it one
+    ;; that holds a number or NIL, as a SETQ of it does.
+    (convert (stands-for `(setq ,name ,new) form) context)))
+
+(defun check-rebound (var form)
+  "Refuse FORM, a LET of the global variable VAR, if VAR holds what is on
+the heap."
+  (when (or (pointer-type-p (var-type var))
+            ;; A closure is on the heap too.
+            (wide-type-p (var-type var)))
+    (refuse 'not-built form
+            "~A holds what is on the heap, and a LET can't bind such a ~
+             global variable yet: what it holds would have to be put aside ~
+             and put back. Give ~A the new value with SETQ, or have the ~
+             function that reads it take the value."
+            (var-name var) (var-name var) :about (var-name var))))
+
+(define-special "%REBOUND" (form context)
+  (unless (eq (first form) *rebound*)
+    (refuse 'malformed-form form
+            "~A is the compiler's own, and can't be written in a program."
+            (first form)))
+  (let ((*rebinding* (cons (second form) *rebinding*)))
+    (convert-body (cddr form) context form)))
+
+(defun check-not-rebound (label what name form)
+  "Refuse FORM, which goes to the tag or leaves the block that LABEL is
+of, if that is out of a LET of a global variable: if FORM runs in such a
+LET that the tag or the block is not in. FORM may be in a LAMBDA written
+outside the LET, that a function put in place calls inside it."
+  (unless (eq *rebinding* (get label 'rebinding))
+    (let ((names (first *rebinding*)))
+      (refuse 'not-built form
+              "This leaves the LET that binds ~{~A~^ and ~}, which has to ~
+               come to its end for ~:[it~;them~] to have ~:[its~;their~] ~
+               old value~:[~;s~] again: ~A ~A is outside it. Leaving such ~
+               a LET early is not built yet. Have the LET give a value ~
+               that says what to do, and do it after the LET."
+              names (rest names) (rest names) (rest names) what name))))
+
 (define-special "LET" (form context)
   (unless (and (rest form) (proper-list-p (second form)))
     (refuse 'malformed-form form "LET takes a list of variables, then forms."))
+  (let ((rebinding (rebinding-let form context)))
+    (if rebinding
+        (convert rebinding context)
+        (convert-let form context))))
+
+(defun convert-let (form context)
+  "The node for FORM, a LET that binds no global variable."
   (multiple-value-bind (declarations body) (parse-body (cddr form))
     (let ((vars (loop for item in (second form)
                       collect (with-parts (name &optional init &rest more)
@@ -1367,6 +1522,7 @@ no value of its own."
       (unless found
         (check-not-leaving tag #'closure-tags form)
         (refuse 'unknown-name form "There is no tag ~A to go to here." tag))
+      (check-not-rebound (cdr found) "the tag" tag form)
       (make-jump :label (cdr found) :form form))))
 
 (define-special "THE" (form context)
@@ -1493,6 +1649,7 @@ function it is put in place in do not."
       (unless record
         (check-not-leaving name #'closure-blocks form)
         (refuse 'unknown-name form "There is no block ~A to return from here." name))
+      (check-not-rebound (third record) "the block" name form)
       (setf (fourth record) t)
       (let ((value (convert value :any))
             (var (second record)))

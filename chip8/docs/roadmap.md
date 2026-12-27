@@ -4,6 +4,46 @@ What is wanted of the language and has not been started. What the compiler
 does today, and what of the design it leaves out, is at the end of
 [lisp-design.md](lisp-design.md), under "What exists".
 
+## The same answer as Common Lisp
+
+**The goal.** A program that the compiler accepts gives what it gives in
+Common Lisp. Where it gives something else, that is a bug, to be fixed or
+refused, and never left. Where a right program is refused, that is listed
+in the design under "Right programs that are refused" until it is lifted.
+
+These are known, found by the independent reviews, and each is to have a
+pull request of its own:
+
+- **The form for the value of a `dolist` can't use the `dolist`'s
+  variable**, which Common Lisp has as NIL there.
+- **A `let` of a constant's name** is accepted; Common Lisp refuses it.
+- **An argument given by name is read after a value for a parameter left
+  out has been worked out**, so it sees what that changed: `(k :b *g*)`
+  where the value for `a` changes `*g*`.
+- **`setf` of a place that a `(defun (setf name) …)` sets works the new
+  value out before the place's arguments**; Common Lisp works the
+  arguments out first.
+- **`(incf (aref a i) (progn (asm …) 1))`**: a variable that assembly in
+  the amount changes is read afterwards.
+- **A call whose value is an `incf` of part of an array, as the last form
+  of `main`, gives NIL**, where the same `incf` elsewhere is refused as
+  giving no value. In Common Lisp it gives the new number.
+- **What stops the compiler, and should be a refusal**: `(declare . 3)`
+  in a `lambda`; a macro for a place that expands to itself; a form that
+  goes round in a circle where no name in it is unknown; an inline
+  function whose own parameter's value when left out calls it.
+- **Messages**: `(+ 1 (list 2))` shows a `cons` that was not written; a
+  list where a number is wanted is sometimes said to be a type that
+  "would have itself as a part"; a refusal of a call with the wrong
+  number of arguments to a `(setf name)` function shows the compiler's
+  name for it; an `incf` through a function that keeps its argument says
+  to write `(move (list …))`.
+- **A macro that expands to a `lambda`**, as the value of a parameter
+  left out, is not taken for a function.
+- **A `let` of a global variable**: leaving it early, binding one that
+  holds a list, and a parameter with a global's name, are refused and not
+  yet built.
+
 ## Nothing undefined when a program runs
 
 The aim: a program the compiler takes can't go wrong as it runs except by

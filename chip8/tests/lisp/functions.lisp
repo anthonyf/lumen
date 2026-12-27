@@ -125,14 +125,14 @@
         (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
         (funcall f 4))))
    16)
-  ("a global of the same name doesn't hide the function an inline function was given"
+  ("a function given to an inline function, beside a global that holds one"
    ((defun square (n) (declare (type (unsigned-byte 8) n)) (* n n))
     (defun next (n) (declare (type (unsigned-byte 8) n)) (+ n 1))
     (defun call-it (f n)
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f n))
-    (defvar f #'next)
-    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
+    (defvar g #'next)
+    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) g))
     (declaim (inline twice))
     (defun twice (f n) (call-it f n))
     (defun main () (twice #'square 3)))
@@ -1487,11 +1487,11 @@
       (+ n b))
     (defun main () (more 3)))
    9)
-  ("a value for a parameter left out names a global, not the parameter"
-   ((defvar *w* 4)
-    (defvar c 4)
-    (defun wide (a &optional (*w* *w*)) (+ a *w*))
-    (defun later (a &optional (b c) (c 2)) (+ a b c))
+  ("a value for a parameter left out calls what has a parameter's name"
+   ((defun c () 4)
+    (defmacro w () 4)
+    (defun wide (a &optional (w (w))) (+ a w))
+    (defun later (a &optional (b (c)) (c 2)) (+ a b c))
     (defun main () (+ (wide 3) (wide 3 1) (later 3))))
    20)
   ("a call for a parameter left out, by name"
@@ -1525,13 +1525,11 @@
     (defun main () (block out (more 3))))
    xo-lisp:unknown-name)
   ("a value for a parameter left out, that names one a global is named as"
-   ((defvar n 5)
-    (defun more (n &optional (b n)) (+ n b))
+   ((defun more (n &optional (b n)) (+ n b))
     (defun main () (more 3)))
    xo-lisp:not-built n "another parameter of MORE")
   ("a LAMBDA for a parameter left out, that names another parameter"
-   ((defvar n 5)
-    (defun more (n &optional (f (lambda (x) (+ x n))))
+   ((defun more (n &optional (f (lambda (x) (+ x n))))
       (declare (type (function ((unsigned-byte 8)) (unsigned-byte 8)) f))
       (funcall f n))
     (defun main () (more 3)))
@@ -1564,15 +1562,13 @@
     (defun main () (more 3)))
    xo-lisp:unknown-name nil "There is no variable A.")
   ("a LAMBDA given to an inline function in a value left out, the same"
-   ((defvar n 5)
-    (declaim (inline app))
+   ((declaim (inline app))
     (defun app (f) (funcall f 1))
     (defun more (n &optional (b (app (lambda (x) (+ x n))))) (+ n b))
     (defun main () (more 3)))
    xo-lisp:not-built n "another parameter of MORE")
   ("a LAMBDA given to a function of the library in a value left out"
-   ((defvar n 2)
-    (defun more (n &optional (b (count-if (lambda (x) (= x n))
+   ((defun more (n &optional (b (count-if (lambda (x) (= x n))
                                           (list 1 2 3 3))))
       (+ n b))
     (defun main () (more 3)))
@@ -1593,3 +1589,191 @@
   ("what the compiler writes for a parameter left out can't be written"
    (%left-out 1 2 3)
    xo-lisp:malformed-form nil "the compiler's own"))
+
+;;; A LET of a global variable gives the variable itself the value, for as
+;;; long as the LET's forms run.
+
+(define-run-tests
+  ("a LET of a global is what a function called in it reads"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (+ (let ((*g* 3)) (rd)) (rd))))
+   13)
+  ("a LET works its values out before it binds a global"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (let ((*g* (+ *g* 1)) (x *g*)) (+ x (rd)))))
+   21)
+  ("a LET of a global whose value is not used"
+   ((defvar *g* 10)
+    (defvar *h* 0)
+    (defun note () (setq *h* *g*))
+    (defun main () (let ((*g* 3)) (note)) (+ *h* (- *g* 3))))
+   10)
+  ("a global given a new value in its LET has its old one afterwards"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (+ (let ((*g* 3)) (setq *g* 5) (rd)) (rd))))
+   15)
+  ("a LET that gives a global that holds a number NIL, which is tested"
+   ((defvar *g* 10)
+    (defun rd () (if *g* 1 2))
+    (defun main () (+ (let (*g*) (rd)) (* 10 (rd)))))
+   12)
+  ("the same, of a variable that holds NIL"
+   ((defvar *g* 10)
+    (defun main () (let ((n nil)) (let ((*g* n)) (if *g* 1 2)))))
+   2)
+  ("the same, NIL quoted"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* 'nil)) (if *g* 1 2))))
+   2)
+  ("a LET that gives NIL to a global only known later to hold a number"
+   ((defvar *g*)
+    (defun main () (setg) (let ((*g* nil)) (if *g* 1 2)))
+    (defun setg () (setq *g* 10)))
+   2)
+  ("a LET that gives a global what may be NIL, read by a function it calls"
+   ((defvar *g* 10)
+    (defun pick (c) (when (> c 0) c))
+    (defun rd () (let ((g *g*)) (if g g 100)))
+    (defun main () (+ (let ((*g* (pick 0))) (rd)) (let ((*g* (pick 7))) (rd)) (rd))))
+   117)
+  ("a LET of a global in a LET of it"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main ()
+      (+ (let ((*g* 3)) (+ (rd) (let ((*g* 4)) (rd)) (rd))) (rd))))
+   20)
+  ("a LET* of a global, and a DOTIMES that counts in one"
+   ((defvar *g* 10)
+    (defvar *i* 9)
+    (defun rd () *g*)
+    (defun at () *i*)
+    (defun main ()
+      (let ((s 0))
+        (dotimes (*i* 3) (setq s (+ s (at))))
+        (+ s (- *i* 9) (let* ((*g* 3) (y (rd))) (+ y (rd)))))))
+   9)
+  ("a global defined after the LET of it"
+   ((defun rd () *g*)
+    (defun main () (let ((*g* 3)) (rd)))
+    (defvar *g* 10))
+   3))
+
+(define-run-tests
+  ("a variable of the library is its own, whatever the program names"
+   ((defvar count 2)
+    (defvar list 5)
+    (defun main ()
+      (+ (count-if (lambda (x) (< x count)) (list 0 1 5))
+         (length '(1 2 3)) count list)))
+   12)
+  ("a block and a loop in a LET of a global are left as ever"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (funcall f 1))
+    (defun main ()
+      (+ (let ((*g* 3))
+           (dotimes (i 5) (when (= i 2) (return)))
+           (block b (app (lambda (x) (return-from b (+ x (rd)))))))
+         (rd))))
+   14))
+
+(define-refusal-tests
+  ("a parameter with the name of a global"
+   ((defvar *g* 10)
+    (defun f (*g*) *g*)
+    (defun main () (f 1)))
+   xo-lisp:not-built *g* "a parameter can't have its name yet")
+  ("a parameter of a LAMBDA with the name of a global"
+   ((defvar *g* 10)
+    (declaim (inline app))
+    (defun app (f) (funcall f 2))
+    (defun main () (app (lambda (*g*) *g*))))
+   xo-lisp:not-built *g* "a parameter can't have its name yet")
+  ("a RETURN-FROM out of a LET of a global"
+   ((defvar *g* 10)
+    (defun main ()
+      (let ((*g* 3)) (when (= *g* 3) (return-from main 1)) 2)))
+   xo-lisp:not-built nil "the block MAIN is outside it")
+  ("a GO out of a LET of a global"
+   ((defvar *g* 10)
+    (defun main ()
+      (let ((n 0))
+        (tagbody top
+           (let ((*g* 3)) (setq n (+ n 1)) (when (< n 3) (go top))))
+        n)))
+   xo-lisp:not-built nil "the tag TOP is outside it")
+  ("a LET of a global that holds a list"
+   ((defvar *xs* (list 1 2))
+    (defun rd () (car *xs*))
+    (defun main () (let ((*xs* (list 7 8))) (rd))))
+   xo-lisp:not-built *xs* "holds what is on the heap")
+  ("a LAMBDA written outside a LET of a global, that leaves it"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (let ((*g* 3)) (funcall f (rd))))
+    (defun main ()
+      (+ (block outer (app (lambda (x) (return-from outer x))) 50) (rd))))
+   xo-lisp:not-built nil "the block OUTER is outside it")
+  ("the same, out of a DOTIMES that counts in a global"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (declaim (inline app))
+    (defun app (f) (dotimes (*g* 5) (funcall f (rd))))
+    (defun main ()
+      (block out (app (lambda (x) (when (= x 2) (return-from out 0)))))
+      (rd)))
+   xo-lisp:not-built nil "the block OUT is outside it")
+  ("a LET that gives a global NIL, where the global is used as a number"
+   ((defvar *g* 10)
+    (defun rd () (+ *g* 1))
+    (defun main () (let ((*g* nil)) (rd))))
+   xo-lisp:type-mismatch nil "a number is wanted")
+  ("a parameter with the name of a global defined after it"
+   ((defun rd () *g*)
+    (defun f (*g*) (rd))
+    (defun main () (f 1))
+    (defvar *g* 10))
+   xo-lisp:not-built *g* "a parameter can't have its name yet")
+  ("a LET of a global that is only known later to hold a list"
+   ((defvar *xs* nil)
+    (defun main () (fill-it) (let ((*xs* (list 7 8))) (car *xs*)))
+    (defun fill-it () (setq *xs* (list 1 2))))
+   xo-lisp:not-built *xs* "holds what is on the heap")
+  ("a LET of a global given what is not of its type, as it was written"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* (list 1))) *g*)))
+   xo-lisp:type-mismatch)
+  ("a LET of a global given what is not of its type shows the LET"
+   ((defvar *g* 10)
+    (defun main () (let ((*g* (= 1 2))) *g*)))
+   xo-lisp:type-mismatch nil "This is boolean")
+  ("a LET of a global that holds a closure"
+   ((defun mk (a) (lambda (x) (+ x a)))
+    (defvar *op* (mk 1))
+    (declaim (type (function ((unsigned-byte 8)) (unsigned-byte 8)) *op*))
+    (defun ap (n) (funcall *op* n))
+    (defun main () (+ (let ((*op* (mk 20))) (ap 5)) (ap 5))))
+   xo-lisp:not-built *op* "holds what is on the heap")
+  ("a DOLIST with a global, that has a form for its value"
+   ((defvar *g* 10)
+    (defun rd () *g*)
+    (defun main () (+ (dolist (*g* (list 1 2 3) (if *g* 50 60))) (rd))))
+   xo-lisp:not-built *g* "can't have a form for its value yet")
+  ("what the compiler writes round a LET of a global can't be written"
+   (%rebound (a) 1)
+   xo-lisp:malformed-form nil "the compiler's own"))
+
+(define-test "a LET that gives NIL to a global known later to hold a list is refused once for that"
+  (let ((refusals (xo-lisp:check-program
+                   '((defvar *l*)
+                     (defun main () (let ((*l* nil)) (length *l*)))
+                     (defun s () (setq *l* (list 1 2)))))))
+    (values (= 1 (count-if (lambda (refusal)
+                             (typep refusal 'xo-lisp:not-built))
+                           refusals))
+            (format nil "~{~A~^; ~}" refusals))))

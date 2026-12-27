@@ -100,6 +100,17 @@ It sees no variable of where the call is written but those called NAMES.
 BEFORE names the parameters of FN before that one, which Common Lisp has
 in scope there. No name that can be written is this symbol.")
 
+(defvar *rebound* (make-symbol "%REBOUND")
+  "The head of a form the compiler writes, (rebound names . forms): FORMS,
+which are run while the global variables called NAMES have the values a
+LET gave them, and which can't be left but by their end. No name that can
+be written is this symbol.")
+
+(defvar *rebind* (make-symbol "%REBIND")
+  "The head of a form the compiler writes, (rebind name new): give the
+global variable NAME what the compiler's variable NEW holds, which a LET
+bound NAME to. No name that can be written is this symbol.")
+
 (defvar *held* (make-symbol "HELD")
   "The head of a form the compiler writes, (held type form): FORM, whose
 value has to be of TYPE. No name that can be written is this symbol.")
