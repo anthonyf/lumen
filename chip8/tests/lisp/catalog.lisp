@@ -346,7 +346,7 @@
    ((defvar *g* nil) (defvar *k* nil)
     (defun stash () (setq *k* (move *g*)) 0)
     (defun main () (setq *g* (list 3 4)) (stash) (car *g*)))
-   :stops "The variable is empty once it is moved out of, and its first is read as a number."
+   :gives nil
    :lisp-gives 3
    :lifts "a call counting as a move of each global variable the function called moves out of and leaves empty"))
 
@@ -835,8 +835,7 @@
    :lisp-gives 2 :lifts "a number of 16 bits or NIL, which is three bytes")
   ("the first of an empty list given back by a function, and tested by its caller"
    ((defun f (l) (car l)) (defun main () (let ((l (list 3))) (pop l) (if (f l) 1 2))))
-   :stops "What the function gives is a number, since nothing in it tests it."
-   :lisp-gives 2 :lifts "a function's result being a number or NIL where a caller tests it")
+   :gives 2)
   ("a SETQ of what is popped, tested, until the list is empty"
    ((defvar *cur* nil)
     (defun main ()
@@ -912,8 +911,7 @@
    :gives 2)
   ("the first of an empty list left by RETURN-FROM, and tested"
    (let ((l (list 1)) (c 2)) (pop l) (if (block b (if (= c 2) (return-from b (car l)) 5)) 1 2))
-   :stops "What a BLOCK gives is a number."
-   :lisp-gives 2 :lifts "what a BLOCK gives being a number or NIL where it is tested")
+   :gives 2)
   ("a field of the first of an empty list of structures"
    ((defstruct s (f 0 :type (unsigned-byte 8)))
     (defun main () (let ((l (list (make-s :f 3)))) (pop l) (s-f (car l)))))
@@ -921,5 +919,4 @@
    :lifts "a check as the program runs that a structure read or written is one, and not NIL")
   ("the first of an empty list as the arm of an IF, in a variable that is tested"
    (let ((l (list 3)) (c 1)) (pop l) (let ((x (if (= c 1) (car l) 0))) (if x 1 2)))
-   :stops "What the IF gives is a number."
-   :lisp-gives 2 :lifts "what an IF gives being a number or NIL where it is tested"))
+   :gives 2))
