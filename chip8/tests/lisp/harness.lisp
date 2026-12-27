@@ -255,6 +255,9 @@ another run going on in this Lisp doesn't change them."
              (format stream "The program stopped at a division of ~D by nought."
                      (stopped-dividend condition)))))
 
+(define-condition number-too-big (stopped) ()
+  (:report "The program stopped at a number that its type does not hold."))
+
 (defun signal-stopped (machine)
   "Signal why the program in MACHINE stopped itself: see %STOP."
   (let ((v (chip8:machine-v machine)))
@@ -264,6 +267,7 @@ another run going on in this Lisp doesn't change them."
                 :index (+ (* 256 (aref v 13)) (aref v 14))))
       (3 (error 'divided-by-nought
                 :dividend (+ (* 256 (aref v 13)) (aref v 14))))
+      (4 (error 'number-too-big))
       (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
 (defun label-address (compiled name)

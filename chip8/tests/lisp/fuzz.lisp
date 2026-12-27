@@ -161,11 +161,11 @@ nothing and M is only read.")
 it does to L and M, makes a list of its own, and adds up what is left: if
 it was left a pointer to what it freed, the new list is what that reads."
   (let ((declarations (append (declared 'l kept-l) (declared 'm kept-m)))
-        (body `((let ((r (+ (hd z) (hd l) (h2 m) a b)))
+        (body `((let ((r (logand (+ (hd z) (hd l) (h2 m) a b) 255)))
                   ,@(what-k-does 'l kept-l)
                   ,@(what-k-does 'm kept-m)
                   (let ((j (list 201 202 203 204)))
-                    (+ r (hd j) (hd l) (h2 l) (h3 l) (hd m) (h2 m) (h3 m)))))))
+                    (logand (+ r (hd j) (hd l) (h2 l) (h3 l) (hd m) (h2 m) (h3 m)) 255))))))
     (if by-name-p
         `(defun k (&key ,@(loop for name in order
                                 collect `(,name ,(if (member name '(a b)) 0 nil))))
@@ -250,17 +250,17 @@ MAIN goes round."
               (let ((r (block b ,call)))
                 ;; As in K: a pointer to what was freed reads this.
                 (let ((j (list 101 102 103 104 105 106)))
-                  (+ r (hd j) ,@reads)))))))
+                  (logand (+ r (hd j) ,@reads) 255)))))))
       (defun main ()
         (let ((s 0))
           (dotimes (i rounds)
             ;; Once with no way out of the call taken, once with the first
             ;; that is come to.
             ,(ecase given
-               ((nil) '(setq s (+ s (f 0) (f 1))))
-               (owned '(setq s (+ s (f 0 (list 1 2 3 4 5 6)) (f 1 (list 1 2 3 4 5 6)))))
+               ((nil) '(setq s (logand (+ s (f 0) (f 1)) 255)))
+               (owned '(setq s (logand (+ s (f 0 (list 1 2 3 4 5 6)) (f 1 (list 1 2 3 4 5 6))) 255)))
                (mutable '(let ((w (list 1 2 3 4 5 6)))
-                          (setq s (+ s (f 0 w) (f 1 w) (hd w) (h2 w)))))))
+                          (setq s (logand (+ s (f 0 w) (f 1 w) (hd w) (h2 w)) 255))))))
           s)))))
 
 ;;; --- What a program should give -----------------------------------------
