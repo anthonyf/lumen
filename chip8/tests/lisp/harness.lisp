@@ -274,7 +274,16 @@ up, or 0 if the program has no heap."
       (:s8 (if (> byte 127) (- byte 256) byte))
       (:s16 (if (> word 32767) (- word 65536) word))
       (:void nil)
-      (t word))))
+      (t (if (and (consp (xo-lisp:compiled-result compiled))
+                  (eq :maybe (first (xo-lisp:compiled-result compiled))))
+             ;; A number or NIL: the byte that says which, then the number.
+             (and (plusp byte)
+                  (let ((number (aref v 1)))
+                    (if (and (eq :s8 (second (xo-lisp:compiled-result compiled)))
+                             (> number 127))
+                        (- number 256)
+                        number)))
+             word)))))
 
 (defun run-program (forms &key keys (main "MAIN"))
   "Compile FORMS and run them until the program ends. Gives back what MAIN

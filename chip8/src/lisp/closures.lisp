@@ -31,8 +31,10 @@
                        collect (make-var :name name :kind :parameter :fn fn)))
            ;; Kept where a function that gives nothing is wanted, it gives
            ;; nothing, as a function with a name does.
-           (type (list :function (mapcar #'var-type vars)
-                       (make-gives-tvar (fn-result fn)) (make-width)))
+           (type (progn
+                   (push (list fn form *definition* *place*) (program-kept *program*))
+                   (list :function (mapcar #'var-type vars)
+                         (make-gives-tvar (fn-result fn)) (make-width))))
            (closure (make-closure
                      :fn fn :maker *fn* :form form :type type
                      :pointer (make-var :name (make-symbol "CLOSURE")
@@ -59,9 +61,9 @@
                           (*function-values* '())
                           (*function-types* '())
                           (*inlining* (cons fn *inlining*)))
-                      (convert-body forms :value form))))
-          (unify (fn-result fn) (node-type body) form)
-          (setf (fn-body fn) body)))
+                      (convert-body forms :any form))))
+          (setf (fn-body fn)
+                (flow body (fn-result fn) (fn-result-null fn) form))))
       (keep-closure closure vars))))
 
 (defun keep-closure (closure vars)

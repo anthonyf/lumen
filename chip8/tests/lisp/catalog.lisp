@@ -467,3 +467,77 @@
   ("a function that calls itself as its last thing"
    ((defun down (n acc) (if (= n 0) acc (down (- n 1) (+ acc 2)))) (defun main () (down 3 0)))
    :gives 6))
+
+;;; A number or NIL. Whether a place may hold NIL is worked out from the
+;;; whole program; a test makes a variable a number only if no SETQ in
+;;; the function gives it NIL.
+
+(define-catalog "A number or NIL"
+  ("a number or NIL, tested and then used"
+   ((defvar *n* 1) (defun f () (when (= *n* 1) 7))
+    (defun main () (let ((r (f))) (if r (+ r 1) 0))))
+   :gives 8)
+  ("the function that gives it defined after the one that uses it"
+   ((defvar *n* 1) (defun main () (let ((r (f))) (if r (+ r 1) 0)))
+    (defun f () (when (= *n* 1) 7)))
+   :gives 8)
+  ("nought is true, and NIL is not"
+   ((defvar *n* 1) (defun f (c) (when (= c *n*) 0))
+    (defun main () (+ (if (f 1) 1 2) (if (f 2) 10 20))))
+   :gives 21)
+  ("a variable given a number, and then NIL"
+   (let ((x 5)) (setq x nil) (if x 1 2))
+   :gives 2)
+  ("NIL that comes through two functions defined later"
+   ((defun main () (let ((x (c))) (setq x nil) (if x 1 2))) (defun c () (b)) (defun b () 5))
+   :gives 2)
+  ("a function given what it gave"
+   ((defun f (x) x) (defun main () (if (f (f nil)) 1 (f (f 3)))))
+   :gives 3)
+  ("a test for NIL that leaves, and the number after it"
+   ((defvar *n* 1) (defun f () (when (= *n* 1) 5))
+    (defun main () (let ((k (f))) (when (null k) (return-from main 0)) (+ k 1))))
+   :gives 6)
+  ("tested again after it is given NIL"
+   ((defvar *n* 1)
+    (defun main ()
+      (let ((x (when (= *n* 1) 5))) (if (and x (progn (setq x nil) t)) (if x 1 2) 3))))
+   :gives 2)
+  ("used as a number with no test"
+   ((defvar *n* 2) (defun f () (when (= *n* 1) 7)) (defun main () (+ 1 (f))))
+   :refused xo-lisp:type-mismatch
+   :wrong "F gives NIL, which is no number: Common Lisp signals an error."
+   )
+  ("given NIL within the test, and used as a number where it came out true"
+   ((defvar *n* 1)
+    (defun main ()
+      (let ((x (when (= *n* 1) 5))) (if (and x (progn (setq x nil) t)) (+ x 1) 3))))
+   :refused xo-lisp:type-mismatch
+   :wrong "X is NIL where it is added to: Common Lisp signals an error.")
+  ("used past a tag that is gone to round the test"
+   ((defvar *n* 2) (defun f () (when (= *n* 1) 5))
+    (defun main ()
+      (let ((k (f)) (s 0))
+        (tagbody (go a) (when (null k) (return-from main 9)) a (setq s (+ k 1)))
+        s)))
+   :refused xo-lisp:type-mismatch
+   :wrong "K is NIL at the tag: Common Lisp signals an error.")
+  ("given NIL in one arm and used as a number in the other"
+   (let ((x nil) (s 0))
+     (dolist (e (list 1 2 3 4)) (if x (progn (incf s x) (setq x nil)) (setq x e)))
+     s)
+   :refused xo-lisp:type-mismatch
+   :right 4 :lifts "knowing a variable is a number from a test of it to the next SETQ of it, and not only when no SETQ gives it NIL")
+  ("a number or NIL in a list"
+   ((defvar *n* 1)
+    (defun main () (let ((v (list (when (= *n* 1) 0) nil))) (if (car v) 1 2))))
+   :refused xo-lisp:type-mismatch
+   :right 1 :lifts "a list that holds a number or NIL")
+  ("a number or NIL compared with a number"
+   ((defvar *n* 1) (defun main () (let ((x (when (= *n* 1) 4))) (if (eq x 4) 1 2))))
+   :refused xo-lisp:type-mismatch
+   :right 1 :lifts "comparing a number or NIL with a number")
+  ("a number of two bytes or NIL"
+   ((defvar *n* 1) (defun f () (when (= *n* 1) 300)) (defun main () (if (f) 1 2)))
+   :refused xo-lisp:not-built
+   :right 1 :lifts "a number of 16 bits or NIL, which is three bytes"))
