@@ -145,6 +145,20 @@ or wrote in place of a part of it."
                               (cons first rest)))))))
       (written form))))
 
+(defun small-enough-p (thing &optional (limit 200000))
+  "Whether THING is made of no more than LIMIT conses. Each is counted
+with no table of those met, so that one that holds itself, which is met
+without end, is not small enough."
+  (let ((left limit) (todo (list thing)))
+    (loop while todo
+          do (let ((each (pop todo)))
+               (when (consp each)
+                 (when (minusp (decf left))
+                   (return-from small-enough-p nil))
+                 (push (cdr each) todo)
+                 (push (car each) todo))))
+    t))
+
 (defun refuse (class form control &rest arguments)
   "Refuse the program: signal CLASS about FORM. ARGUMENTS are for CONTROL,
 and after them can come keywords for the slots of CLASS."
@@ -155,7 +169,9 @@ and after them can come keywords for the slots of CLASS."
     (apply #'error class
            :form (as-written form) :definition *definition* :place *place*
            :within (as-written *within*)
-           :message (apply #'format nil control (mapcar #'as-written for-message))
+           ;; A form that holds itself can be written out, and has an end.
+           :message (let ((*print-circle* t))
+                      (apply #'format nil control (mapcar #'as-written for-message)))
            initargs)))
 
 (defun not-built (form what)
