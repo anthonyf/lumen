@@ -27,7 +27,7 @@
            #:used-after-move #:borrow-conflict #:move-missing #:borrow-outlives
            #:changed-capture
            #:recursion #:recursion-loop #:calls-too-deep #:calls-chain
-           #:not-constant #:out-of-bounds #:too-many #:too-big #:missing-character
+           #:not-constant #:too-many #:too-big #:missing-character
            #:not-built #:bad-assembly #:bad-assembly-cause))
 (in-package #:xo-lisp)
 
