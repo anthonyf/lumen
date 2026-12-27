@@ -12,7 +12,10 @@
   (if (null clauses)
       nil
       (destructuring-bind ((test &rest body) &rest more) clauses
-        (cond ((eq test t) `(progn ,@body))
+        (cond ((and (eq test t) body) `(progn ,@body))
+              ;; A clause with no forms gives what its test gives, and T
+              ;; gives T.
+              ((eq test t) t)
               ((null body)
                (let ((value (gensym "VALUE")))
                  `(let ((,value ,test)) (if ,value ,value (cond ,@more)))))
@@ -114,7 +117,10 @@
 (define-macro case (key &rest clauses)
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
-       (cond ,@(loop for (keys . body) in clauses
+       (cond ,@(loop for (keys . forms) in clauses
+                     ;; A clause with no forms gives NIL, where one of a
+                     ;; COND gives what its test gives.
+                     for body = (or forms '(nil))
                      collect (cond ((or (eq keys t) (named-p keys "OTHERWISE"))
                                     `(t ,@body))
                                    ((listp keys)
