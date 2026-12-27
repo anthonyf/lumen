@@ -491,37 +491,63 @@ or a size, or puts a function in place."
            (find-symbol (symbol-name name) '#:common-lisp)
          (and (eq status :external) (eq symbol name) symbol))))
 
-(defun check-variable-name (name form)
+(defun lisp-kind (own)
+  "What the symbol OWN, of Common Lisp's, is there: for a refusal to say."
+  (cond ((constantp own) "constant")
+        ((special-operator-p own) "special form")
+        ((macro-function own) "macro")
+        ((fboundp own) "function")
+        ((boundp own) "variable")
+        ((or (find-class own nil)
+             (ignore-errors (sb-ext:valid-type-specifier-p own)))
+         "type")
+        (t "name")))
+
+(defun check-variable-name (name form &key global)
   "Refuse NAME as a variable of the program's, if it is a variable or a
-constant of Common Lisp's."
+constant of Common Lisp's; or, where GLOBAL, any name of Common Lisp's,
+which a program can't define there either."
   (let ((own (lisp-own name)))
-    (when (and own (or (constantp own) (boundp own)))
+    (when (and own (or global (constantp own) (boundp own)))
       (refuse 'malformed-form form
-              "~A is a ~:[variable~;constant~] of Common Lisp's, and can't ~
-               be a variable here. Call it something else."
-              name (constantp own)))))
+              "~A is a ~A of Common Lisp's, and can't be a variable ~:[~;of ~
+               the whole program ~]here. Call it something else."
+              name
+              (if (or (constantp own) (boundp own))
+                  (if (constantp own) "constant" "variable")
+                  (lisp-kind own))
+              (and global (not (or (constantp own) (boundp own))))))))
 
 (defun check-function-name (name form)
   "Refuse NAME, or the NAME of (SETF NAME), as a function or macro of the
-program's, if it is a function, a macro or a special form of Common Lisp's."
-  (let ((own (lisp-own (if (consp name) (second name) name))))
-    (when (and own (or (special-operator-p own) (macro-function own) (fboundp own)))
+program's, if it is a name of Common Lisp's: a program can't define one
+there either."
+  (let* ((name (if (consp name) (second name) name))
+         (own (lisp-own name)))
+    (when own
       (refuse 'malformed-form form
-              "~A is a ~:[function~;~:[macro~;special form~]~] of Common ~
-               Lisp's, and can't be defined here. Call it something else."
-              (if (consp name) (second name) name)
-              (or (special-operator-p own) (macro-function own))
-              (special-operator-p own)))))
+              "~A is a ~A of Common Lisp's, and can't be defined here. ~
+               Call it something else."
+              name
+              (cond ((special-operator-p own) "special form")
+                    ((macro-function own) "macro")
+                    ((fboundp own) "function")
+                    (t (lisp-kind own)))))))
 
 (defun check-type-name (name form)
-  "Refuse NAME as a type of the program's, if it is a type of Common Lisp's."
+  "Refuse NAME as a type of the program's, if it is a name of Common
+Lisp's."
   (let ((own (lisp-own name)))
-    (when (and own (or (find-class own nil)
-                       (ignore-errors (sb-ext:valid-type-specifier-p own))))
+    (when own
       (refuse 'malformed-form form
-              "~A is a type of Common Lisp's, and can't be defined here. ~
+              "~A is a ~A of Common Lisp's, and can't be defined here. ~
                Call it something else."
-              name))))
+              name
+              (if (or (find-class own nil)
+                      (ignore-errors (sb-ext:valid-type-specifier-p own))
+                      (member own '(mod eql and or not member satisfies values)))
+                  "type"
+                  (lisp-kind own))))))
 
 (defmacro define-macro (name lambda-list &body body)
   "A macro of the language, written as DEFMACRO writes one."
@@ -686,7 +712,8 @@ whether the LAMBDA came with the language."
                   (refuse 'malformed-form form
                           "~S can't be a parameter of a LAMBDA." parameter))
                  ((and (not library)
-                       (check-not-global parameter form "a parameter")))
+                       (progn (check-variable-name parameter form)
+                              (check-not-global parameter form "a parameter"))))
                  ((member (symbol-name parameter)
                           '("&OPTIONAL" "&KEY" "&REST" "&BODY" "&AUX"
                             "&ALLOW-OTHER-KEYS" "&WHOLE" "&ENVIRONMENT")
