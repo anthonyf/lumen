@@ -12,7 +12,10 @@
   (if (null clauses)
       nil
       (destructuring-bind ((test &rest body) &rest more) clauses
-        (cond ((eq test t) `(progn ,@body))
+        (cond ((and (eq test t) body) `(progn ,@body))
+              ;; A clause with no forms gives what its test gives, and T
+              ;; gives T.
+              ((eq test t) t)
               ((null body)
                (let ((value (gensym "VALUE")))
                  `(let ((,value ,test)) (if ,value ,value (cond ,@more)))))
