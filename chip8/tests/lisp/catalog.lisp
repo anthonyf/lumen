@@ -550,6 +550,21 @@
 ;;; Lisp signals an error.
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list that a THE says is a number, thrown away"
+   (let ((g (list 1))) (pop g) (the (unsigned-byte 8) (car g)) 3)
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of an empty list that a THE says is a number, tested"
+   (let ((g (list 1))) (pop g) (if (the (unsigned-byte 8) (car g)) 1 2))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("what is popped from an empty list that a THE says is a number, in a variable that is tested"
+   (let ((g (list 1))) (pop g) (let ((x (the (unsigned-byte 8) (pop g)))) (if x 1 2)))
+   :stops "The THE says there is a number, and there is none."
+   :lisp-signals t)
+  ("the first of a list that a THE says is a number"
+   (let ((g (list 4 5))) (pop g) (+ (the (unsigned-byte 8) (car g)) (if (the (unsigned-byte 8) (car g)) 1 2)))
+   :gives 6)
   ("the first of an empty list and of another, in a sum that is cut to its bits and only tested"
    (let ((g (list 1)) (h (list 1))) (pop g) (if (logand (+ (car g) (car h)) 3) 1 2))
    :stops "Each is held for the sum, and is used as a number by it."

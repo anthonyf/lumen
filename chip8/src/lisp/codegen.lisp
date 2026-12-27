@@ -1360,6 +1360,12 @@ NIL if the list is empty."
                      (values nil nil))
                     (t (constant-value argument))))))
 
+;;; The first of a list that a THE says is a number: worked out wherever
+;;; it is come to, so that the program stops if the list is empty.
+(define-primitive "%THE" (1)
+  :generator (lambda (node) (gen (first (primitive-arguments node))))
+  :stops-p t)
+
 (define-primitive "%VALUE" (1)
   :generator (lambda (node)
                (gen (first (primitive-arguments node)))
