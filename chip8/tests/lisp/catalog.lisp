@@ -705,6 +705,17 @@
      (loop (unless x (return)) (setq x (pop l)) (setq last x) (incf n))
      (if last 100 n))
    :gives 4)
+  ("a number or NIL looked for in a list by MEMBER, where it is NIL"
+   ((defvar *n* 2)
+    (defun main () (let ((x (when (= *n* 1) 4)) (l (list 1 2))) (if (member x l) 1 2))))
+   :stops "MEMBER compares what it looks for as a number."
+   :lisp-gives 2 :lifts "a MEMBER that looks for a number or NIL")
+  ("NIL added to what leaves the function before the sum is made"
+   ((defvar *n* 2)
+    (defun run () (let ((x (when (= *n* 1) 4))) (+ x (return-from run 7))))
+    (defun main () (run)))
+   :stops "It is looked at where it is worked out, before what leaves is come to."
+   :lisp-gives 7 :lifts "looking at a number or NIL where it is used, and not where it is worked out")
   ("a number or NIL compared with a number by EQ, where it is NIL"
    ((defvar *n* 2)
     (defun main () (let ((x (when (= *n* 1) 4))) (if (eq x 0) 1 2))))
@@ -737,6 +748,17 @@
    :lisp-gives 2 :lifts "a CASE whose key is a number or NIL"))
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list as the arm of an IF that a THE says is a number, thrown away"
+   (let ((g (list 4)) (h (list 2))) (pop g) (the (unsigned-byte 8) (if (car h) (car g) 1)) 3)
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("the first of an empty list as the arm of an IF that a THE says is a number, tested"
+   (let ((g (list 4)) (h (list 2))) (pop g) (if (the (unsigned-byte 8) (if (car h) (car g) 1)) 1 2))
+   :stops "The THE says there is a number, and down that arm there is none."
+   :lisp-signals t)
+  ("an IF that a THE says is a number, down the arm that is one"
+   (let ((g (list 4)) (h (list 2))) (pop g) (pop h) (the (unsigned-byte 8) (if (car h) (car g) 1)))
+   :gives 1)
   ("the first of an empty list that a THE says is a number, thrown away"
    (let ((g (list 1))) (pop g) (the (unsigned-byte 8) (car g)) 3)
    :stops "The THE says there is a number, and there is none."

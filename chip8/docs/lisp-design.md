@@ -274,7 +274,8 @@ So far:
 - A `lambda` that is kept can't capture a variable that is given NIL, or
   a number or NIL by what it is, as `(when c 5)`: a closure captures
   only numbers so far. One that is given only the first of a list, or a
-  variable that holds one, is a number, looked at where it is given.
+  variable that holds one or that a `setq` has given NIL since it was
+  tested, is a number, looked at where it is given.
 - A list or an array holds numbers, or lists, and not a number or NIL. A
   variable, a parameter, a field of a structure, and what a function
   that is called by name gives can.
@@ -295,8 +296,8 @@ So far:
 - An `asm` takes a variable that holds a number, and not one that is
   given NIL or `(when c 5)`, though it has been tested: bind the number
   to a variable of its own. One that is given only the first of a list,
-  or a variable that holds one, is a number, looked at where it is
-  given.
+  or a variable that holds one or that a `setq` has given NIL since it
+  was tested, is a number, looked at where it is given.
 - What a test finds is kept for 128 variables, and through 64 others at
   most; past that, a variable has to be tested again.
 - An `and` whose last part is a number of 16 bits, and whose other parts
@@ -1842,8 +1843,11 @@ a number or NIL holds a byte that says which, and where it is used as a
 number without a test having found it one, the byte is looked at first:
 three instructions. Common Lisp signals an error there, so a program
 that is right in Common Lisp does not stop for it, but for where only a
-number can be held, and where it is compared by `eq` with a number,
-which takes two numbers so far: see "A place can hold a number or NIL".
+number can be held, and where it is compared by `eq` with a number or
+looked for by `member`, which take numbers so far: see "A place can hold
+a number or NIL". It is looked at where it is worked out, and not where
+it is added: `(+ x (return-from f 7))` stops for an `x` that is NIL,
+though Common Lisp leaves before it adds.
 
 What is only given on is not looked at: put in another variable, given
 to a function, given back, or tested.
