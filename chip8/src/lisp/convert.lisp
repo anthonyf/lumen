@@ -686,6 +686,39 @@ whether the LAMBDA came with the language."
           (*left-out-of* (refuse-unknown-left-out name))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
+(defun convert-own-word (form context)
+  "Convert FORM, whose head is a word of the compiler's own. It is apart
+from CONVERT-COMPOUND so that the handler is not on the stack of every
+form that is gone down into."
+  (let* ((head (first form))
+         (name (symbol-name head)))
+    (handler-case
+        (if (gethash name *specials*)
+            (funcall (gethash name *specials*) form context)
+            (convert-primitive (gethash name *primitives*) form))
+      (xo-lisp-error (condition) (error condition))
+      (error ()
+        (refuse 'unknown-function form
+                "~A is a word of the compiler's own, and is not written ~
+                 this way."
+                head :about head)))))
+
+(defvar *expanded* nil
+  "A list of how many macros and inline functions have been put in place
+in this program, or NIL outside one.")
+
+(defun count-expansion (form)
+  "One more macro or inline function put in place, for FORM. One that
+makes two of itself comes to more than can be counted long before it is
+deep."
+  (when *expanded*
+    (when (> (incf (first *expanded*)) 200000)
+      (refuse 'malformed-form nil
+              "~A is put in place more than 200,000 times in this program: ~
+               it makes more of itself each time, or the program is far ~
+               too big."
+              (if (consp form) (first form) form)))))
+
 (defun convert-compound (form context)
   (let* ((head (first form))
          (program *program*)
@@ -706,16 +739,7 @@ whether the LAMBDA came with the language."
          ;; write and a program has no call to. Written as the compiler
          ;; writes it, it is taken; written any other way it is refused,
          ;; whatever went wrong in taking it.
-         (handler-case
-             (if (gethash name *specials*)
-                 (funcall (gethash name *specials*) form context)
-                 (convert-primitive (gethash name *primitives*) form))
-           (xo-lisp-error (condition) (error condition))
-           (error ()
-             (refuse 'unknown-function form
-                     "~A is a word of the compiler's own, and is not written ~
-                      this way."
-                     head :about head))))
+         (convert-own-word form context))
         ((gethash name *specials*)
          (funcall (gethash name *specials*) form context))
         ((gethash name *macros*)
@@ -735,6 +759,7 @@ whether the LAMBDA came with the language."
   (when (> *expansions* 200)
     (refuse 'malformed-form form
             "The macro ~A goes on expanding for ever." (first form)))
+  (count-expansion form)
   (let ((made (handler-case (funcall expander form)
                 (xo-lisp-error (condition) (error condition))
                 (error (condition)
@@ -911,6 +936,7 @@ parameter NAME it is given to is declared to have."
   "The body of FN in place of a call to it: a LET of its parameters. A
 parameter that is given a function is not a variable: FUNCALL of it puts
 the function in place."
+  (count-expansion form)
   (let* ((types '())
          (functions (loop for parameter in (fn-parameters fn)
                           for argument in arguments

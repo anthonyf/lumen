@@ -168,3 +168,37 @@ as malformed, in words that have SAYS in them."
          (typep (nth-value 1 (ignore-errors (xo-lisp:read-program path)))
                 'xo-lisp:malformed-form)
       (delete-file path))))
+
+(define-refusal-tests
+  ("a keyword the program wrote, where the refusal is to show it"
+   ((defun f (a) a) (defun main () (f :count 1)))
+   xo-lisp:xo-lisp-error)
+  ("a keyword as a place"
+   ((defun main () (setf :count 2) 1))
+   xo-lisp:xo-lisp-error)
+  ("a keyword as a tag to go to"
+   ((defun main () (go :count)))
+   xo-lisp:xo-lisp-error)
+  ("a macro that makes two of itself, twenty-five deep"
+   ((defmacro m (n) (if (= n 0) 1 `(progn (m ,(1- n)) (m ,(1- n)))))
+    (defun main () (m 25)))
+   xo-lisp:malformed-form nil "more than 200,000 times")
+  ("a constant worked out with what is not arithmetic"
+   ((defconstant k (char-code #\a)) (defun main () k))
+   xo-lisp:not-constant nil "only the arithmetic of Common Lisp can"))
+
+(define-run-tests
+  ("a constant from a power, a fraction and the length of a number"
+   ((defconstant k (+ (expt 2 6) (round 5/2) (integer-length 255) (ash 5 -70)))
+    (defun main () k))
+   74))
+
+(define-test "one definition that holds itself is refused, and the rest still looked at"
+  (let* ((form (list 'unknown-thing 1))
+         (refusals (progn
+                     (setf (cdr (last form)) form)
+                     (xo-lisp:check-program
+                      (list (list 'defun 'bad '() form)
+                            '(defun other () (no-such-function))
+                            '(defun main () 1))))))
+    (= 2 (length refusals))))
