@@ -332,9 +332,10 @@ V0 and V1 are left alone."
     (series (mapc #'gen-effect (series-forms node)))
     (tags (gen-tags node))
     (primitive
-     (if (primitive-info-pure-p (primitive-info (primitive-name node)))
-         (mapc #'gen-effect (primitive-arguments node))
-         (gen node)))
+     (let ((info (primitive-info (primitive-name node))))
+       (if (and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
+           (mapc #'gen-effect (primitive-arguments node))
+           (gen node))))
     (t (gen node))))
 
 (defun gen-tail (node)
@@ -814,18 +815,20 @@ when VF is then BORROW. For two, ROUTINE leaves TRUTH in V0 when it is."
   (lambda (values) (values (if (apply function values) 1 0) t)))
 
 (defmacro define-arithmetic (&body rows)
-  "Each of ROWS is (name function generator [spreader]): a primitive of two
-numbers that gives a number. FUNCTION works it out when both are known, if
+  "Each of ROWS is (name function generator [spreader [stops-p]]): a
+primitive of two numbers that gives a number, which may stop the program
+if STOPS-P. FUNCTION works it out when both are known, if
 there is one that can; GENERATOR makes its code; and SPREADER says what it
 means with more arguments or fewer."
   `(progn
-     ,@(loop for (name function generator spreader) in rows
+     ,@(loop for (name function generator spreader stops-p) in rows
              collect `(define-primitive ,name (2)
                         :typer #'type-arithmetic
                         :folder ,(and function `(folder ,function))
                         :generator ,generator
                         :spreader ,spreader
-                        :pure-p t))))
+                        :pure-p t
+                        :stops-p ,stops-p))))
 
 (define-arithmetic
   ("+"        #'+      (arithmetic-generator #'gen-add)       (any-number 0))
@@ -834,10 +837,10 @@ means with more arguments or fewer."
   ("LOGAND"   #'logand (arithmetic-generator (bitwise 'and))  (any-number -1))
   ("LOGIOR"   #'logior (arithmetic-generator (bitwise 'or))   (any-number 0))
   ("LOGXOR"   #'logxor (arithmetic-generator (bitwise 'xor))  (any-number 0))
-  ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t))
-  ("TRUNCATE" nil      (arithmetic-generator (division nil) :unsigned-only t))
-  ("MOD"      nil      (arithmetic-generator (division t) :unsigned-only t))
-  ("REM"      nil      (arithmetic-generator (division t) :unsigned-only t)))
+  ("FLOOR"    nil      (arithmetic-generator (division nil) :unsigned-only t) nil t)
+  ("TRUNCATE" nil      (arithmetic-generator (division nil) :unsigned-only t) nil t)
+  ("MOD"      nil      (arithmetic-generator (division t) :unsigned-only t) nil t)
+  ("REM"      nil      (arithmetic-generator (division t) :unsigned-only t) nil t))
 
 (defmacro define-comparisons (&body rows)
   "Each of ROWS is (name function tester): a primitive of two numbers that
@@ -877,6 +880,15 @@ makes the code that jumps on it."
   :generator #'gen-boolean
   :tester (lambda (node label sense)
             (gen-test (first (primitive-arguments node)) label (not sense)))
+  ;; Known where what it is of is known: a test of (NOT (= z 0)) with z
+  ;; known leaves out the branch that is never taken, as one of (= z 0)
+  ;; does.
+  :teller (lambda (node)
+            (multiple-value-bind (truth known)
+                (constant-truth (first (primitive-arguments node)))
+              (if known
+                  (values (if truth 0 1) t)
+                  (values nil nil))))
   :pure-p t)
 
 (define-primitive "ASH" (2)

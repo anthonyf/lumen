@@ -962,7 +962,7 @@
    ((defun f (k) (case k (1 10) ((2 3) 20) (nil 30) (() 40) (otherwise 50)))
     (defun main () (+ (f 1) (f 2) (f 3) (f 0))))
    100)
-  ("a key that the type of what is tested can't hold is never met"
+  ("a key past what a number of 8 bits holds is never met"
    ((defun f (k) (case k (300 3) (-1 4) (t 1)))
     (defun main () (+ (f 44) (* 10 (f 255)))))
    11)
@@ -975,7 +975,7 @@
   ("a variable as the key of a CASE"
    ((defun f (k) (let ((j 5)) (case k (j 2) (t 3))))
     (defun main () (f 5)))
-   xo-lisp:not-built nil "only a number can")
+   xo-lisp:not-built nil "only a whole number can")
   ("a constant as the key of a CASE"
    ((defconstant up 5)
     (defun f (k) (case k (up 2) (t 3)))
@@ -984,9 +984,17 @@
   ("a keyword as the key of a CASE"
    ((defun f (k) (case k (1 2) (:otherwise 3)))
     (defun main () (f 5)))
-   xo-lisp:not-built nil "write T or OTHERWISE alone")
+   xo-lisp:not-built nil "begins with T or OTHERWISE itself")
   ("T in a list as the key of a CASE"
    ((defun f (k) (case k (1 2) ((t) 3)))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "begins with T alone")
+  ("NIL in a list as the key of a CASE"
+   ((defun f (k) (case (when (> k 1) k) ((nil) 1) (t 2)))
+    (defun main () (f 5)))
+   xo-lisp:not-built nil "Test it with IF or COND")
+  ("a number that is not whole as the key of a CASE"
+   ((defun f (k) (case k (1.0 2) (t 3)))
     (defun main () (f 5)))
    xo-lisp:not-built)
   ("a clause for whatever is left that is not the last"
@@ -1004,7 +1012,7 @@
   ("keys of a CASE in a list that doesn't end"
    ((defun f (k) (case k ((1 . 2) 3) (t 1)))
     (defun main () (f 5)))
-   xo-lisp:not-built)
+   xo-lisp:malformed-form)
   ("a clause of a COND that is no list, after a clause of T"
    ((defun f (k) (cond ((= k 1) 2) (t 3) 5))
     (defun main () (f 5)))
@@ -1016,7 +1024,11 @@
   ("an empty clause of a COND"
    ((defun f (k) (cond (nil k) () (t k)))
     (defun main () (f 5)))
-   xo-lisp:malformed-form))
+   xo-lisp:malformed-form nil "and NIL is not one")
+  ("an empty clause of a CASE"
+   ((defun f (k) (case k (1 2) () (t k)))
+    (defun main () (f 5)))
+   xo-lisp:malformed-form nil "and NIL is not one"))
 
 ;;; --- Dividing by nought ----------------------------------------------------
 
@@ -1078,6 +1090,23 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
     (defun main () (f 3)))
    xo-lisp:divide-by-nought))
 
+(define-test "a division by nought whose value is not wanted stops the program"
+  (stops-dividing-p '((defun f (a b) (floor a b) 5) (defun main () (f 200 0))) 200))
+
+(define-run-tests
+  ("a division by nought in a branch that NOT of what is known leaves out"
+   ((defun f (a) (let ((z 0)) (if (not (= z 0)) (mod a z) 9)))
+    (defun main () (f 7)))
+   9)
+  ("NOT of what is known is known"
+   ((defun main () (let ((z 3)) (if (not (not (= z 3))) 1 2))))
+   1))
+
+(define-refusal-tests
+  ("dividing by nought, written, where the value is not wanted"
+   ((defun f (a) (floor a 0) 5)
+    (defun main () (f 3)))
+   xo-lisp:divide-by-nought))
 ;;; --- A number that no type holds --------------------------------------------
 
 (define-run-tests
@@ -1111,3 +1140,9 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
    ((defun f (k) (case k (65536 7) (t 1)))
     (defun main () (f 0)))
    xo-lisp:type-mismatch))
+
+(define-refusal-tests
+  ("a constant too big"
+   ((defconstant big (* 7 10000))
+    (defun main () 1))
+   xo-lisp:type-mismatch nil "70000 is more than a number can be"))

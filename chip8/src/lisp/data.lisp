@@ -387,7 +387,8 @@ now."
                  (gen-element-address array index)
                  (load-bytes (node-size node))))
   :hold-all-p t
-  :pure-p t)
+  :pure-p t
+  :stops-p t)
 
 (define-primitive "%SET-AREF" (3)
   :typer (lambda (node)

@@ -91,6 +91,7 @@ kept, and NIL is the value."
   (with-parts (name value &optional documentation) ((rest form) form)
     (declare (ignore documentation))
     (let ((value (constant-form-value value form)))
+      (check-number-fits value form)
       (setf (gethash name (program-constants *program*))
             (lambda (form)
               (constant value (make-integer-tvar value) form))))))
