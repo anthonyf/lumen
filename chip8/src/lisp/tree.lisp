@@ -6,6 +6,8 @@
 ;;; --- The program --------------------------------------------------------
 
 (defstruct program
+  (firsts '())    ; (nvar type form): places given the first of a list of
+                  ; numbers, which is NIL if the list is empty
   (functions (make-hash-table :test #'equal)) ; name, or (SETF name) -> FN
   (function-order '())                        ; the FNs, last defined first
   (macros (make-hash-table :test #'eq))       ; name -> function of the form
@@ -74,6 +76,7 @@
 ;;; Whether a place may hold NIL: see "A number or NIL" in convert.lisp.
 (defstruct nvar
   state           ; T once it is known that it may
+  tested-p        ; whether what is in the place is ever tested
   (to '()))       ; the NVARs of the places that what is here is given to
 
 (defstruct var

@@ -1254,7 +1254,12 @@ that says."
               (let ((value (assignment-value node)))
                 (if (and (primitive-p value) (string= "%FLOW" (primitive-name value)))
                     (let ((given (first (primitive-arguments value))))
-                      (if (nil-type-p (node-type given)) t (null-of given)))
+                      (cond ((nil-type-p (node-type given)) t)
+                            ;; The first of a list is NIL if the variable
+                            ;; turns out to hold a number or NIL.
+                            ((first-of-list-p given)
+                             (place-null (assignment-var node)))
+                            (t (null-of given))))
                     (null-of value))))
              (primitive (if (string= "%FLOW" (primitive-name node))
                             (primitive-data node)
@@ -1289,6 +1294,10 @@ NIL if it never may."
                (unify (if (maybe-type-p wanted) (second wanted) type)
                       (if (maybe-type-p found) (second found) (node-type value))
                       form)))
+           ;; The first of a list of numbers is NIL if the list is empty,
+           ;; which matters to a place that is tested: see SETTLE-FIRSTS.
+           (when (and (nvar-p null) (first-of-list-p value))
+             (push (list null type form) (program-firsts *program*)))
            (when (nvar-p null)
              (let ((from (if nil-p t (null-of value))))
                (cond ((eq from t) (may-be-nil null))
@@ -1302,6 +1311,14 @@ NIL if it never may."
                  ;; A place that holds what NIL is one of, as a list.
                  (t (when nil-p (unify type (node-type value) form))
                     value))))))
+
+(defun first-of-list-p (node)
+  "Whether NODE gives the CAR of a list, or what is popped from one."
+  (typecase node
+    (primitive (and (member (primitive-name node) '("CAR" "%POP") :test #'string=) t))
+    (binding (first-of-list-p (binding-body node)))
+    (series (and (series-forms node)
+                 (first-of-list-p (first (last (series-forms node))))))))
 
 (defun flow-to (value var form)
   (flow value (var-type var) (place-null var) form))
@@ -1392,6 +1409,7 @@ and those that are not where it is false."
                    (t (values '() '()))))
     (reference
      (let ((var (reference-var test)))
+       (when (nvar-p (var-null var)) (setf (nvar-tested-p (var-null var)) t))
        (if (member (var-kind var) '(:local :parameter))
            (if (var-init var)
                ;; It is true as what it was first given was, which is
@@ -1428,6 +1446,11 @@ and those that are not where it is false."
              (setf then-else :all))
            (values (in-both (all-of test-then then-then) (all-of test-else else-then))
                    (in-both (all-of test-then then-else) (all-of test-else else-else)))))))
+    ;; A SETQ that is tested: what the variable is given is.
+    (assignment
+     (let ((null (var-null (assignment-var test))))
+       (when (nvar-p null) (setf (nvar-tested-p null) t)))
+     (values '() '()))
     (binding (if (binding-block-p test)
                  (values '() '())
                  (not-nil-by (binding-body test))))
@@ -1547,6 +1570,12 @@ two bytes or NIL can't be held yet."
                                                 (reverse vars))
                                         *vars*)))
                     (convert-body body context form))))
+        ;; Where what the LET gives is not wanted, it gives nothing: so
+        ;; nothing is carried past the freeing of what its variables
+        ;; own, and what is popped last of all is not made a number.
+        (when (and vars (eq context :effect)
+                   (not (eq :void (prune (node-type body)))))
+          (setf body (make-series :forms (list body) :type :void :form form)))
         (if vars
             (make-binding :vars vars :body body :form form :type (node-type body))
             body)))))
@@ -1556,7 +1585,12 @@ two bytes or NIL can't be held yet."
 gives."
   (setf (var-assigned-p var) t)
   ;; Whether it may be NIL after this, for what a test has found of it.
-  (push (if (nil-type-p (node-type value)) t (null-of value)) (var-given var))
+  ;; The first of a list is NIL as the variable turns out to be one that
+  ;; holds a number or NIL.
+  (push (cond ((nil-type-p (node-type value)) t)
+              ((first-of-list-p value) (place-null var))
+              (t (null-of value)))
+        (var-given var))
   ;; It gives the number, where the variable is declared a number or NIL:
   ;; whether it may be NIL is for what is given to say.
   (make-assignment :var var :value (flow-to value var form)
@@ -1640,7 +1674,14 @@ no value of its own."
           (flow (convert value :any) type t form)
           (let ((node (convert value)))
             (unify type (node-type node) form)
-            node)))))
+            ;; The first of a list that is said to be a number is one:
+            ;; of an empty list there is none, and the program stops,
+            ;; though what the THE gives is only tested or not wanted.
+            (if (and (number-type-p type)
+                     (or (first-of-list-p node) (may-end-in-empty-read-p node)))
+                (make-primitive :name "%THE" :arguments (list node)
+                                :type (node-type node) :form form)
+                node))))))
 
 (define-special "DECLARE" (form context)
   (refuse 'malformed-form form

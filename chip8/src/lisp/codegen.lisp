@@ -518,9 +518,30 @@ does not stop the program."
   (cond ((not (transparent-p node)) (gen-effect node))
         ((binding-p node)
          (dolist (var (binding-vars node))
-           (when (var-init var) (gen-effect-wrapping (var-init var))))
+           (when (var-init var)
+             ;; What is held for the arithmetic is used as a number by it.
+             (if (may-end-in-empty-read-p (var-init var))
+                 (gen (var-init var))
+                 (gen-effect-wrapping (var-init var)))))
          (gen-effect-wrapping (binding-body node)))
-        (t (mapc #'gen-effect-wrapping (primitive-arguments node)))))
+        (t (dolist (argument (primitive-arguments node))
+             (if (may-end-in-empty-read-p argument)
+                 (gen argument)
+                 (gen-effect-wrapping argument))))))
+
+(defun gen-effect-arguments (node)
+  "Run the arguments of NODE, a primitive that only works something out
+and is not wanted. One that may be the first of a list of numbers is
+worked out: it is used as a number here, and of an empty list there is
+none, so the program stops as it does where what NODE gives is wanted.
+Not what only passes it on, or asks whether it is NIL or the same as
+something: Common Lisp makes nothing of NIL there."
+  (let ((passes-p (member (primitive-name node) '("%FLOW" "%VALUE" "NOT" "EQ")
+                          :test #'string=)))
+    (dolist (argument (primitive-arguments node))
+      (if (and (not passes-p) (may-end-in-empty-read-p argument))
+          (gen argument)
+          (gen-effect argument)))))
 
 (defun gen-effect-1 (node)
   (when (masked-p node)
@@ -536,9 +557,12 @@ does not stop the program."
     (tags (gen-tags node))
     (primitive
      (let ((info (primitive-info (primitive-name node))))
-       (if (and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
-           (mapc #'gen-effect (primitive-arguments node))
-           (gen node))))
+       (cond ((and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
+              (gen-effect-arguments node))
+             ;; What a POP gives is not wanted: of an empty list it is
+             ;; NIL, and nothing is the matter.
+             ((string= "%POP" (primitive-name node)) (gen-pop node :effect))
+             (t (gen node)))))
     (t (gen node))))
 
 (defun gen-tail (node)
@@ -671,6 +695,18 @@ Otherwise go on."
        (if tester
            (funcall tester node label sense)
            (gen-test-value node label sense))))
+    ;; What ends in the first of a list is tested as that is: it is NIL
+    ;; if the list is empty.
+    (binding
+     (cond ((may-end-in-empty-read-p node)
+            (gen-bindings node)
+            (gen-test (binding-body node) label sense))
+           (t (gen-test-value node label sense))))
+    (series
+     (cond ((may-end-in-empty-read-p node)
+            (loop for (each . more) on (series-forms node)
+                  do (if more (gen-effect each) (gen-test each label sense))))
+           (t (gen-test-value node label sense))))
     (conditional
      ;; (if a b c) as a test: AND and OR come to this.
      (multiple-value-bind (truth known) (constant-truth (conditional-test node))
@@ -690,8 +726,12 @@ Otherwise go on."
 (defun gen-test-value (node label sense)
   (let ((type (resolve (node-type node))))
     (cond ((integer-type-p type)
-           ;; A number is never NIL.
-           (gen-effect node)
+           ;; A number is never NIL. What may be the first of a list is
+           ;; worked out, and not only run: if the list is empty there is
+           ;; no number, and the program stops there.
+           (if (may-end-in-empty-read-p node)
+               (gen node)
+               (gen-effect node))
            (when sense (emit 'jp label)))
           (t
            (gen node)
@@ -1276,6 +1316,25 @@ makes the code that jumps on it."
   :pure-p t
   :stops-p t)
 
+(defun gen-first-or-nil (node)
+  "NODE, which ends in the first of a list of numbers, as a number or NIL:
+NIL if the list is empty."
+  (etypecase node
+    (binding (gen-bindings node)
+     (gen-first-or-nil (binding-body node)))
+    (series (loop for (each . more) on (series-forms node)
+                  do (if more (gen-effect each) (gen-first-or-nil each))))
+    (primitive
+     (if (string= "%POP" (primitive-name node))
+         (gen-pop node :maybe)
+         (let ((end (make-label)))
+           (gen (first (primitive-arguments node)))
+           (skip-if-nil end)
+           (point)
+           (emit 'ld (v 1) '[i])
+           (emit 'ld (v 0) 1)
+           (emit-label end))))))
+
 ;;; What is given to a place that holds a number or NIL, and one of those
 ;;; read as the number it has been found to be. The byte that says which
 ;;; comes first. SETTLE-NODE leaves only those that do something.
@@ -1283,9 +1342,11 @@ makes the code that jumps on it."
   :generator (lambda (node)
                (let ((argument (first (primitive-arguments node))))
                  (ecase (primitive-data node)
-                   (:some (gen argument)
-                    (emit 'ld (v 1) (v 0))
-                    (emit 'ld (v 0) 1))
+                   (:some (if (empty-read argument)
+                              (gen-first-or-nil argument)
+                              (progn (gen argument)
+                                     (emit 'ld (v 1) (v 0))
+                                     (emit 'ld (v 0) 1))))
                    (:none (gen-effect argument)
                     (load-constant 0 2)))))
   ;; While the program is converted, a number is what it is.
@@ -1298,6 +1359,12 @@ makes the code that jumps on it."
                          (eq t (null-of argument)))
                      (values nil nil))
                     (t (constant-value argument))))))
+
+;;; The first of a list that a THE says is a number: worked out wherever
+;;; it is come to, so that the program stops if the list is empty.
+(define-primitive "%THE" (1)
+  :generator (lambda (node) (gen (first (primitive-arguments node))))
+  :stops-p t)
 
 (define-primitive "%VALUE" (1)
   :generator (lambda (node)

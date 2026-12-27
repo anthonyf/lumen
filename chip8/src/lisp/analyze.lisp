@@ -86,6 +86,31 @@ constant or an address."
          (values nil nil)))
     (t (values nil nil))))
 
+(defun empty-read (node)
+  "The CAR or the POP that gives NODE its value, if that is a number: of
+the empty list it is NIL, which no number is. NIL if NODE is not such."
+  (typecase node
+    (primitive (and (member (primitive-name node) '("CAR" "%POP") :test #'string=)
+                    (number-type-p (node-type node))
+                    node))
+    (binding (empty-read (binding-body node)))
+    (series (and (series-forms node)
+                 (empty-read (first (last (series-forms node))))))))
+
+(defun may-end-in-empty-read-p (node)
+  "Whether what NODE gives may be the first of a list of numbers, by any
+way through it: so that, though it is a number, it may not be there."
+  (typecase node
+    (primitive
+     (cond ((member (primitive-name node) '("%FLOW" "%VALUE") :test #'string=)
+            (may-end-in-empty-read-p (first (primitive-arguments node))))
+           (t (and (empty-read node) t))))
+    (assignment (may-end-in-empty-read-p (assignment-value node)))
+    (conditional (or (may-end-in-empty-read-p (conditional-then node))
+                     (may-end-in-empty-read-p (conditional-else node))))
+    (binding (may-end-in-empty-read-p (binding-body node)))
+    (series (and (series-forms node)
+                 (may-end-in-empty-read-p (first (last (series-forms node))))))))
 (defun exact-value (node)
   "The value of NODE as Common Lisp works it out, and whether it is known
 now. It may be more than the type of NODE holds: what it is a part of may
