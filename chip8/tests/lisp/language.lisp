@@ -1180,3 +1180,9 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
   ("the least number with a sign and the most, in one variable"
    ((defun main () (let ((x -32768)) (setq x 32767) (if (> x 0) 1 2))))
    1))
+
+(define-refusal-tests
+  ("a number past 32767 and one worked out to be past 65535, in one place"
+   ((defun f (c) (if c 40000 (* 300 300)))
+    (defun main () (if (> (f t) 0) 1 2)))
+   xo-lisp:type-mismatch nil "No type of number holds both 40000 and 90000"))
