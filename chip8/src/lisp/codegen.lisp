@@ -520,7 +520,24 @@ does not stop the program."
          (dolist (var (binding-vars node))
            (when (var-init var) (gen-effect-wrapping (var-init var))))
          (gen-effect-wrapping (binding-body node)))
-        (t (mapc #'gen-effect-wrapping (primitive-arguments node)))))
+        (t (dolist (argument (primitive-arguments node))
+             (if (may-end-in-empty-read-p argument)
+                 (gen argument)
+                 (gen-effect-wrapping argument))))))
+
+(defun gen-effect-arguments (node)
+  "Run the arguments of NODE, a primitive that only works something out
+and is not wanted. One that may be the first of a list of numbers is
+worked out: it is used as a number here, and of an empty list there is
+none, so the program stops as it does where what NODE gives is wanted.
+Not what only passes it on, or asks whether it is NIL or the same as
+something: Common Lisp makes nothing of NIL there."
+  (let ((passes-p (member (primitive-name node) '("%FLOW" "%VALUE" "NOT" "EQ")
+                          :test #'string=)))
+    (dolist (argument (primitive-arguments node))
+      (if (and (not passes-p) (may-end-in-empty-read-p argument))
+          (gen argument)
+          (gen-effect argument)))))
 
 (defun gen-effect-1 (node)
   (when (masked-p node)
@@ -537,7 +554,7 @@ does not stop the program."
     (primitive
      (let ((info (primitive-info (primitive-name node))))
        (cond ((and (primitive-info-pure-p info) (not (primitive-info-stops-p info)))
-              (mapc #'gen-effect (primitive-arguments node)))
+              (gen-effect-arguments node))
              ;; What a POP gives is not wanted: of an empty list it is
              ;; NIL, and nothing is the matter.
              ((string= "%POP" (primitive-name node)) (gen-pop node :effect))

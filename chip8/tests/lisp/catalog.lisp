@@ -706,6 +706,28 @@
    :lisp-gives 2 :lifts "a CASE whose key is a number or NIL"))
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1))) (pop l) (logand (+ (car l) 1) 255) 3)
+   :stops "It is used as a number, though what is made of it is not wanted."
+   :lisp-signals t)
+  ("what is popped from an empty list in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1))) (pop l) (logand (+ (pop l) 1) 255) 3)
+   :stops "It is used as a number, though what is made of it is not wanted."
+   :lisp-signals t)
+  ("the first of an empty list compared, and the answer thrown away"
+   (let ((l (list 1))) (pop l) (< (car l) 1) 3)
+   :stops "It is used as a number, though the answer is not wanted."
+   :lisp-signals t)
+  ("the first of an empty list in bits that are only tested"
+   (let ((l (list 1))) (pop l) (if (logand (car l) 3) 1 2))
+   :stops "It is used as a number, though only whether the bits are NIL is asked."
+   :lisp-signals t)
+  ("the first of an empty list asked whether it is NIL, and the answer thrown away"
+   (let ((l (list 1))) (pop l) (not (car l)) 3)
+   :gives 3)
+  ("two popped in a sum that is cut to its bits and thrown away"
+   (let ((l (list 1 2 3))) (logand (+ (pop l) (pop l)) 255) (car l))
+   :gives 3)
   ("the car of an empty list of numbers, tested"
    ((defun f (xs) (if (car xs) 1 2))
     (defun main () (let ((l (list 1))) (pop l) (f l))))
