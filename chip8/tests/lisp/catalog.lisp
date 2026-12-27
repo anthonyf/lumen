@@ -550,6 +550,21 @@
 ;;; Lisp signals an error.
 
 (define-catalog "The first of an empty list"
+  ("the first of an empty list and of another, in a sum that is cut to its bits and only tested"
+   (let ((g (list 1)) (h (list 1))) (pop g) (if (logand (+ (car g) (car h)) 3) 1 2))
+   :stops "Each is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("the first of an empty list and a SETQ, in a sum that is cut to its bits and thrown away"
+   (let ((g (list 1)) (x 2)) (pop g) (logand (+ (car g) (setq x 3)) 255) x)
+   :stops "It is held for the sum, and is used as a number by it."
+   :lisp-signals t)
+  ("a sum of two firsts cut to its bits, last in a LET that owns the list and is thrown away"
+   (let ((acc 0))
+     (dotimes (r 2)
+       (let ((g (list 113 31))) (pop g) (logand (+ (car (cdr g)) (nth 0 g)) 255)))
+     acc)
+   :stops "The LET gives nothing, and the sum is worked as far as its firsts all the same."
+   :lisp-signals t)
   ("what is popped from an empty list last in a LET that owns it, and thrown away"
    (let ((n 0)) (dotimes (r 2) (let ((l (list 1))) (pop l) (pop l))) n)
    :gives 0)

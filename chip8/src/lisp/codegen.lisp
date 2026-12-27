@@ -518,7 +518,11 @@ does not stop the program."
   (cond ((not (transparent-p node)) (gen-effect node))
         ((binding-p node)
          (dolist (var (binding-vars node))
-           (when (var-init var) (gen-effect-wrapping (var-init var))))
+           (when (var-init var)
+             ;; What is held for the arithmetic is used as a number by it.
+             (if (may-end-in-empty-read-p (var-init var))
+                 (gen (var-init var))
+                 (gen-effect-wrapping (var-init var)))))
          (gen-effect-wrapping (binding-body node)))
         (t (dolist (argument (primitive-arguments node))
              (if (may-end-in-empty-read-p argument)
