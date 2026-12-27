@@ -361,7 +361,10 @@ with an index written out."
       (when (and known (not (< -1 value length)))
         (gen-effect array)
         (use-routine "%STOP")
-        (load-constant (ldb (byte 16 0) value) 2 +vd+)
+        ;; What is shown is a number of 16 bits: one past that is shown
+        ;; as the most there is, and not as one inside the array.
+        (load-constant (if (minusp value) (ldb (byte 16 0) value) (min value 65535))
+                       2 +vd+)
         (emit 'jp '%out-of-bounds)
         (return-from gen-element-address)))
     (gen array)

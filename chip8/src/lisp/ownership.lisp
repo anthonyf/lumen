@@ -1033,12 +1033,16 @@ any of them changes it."
 
 (defun quiet-p (node)
   "Whether working NODE out changes nothing and goes nowhere, so that it
-can't be told whether it was worked out before or after something else."
+can't be told whether it was worked out before or after something else.
+What may stop the program goes somewhere: which of two stopped it can be
+told."
   (not (contains-p (lambda (each)
                      (typecase each
                        ((or assignment call assembly jump moved release) t)
-                       (primitive (not (primitive-info-pure-p
-                                        (primitive-info (primitive-name each)))))))
+                       (primitive
+                        (let ((info (primitive-info (primitive-name each))))
+                          (or (not (primitive-info-pure-p info))
+                              (primitive-info-stops-p info))))))
                    node)))
 
 (defun apart-p (node)

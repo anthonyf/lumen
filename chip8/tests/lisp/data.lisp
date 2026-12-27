@@ -303,6 +303,7 @@ INDEX, which is outside an array."
              (values nil "It ended."))
     (out-of-memory () t)))
 
+<<<<<<< HEAD
 ;;; --- What an array is filled with -------------------------------------------
 
 (define-run-tests
@@ -334,3 +335,13 @@ INDEX, which is outside an array."
         (+ (aref arr 0) (aref arr 2) a b c d e g h i j k)))
     (defun main () (f 1 1 1 1 1 1 1 1 1 9)))
    36))
+=======
+(define-stop-tests
+  ("of two indexes outside, in the arguments of a call, the first stops the program"
+   ((defun k (x l) (declare (type (unsigned-byte 8) x)) (+ x (car l)))
+    (defun f (i j)
+      (let ((a (make-array 3 :initial-element 1)))
+        (k (aref a i) (list (aref a j) 2))))
+    (defun main () (f 7 8)))
+   7))
+>>>>>>> never-crash
