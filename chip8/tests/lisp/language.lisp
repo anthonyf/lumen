@@ -1157,3 +1157,26 @@ nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
                       (defun main () (f 9 0 7)))
                     9))
 
+
+(define-refusal-tests
+  ("a variable given a number less than nought and one past 32767"
+   ((defun main () (let ((x -5)) (setq x 40000) (if (> x 0) 1 2))))
+   xo-lisp:type-mismatch nil "No type of number holds both -5 and 40000")
+  ("a quoted list of a number less than nought and one past 32767"
+   ((defun main () (let ((l '(40000 -1))) (if (> (car l) 0) 1 2))))
+   xo-lisp:type-mismatch)
+  ("an IF that gives a number less than nought or one past 32767"
+   ((defun f (c) (if c 40000 -1))
+    (defun main () (if (> (f t) 0) 1 2)))
+   xo-lisp:type-mismatch)
+  ("a number past 32767 compared with a variable that is less than nought"
+   ((defun main () (let ((y -5)) (if (> 40000 y) 1 2))))
+   xo-lisp:type-mismatch))
+
+(define-run-tests
+  ("a number less than nought and one past 127 in one variable"
+   ((defun main () (let ((x -5)) (setq x 200) (if (> x 0) 1 2))))
+   1)
+  ("the least number with a sign and the most, in one variable"
+   ((defun main () (let ((x -32768)) (setq x 32767) (if (> x 0) 1 2))))
+   1))
