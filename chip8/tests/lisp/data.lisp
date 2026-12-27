@@ -302,3 +302,35 @@ INDEX, which is outside an array."
                                 (loop (push (aref a (random 3)) *all*))))))
              (values nil "It ended."))
     (out-of-memory () t)))
+
+;;; --- What an array is filled with -------------------------------------------
+
+(define-run-tests
+  ("an array filled with a global variable's value"
+   ((defvar *v* 9)
+    (defun main ()
+      (setq *v* 77)
+      (let ((a (make-array 2 :element-type '(unsigned-byte 8) :initial-element *v*)))
+        (+ (aref a 0) (aref a 1)))))
+   154)
+  ("an array of 300 filled with a global variable's value, and the variable after"
+   ((defvar *v* 9)
+    (defvar *w* 5)
+    (defun main ()
+      (setq *v* 82)
+      (let ((a (make-array 300 :element-type '(unsigned-byte 8) :initial-element *v*)))
+        (+ (aref a 0) (aref a 299) *v* *w*))))
+   251)
+  ("an array filled with a global number of 16 bits"
+   ((defvar *v* 9)
+    (defun main ()
+      (setq *v* 3000)
+      (let ((a (make-array 5 :initial-element *v*)))
+        (+ (aref a 4) *v*))))
+   6000)
+  ("an array filled with a parameter kept in memory"
+   ((defun f (a b c d e g h i j k)
+      (let ((arr (make-array 3 :initial-element k)))
+        (+ (aref arr 0) (aref arr 2) a b c d e g h i j k)))
+    (defun main () (f 1 1 1 1 1 1 1 1 1 9)))
+   36))
