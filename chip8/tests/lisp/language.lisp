@@ -1017,3 +1017,63 @@
    ((defun f (k) (cond (nil k) () (t k)))
     (defun main () (f 5)))
    xo-lisp:malformed-form))
+
+;;; --- Dividing by nought ----------------------------------------------------
+
+(defun stops-dividing-p (forms dividend)
+  "Whether the program FORMS stops itself dividing DIVIDEND by nought."
+  (handler-case (progn (run-program forms) (values nil "It ran to its end."))
+    (divided-by-nought (stopped)
+      (values (eql dividend (stopped-dividend stopped))
+              (format nil "It stopped dividing ~D." (stopped-dividend stopped))))))
+
+(defmacro define-division-stop-tests (&body tests)
+  "Each of TESTS is (name operator dividend [wide-p]): dividing DIVIDEND by
+nought with OPERATOR, as numbers of 16 bits if WIDE-P, stops the program."
+  `(progn
+     ,@(loop for (name operator dividend wide-p) in tests
+             collect `(define-test ,name
+                        (stops-dividing-p
+                         '((defun f (a b)
+                             ,@(and wide-p '((declare (type (unsigned-byte 16) a b))))
+                             (,operator a b))
+                           (defun main () (f ,dividend 0)))
+                         ,dividend)))))
+
+(define-division-stop-tests
+  ("FLOOR by nought stops the program"             floor 7)
+  ("MOD by nought stops the program"               mod 7)
+  ("TRUNCATE by nought stops the program"          truncate 9)
+  ("REM by nought stops the program"               rem 9)
+  ("nought by nought stops the program"            floor 0)
+  ("FLOOR of 16 bits by nought stops the program"  floor 700 t)
+  ("MOD of 16 bits by nought stops the program"    mod 700 t)
+  ("REM of 16 bits by nought stops the program"    rem 256 t))
+
+(define-run-tests
+  ("dividing by a number of 16 bits whose low byte is nought"
+   ((defun f (a b) (declare (type (unsigned-byte 16) a b)) (+ (floor a b) (mod a b)))
+    (defun main () (f 700 256)))
+   190)
+  ("dividing by a number of 16 bits whose high byte is nought"
+   ((defun f (a b) (declare (type (unsigned-byte 16) a b)) (+ (floor a b) (mod a b)))
+    (defun main () (f 700 3)))
+   234)
+  ("a division that is not come to, by nought"
+   ((defun f (a b) (if (= b 0) 99 (floor a b)))
+    (defun main () (f 7 0)))
+   99))
+
+(define-refusal-tests
+  ("dividing by nought, written"
+   ((defun f (a) (floor a 0))
+    (defun main () (f 3)))
+   xo-lisp:divide-by-nought nil "divides by nought")
+  ("the remainder by a variable that is nought"
+   ((defun f (a) (let ((z 0)) (mod a z)))
+    (defun main () (f 3)))
+   xo-lisp:divide-by-nought)
+  ("dividing a number of 16 bits by nought, written"
+   ((defun f (a) (declare (type (unsigned-byte 16) a)) (rem a 0))
+    (defun main () (f 3)))
+   xo-lisp:divide-by-nought))

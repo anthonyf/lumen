@@ -104,13 +104,13 @@ block or a type."
   (load v2 v3)
   (ret))
 
-(define-routine "%DIV8" ()
+(define-routine "%DIV8" (:needs ("%STOP"))
   ;; V0 by VE: the quotient into V0, the remainder into V1. By nought,
-  ;; the quotient is nought and the remainder is what was divided.
+  ;; the program stops.
   %div8
   (ld vc 0)
   (sne ve 0)
-  (jp %div8-done)
+  (jp %divide-by-nought-8)
   %div8-loop
   (ld vd v0)
   (sub vd ve)
@@ -124,9 +124,15 @@ block or a type."
   (ld v0 vc)
   (ret))
 
-(define-routine "%DIV16" ()
+(define-routine "%DIV16" (:needs ("%STOP"))
   ;; V0:V1 by VD:VE: the quotient into V0:V1, the remainder into VD:VE.
+  ;; By nought, the program stops.
   %div16
+  (se vd 0)
+  (jp %div16-divide)
+  (sne ve 0)
+  (jp %divide-by-nought)
+  %div16-divide
   (ld i #.+saved-registers+)
   (save v2 v5)
   (ld v2 0)
@@ -665,8 +671,14 @@ remainder if REMAINDER-P."
       (refuse 'not-built (node-form node)
               "Division of numbers with a sign is not built yet."))
     (destructuring-bind (a b) (primitive-arguments node)
-      (let ((size (node-size node)))
-        (funcall operator size (gen-pair a b size))))))
+      (let* ((size (node-size node))
+             (operand (gen-pair a b size)))
+        ;; UNSIGNED-ONLY is what the divisions are.
+        (when (and unsigned-only (eq :constant (first operand))
+                   (zerop (ldb (byte (* 8 size) 0) (second operand))))
+          (refuse 'divide-by-nought (node-form node)
+                  "This divides by nought, which stops a program."))
+        (funcall operator size operand)))))
 
 (defun gen-shift (node)
   (destructuring-bind (value count) (primitive-arguments node)

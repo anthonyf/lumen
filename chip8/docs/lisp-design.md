@@ -1589,10 +1589,23 @@ written.
   is refused.
 - **Nor is one of a type that can't pass the end**: a number of 8 bits
   into an array of 256 elements or more.
-- **Any other costs a comparison and a jump**, four instructions for an
+- **Any other index costs a comparison and a jump**, four instructions for an
   index of 8 bits, each time it is used. Leaving the check out where the
   compiler can see the index is inside, as in a `dotimes` up to the
   array's own length, is on the roadmap.
+
+### Dividing by nought
+
+**Decided.** It stops the program, as it signals an error in Common
+Lisp. `floor`, `truncate`, `mod` and `rem` by a number that is nought go
+to the routine where a program stops, which draws a 3 and the number
+that was to be divided. It used to give 0 for numbers of 8 bits and
+65535 for numbers of 16.
+
+- **The check is in the routine that divides**, once for each width, and
+  not at each division.
+- **A division by a number known to be nought when the program is
+  compiled is refused.**
 
 **Decided.** To find out why:
 

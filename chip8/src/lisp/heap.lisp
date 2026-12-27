@@ -59,12 +59,21 @@
 ;;; --- Where a program stops ----------------------------------------------
 ;;;
 ;;; A program that can't go on stops in one place, which says why. VB is
-;;; why: 1 for no memory left, 2 for an index outside its array. VD:VE is
-;;; the number that goes with it: how many bytes were wanted, or the index.
+;;; why: 1 for no memory left, 2 for an index outside its array, 3 for a
+;;; division by nought. VD:VE is the number that goes with it: how many
+;;; bytes were wanted, the index, or what was to be divided.
 ;;; Both are drawn, the reason first, and the machine is left going round
 ;;; at %HALTED with the registers as they are, for whoever looks.
 
 (define-routine "%STOP" ()
+  %divide-by-nought-8
+  (ld v1 v0)
+  (ld v0 0)
+  %divide-by-nought
+  (ld vd v0)
+  (ld ve v1)
+  (ld vb 3)
+  (jp %stop)
   %out-of-bounds-8
   (ld vd 0)
   %out-of-bounds
