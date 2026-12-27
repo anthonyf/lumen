@@ -1317,12 +1317,31 @@ NIL if it never may."
                       (if (nvar-state from)
                           (may-be-nil null)
                           (push null (nvar-to from)))))))
-           (cond ((narrowable-p type)
-                  (make-primitive :name "%FLOW" :arguments (list value)
-                                  :type type :data null :form (node-form value)))
+           (cond ((narrowable-p type) (flow-in value type null))
                  ;; A place that holds what NIL is one of, as a list.
                  (t (when nil-p (unify type (node-type value) form))
                     value))))))
+
+(defun flow-in (value type null)
+  "VALUE as what is given to a place of TYPE, which may hold NIL as NULL
+says. Where VALUE is a LET or a PROGN that ends in the first of a list,
+it is what the LET ends in that is given: the LET may own the list, and
+frees it once the first is read, when there is no telling a number from
+none."
+  (flet ((given (node)
+           (make-primitive :name "%FLOW" :arguments (list node)
+                           :type type :data null :form (node-form node))))
+    (cond ((not (first-of-list-p value)) (given value))
+          ((binding-p value)
+           (setf (binding-body value) (flow-in (binding-body value) type null)
+                 (node-type value) type)
+           value)
+          ((series-p value)
+           (let ((last (last (series-forms value))))
+             (setf (first last) (flow-in (first last) type null)
+                   (node-type value) type))
+           value)
+          (t (given value)))))
 
 (defun first-of-list-p (node)
   "Whether NODE gives the CAR of a list, or what is popped from one."

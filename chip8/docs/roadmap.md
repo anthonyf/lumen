@@ -29,12 +29,17 @@ itself only where that is a jump. What is left:
   `cdr`, `pop` and `nth` of an empty list give NIL, as in Common Lisp,
   and nothing is read; used as a number, or written to, the program
   stops. What is left: the first of a list of numbers of 16 bits, and
-  what a function or an `if` gives that ends in the first of a list,
-  can't be NIL yet, so those stop for an empty list where Common Lisp
-  would go on, and so does a variable that is given the first of an
-  empty list and is never tested, though it is never used. A number of
-  16 bits or NIL, a result that is known to be tested, and a check where
-  such a variable is used and not where it is given, would lift them.
+  one given to a variable that a kept `lambda` or an `asm` uses, can't
+  be NIL yet, so those stop for an empty list where Common Lisp would
+  go on.
+- **NIL where a number is used. Done.** A number or NIL used as a number
+  is looked at as the program runs, and stops it if it is NIL, as Common
+  Lisp signals an error. It was refused before, which turned away right
+  programs. A test still makes it a number at no cost.
+- **A global variable read after a function moves out of it.** The
+  variable is empty then, where Common Lisp still has the list:
+  `(car *g*)` gives NIL and not the element. It has to be refused, or
+  the call has to count as the move.
 - **NIL where a structure is wanted.** A field read or written through
   NIL, as `(s-f (car xs))` of an empty list of structures, reads and
   writes the machine's address 0. It has to stop the program.
@@ -74,12 +79,11 @@ Still to do, of the number or NIL:
 
 - a number of 16 bits or NIL, which is three bytes and more than a
   value takes anywhere so far;
-- a variable that is given NIL by a `setq`, known not to be NIL from a
-  test to the next `setq` of it, and not only through a copy;
-- a global variable known not to be NIL by a test;
+- a variable that is given NIL by a `setq`, and a global variable, known
+  not to be NIL from a test to the next `setq` of it: each is right now,
+  and is looked at at every use, which the test could save;
 - a number or NIL captured by a closure, held in a list or an array, and
   taken or given by a function that is kept as a value;
-- a number or NIL compared with a number;
 - an `if` whose test is `t` or `nil`, or a form that is known where the
   program is compiled, as `(> 2 1)`, which runs one arm only, and an
   `and` that is only tested, which holds nothing;
