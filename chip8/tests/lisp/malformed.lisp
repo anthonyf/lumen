@@ -207,6 +207,16 @@ of that kind when mistakes are gathered."
                    given (search "There is no function NOSUCH" given))
               (format nil "It says ~S, and ~S." quoted given)))))
 
+(define-test "a sum of twenty-nine thousand is refused for how deep it is, and is said to be"
+  ;; The compiler makes one sum inside another of it, and what is said of
+  ;; that was worked out by going down them all.
+  (let ((message
+          (refusal-of
+           `((defun ,(intern "MAIN" '#:xo-lisp-user) ()
+               (+ ,@(make-list 29000 :initial-element 1)))))))
+    (values (and message (search "deeper than the compiler follows" message))
+            (format nil "It says ~S." message))))
+
 (define-test "what is shown of a form is the form, where the compiler wrote nothing into it"
   ;; Shared and circular parts, and a list that ends in something.
   (let* ((shared (list 1 2))
