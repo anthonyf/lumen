@@ -259,10 +259,12 @@ another.")
 
 (defvar *chain* 0 "How many functions are being converted, one inside another.")
 
-(defparameter *deepest-followed* 4000
+(defparameter *deepest-followed* 3000
   "How deep the check of what is owned goes: one for each form inside
 another, and three more for each function inside another, which takes
-that much more of the stack.")
+that much more of the stack. The form that takes the most of the stack, a
+call that is an argument of another, takes some 350 bytes for each: so
+this many come to about half of a stack of 2 MB.")
 
 (defvar *followed* 0 "How deep the check of what is owned is.")
 
