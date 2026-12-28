@@ -259,6 +259,8 @@ another run going on in this Lisp doesn't change them."
   (:report "The program stopped at the first of an empty list, where a number was wanted or one was to be written."))
 (define-condition nil-as-number (stopped) ()
   (:report "The program stopped at NIL, where a number was used."))
+(define-condition no-structure (stopped) ()
+  (:report "The program stopped at NIL, where a field of a structure was read or written."))
 (define-condition number-too-big (stopped) ()
   (:report "The program stopped at a number that its type does not hold."))
 
@@ -273,6 +275,7 @@ another run going on in this Lisp doesn't change them."
                 :dividend (+ (* 256 (aref v 13)) (aref v 14))))
       (5 (error 'nothing-there))
       (6 (error 'nil-as-number))
+      (7 (error 'no-structure))
       (4 (error 'number-too-big))
       (t (error "The program stopped, and VB doesn't say why: ~D." (aref v 11))))))
 
@@ -577,10 +580,11 @@ declared of owning is passed over."
           (stops
            (handler-case (let ((value (run-program forms)))
                            (values nil (format nil "It gave ~S, and was to stop." value)))
-             ((or nothing-there nil-as-number) () t)
+             ((or nothing-there nil-as-number no-structure) () t)
              (stopped (condition)
                (values nil (format nil "It was to stop at the first of an empty ~
-                                        list or at NIL used as a number, and ~
+                                        list, or at NIL used as a number or ~
+                                        as a structure, and ~
                                         stopped otherwise: ~A" condition)))))
           (gives-p
            (let ((value (run-program forms)))

@@ -578,9 +578,9 @@ goes on with a number that was not there:
   program stops if there was none.
 - `(car nil)` written out, with no list to be empty, in a variable.
 
-Still wrong, and not of the empty list only: a field read or written
-through NIL where a structure was wanted, as `(s-f (car xs))` of an empty
-list of structures, reads and writes the machine's address 0.
+A field read or written through NIL where a structure was wanted, as
+`(s-f (car xs))` of an empty list of structures, stops the program too:
+see "NIL where a structure is used".
 
 ### Data
 
@@ -1856,6 +1856,22 @@ It was refused where the program was compiled, until the refusals came
 to turn away programs that were right: a variable that a loop gives what
 it pops and then tests, and the first of a list in a variable that is
 used only where the list was seen not to be empty.
+
+### NIL where a structure is used
+
+**Decided.** It stops the program, with a 7 for why. The first of an
+empty list of structures is NIL, as is what `nth` gives past the end and
+what `pop` gives of an empty list, and a global variable that is to hold
+a structure starts as NIL. Reading a field of it, or writing one, is an
+error in Common Lisp, and there is nothing at NIL to read: so wherever a
+field is read or written the structure is looked at first, which is a
+call and four instructions. A field that is read and not used is still
+read, since the program is to stop there. A structure that a test has
+found is one is read as any other:
+
+```lisp
+(if (car xs) (s-f (car xs)) 0)
+```
 
 ### Finding out why a program stopped
 
