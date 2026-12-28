@@ -56,10 +56,10 @@ three pages, all in `web/`:
   goes to where each problem is. Another downloads the ROM. The program
   stays in your browser. It is checked as it is written, and what is wrong
   is underlined. The editor is CodeMirror, in `web/vendor/codemirror/`,
-  which colors the program and indents it as Lisp is. The examples are
-  there to choose, each kept apart as you change it, beside a program of
-  your own; `edit.html?example=swarm` opens one and runs it, as the gallery's
-  links do.
+  which colors the program; `web/xo-lisp-mode.js` indents it as Lisp is. The
+  examples are there to choose, each kept apart as you change it, beside a
+  program of your own; `edit.html?example=swarm` opens one and runs it, as
+  the gallery's links do.
 
 The gallery's pictures are in `web/shots/`. `sbcl --script tools/shots.lisp`
 makes them again, by running each program for ten seconds with no window.
