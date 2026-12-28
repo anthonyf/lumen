@@ -35,7 +35,8 @@ through the assembler. The design is in docs/lisp-design.md."
                (:file "closures")
                (:file "compile")
                (:file "library")
-               (:file "editor"))
+               (:file "editor")
+               (:file "text"))
   :in-order-to ((asdf:test-op (asdf:test-op "chip8/lisp/tests"))))
 
 (asdf:defsystem "chip8/lisp/tests"
@@ -57,6 +58,7 @@ a window, and checks what they leave."
                (:file "functions")
                (:file "closures")
                (:file "programs")
+               (:file "text")
                (:file "catalog")
                (:static-file "roms.sexp"))
   :perform (asdf:test-op (o c) (uiop:symbol-call :xo-lisp/tests :run-tests)))

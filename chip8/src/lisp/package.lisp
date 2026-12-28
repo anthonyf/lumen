@@ -16,6 +16,10 @@
            #:compiled-result
            #:read-program #:compile-rom #:check-program
            #:defprogram #:build-rom #:unknown-function
+           ;; a program as text, and what is wrong with it and where
+           #:check-text #:read-text #:problem #:problem-message
+           #:problem-definition #:problem-start-line #:problem-start-column
+           #:problem-end-line #:problem-end-column
            ;; words of the language that Common Lisp doesn't have
            #:move #:asm #:owned #:mutable #:defsprite #:sprite #:long
            ;; and those of the design that the compiler doesn't take yet
