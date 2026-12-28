@@ -667,12 +667,22 @@ slots of DEFINER."
 
 ;;; --- Conversion ---------------------------------------------------------
 
+(defvar *depth* 0 "How many forms deep the form being converted is.")
+
 (defun convert (form &optional (context :value))
   "The node for FORM. CONTEXT is :VALUE, where its value is used as it is;
 :ANY, where it is given to a place, and may be a number or NIL; :TEST,
 where it is only tested, and may be one too; or :EFFECT, where it is not
 wanted."
-  (let ((node (convert-form form context)))
+  (let* ((*depth* (1+ *depth*))
+         (node (progn
+                 (when (> *depth* *deepest*)
+                   (refuse 'malformed-form nil
+                           "Something here is nested more than ~D deep, with ~
+                            what macros and inline functions put in place: ~
+                            that is deeper than the compiler follows."
+                           *deepest*))
+                 (convert-form form context))))
     (cond ((not (eq context :value)) node)
           ;; What is known now to be a number or NIL, as a variable that
           ;; is declared one is: it is the number, or the program stops.
@@ -883,8 +893,8 @@ form that is gone down into."
                           (first form) condition)))))
     (unless (small-enough-p made)
       (refuse 'malformed-form nil
-              "What the macro ~A makes holds itself, or is far too big for a ~
-               program."
+              "What the macro ~A makes holds itself, is nested too deep, or ~
+               is far too big for a program."
               (first form)))
     made))
 
