@@ -522,8 +522,8 @@ holds itself, and one too big to be a program for this machine."
   t)
 
 (defun check-definition (form)
-  "Refuse FORM if it holds itself, or is too big to be of a program for
-this machine."
+  "Refuse FORM if it holds itself, is nested too deep to follow, or is too
+big to be of a program for this machine."
   (unless (small-enough-p form)
     ;; Where it is, and what it defines if that can be told, are said.
     (let ((*place* (or (and *places* (gethash form *places*)) *place*))
@@ -531,8 +531,8 @@ this machine."
                              (symbolp (second form))
                              (second form))))
       (refuse 'malformed-form nil
-              "The definition that begins ~A holds itself, or is far too big ~
-               for a program."
+              "The definition that begins ~A holds itself, is nested too ~
+               deep, or is far too big for a program."
               (let ((*print-length* 4) (*print-level* 3) (*print-circle* t))
                 (prin1-to-string form))))))
 
