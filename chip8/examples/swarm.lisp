@@ -1,30 +1,56 @@
-;;;; Swarm, in XO-Lisp. Bugs come in from the edges of the screen and make
-;;;; for the ship, a few at first and more as the score goes up. W, A, S and D, or the arrows, move it, and it fires the
-;;;; way it last moved. A bug that is shot is gone, and one that reaches
-;;;; the ship ends the game. The bugs shot are counted at the top of the
-;;;; screen. Any key starts a game, from the title or from the last score.
+;;;; Swarm, in XO-Lisp. Bugs come in from the edges of the field and make
+;;;; for the ship, one at a time at first and more as the score goes up.
+;;;; W, A, S and D, or the arrows, move the ship, and it fires the way it
+;;;; last moved. A bug that is shot is gone, and one that reaches the ship
+;;;; ends the game. The bugs shot are counted beside the field. Any key
+;;;; starts a game, from the title or from where the last one ended.
 ;;;;
 ;;;; Build it and run it from lumen's directory:
 ;;;;
 ;;;;     sbcl --load chip8/tools/xo-lisp.lisp chip8/examples/swarm.lisp
 ;;;;     sbcl --load chip8/run.lisp chip8/examples/swarm.ch8 xo-chip
 ;;;;
+;;;; The game is played on the screen of 128 by 64, in a field of 96 by 64
+;;;; at its left, with the score to the right of it. The ship, its shots
+;;;; and the score are drawn in the first plane, and the bugs in the
+;;;; second, so they are of another colour and turn nothing of the ship's
+;;;; off where they cross it.
+;;;;
 ;;;; The bugs and the shots are structures in two lists, made as they come
 ;;;; and freed as they go: a bug where it is shot, a shot where it hits or
-;;;; leaves the screen. Nothing says so but the lists they are kept in.
+;;;; leaves the field. Nothing says so but the lists they are kept in.
 (in-package #:xo-lisp-user)
 
 (defprogram swarm)
 
 (defsprite ship
-  ".#......"
-  "###....."
-  ".#......")
+  "..#....."
+  ".###...."
+  "#####..."
+  ".###...."
+  "..#.....")
 
 (defsprite bug-shape
-  "#.#....."
-  ".#......"
-  "#.#.....")
+  "#...#..."
+  ".###...."
+  "#.#.#..."
+  ".###...."
+  "#...#...")
+
+(defsprite shot-shape
+  "##......"
+  "##......")
+
+;;; A piece of the line between the field and the score.
+(defsprite edge
+  "#......."
+  "#......."
+  "#......."
+  "#......."
+  "#......."
+  "#......."
+  "#......."
+  "#.......")
 
 ;;; The letters of the title, five across and seven down.
 
@@ -82,8 +108,8 @@
   (y 0 :type (unsigned-byte 8))
   (way 0 :type (unsigned-byte 8)))     ; 0 up, 1 right, 2 down, 3 left
 
-(defvar *x* 30)            ; the ship, by its top left corner
-(defvar *y* 14)
+(defvar *x* 46)            ; the ship, by its top left corner
+(defvar *y* 30)
 (defvar *way* 1)           ; the way it last moved, and fires
 (defvar *bugs* nil)        ; a list of bugs
 (defvar *shots* nil)       ; a list of shots
@@ -94,16 +120,15 @@
 ;;; Everything is drawn by turning its pixels over, so drawing it again
 ;;; where it is takes it off.
 
-(defun draw-ship () (draw ship *x* *y*))
-(defun draw-bug (bug) (draw bug-shape (bug-x bug) (bug-y bug)))
-(defun draw-shot (shot) (draw-pixel (shot-x shot) (shot-y shot)))
+(defun draw-ship () (draw-on 1 ship *x* *y*))
+(defun draw-bug (bug) (draw-on 2 bug-shape (bug-x bug) (bug-y bug)))
+(defun draw-shot (shot) (draw-on 1 shot-shape (shot-x shot) (shot-y shot)))
 
-;;; The top six rows are the score's, and nothing else goes there: what
-;;; is drawn over it would turn its pixels off.
+;;; The score is to the right of the field, where nothing else is drawn.
 
 (defun draw-score ()
-  (draw-digit (floor *score* 10) 54 0)
-  (draw-digit (mod *score* 10) 59 0))
+  (draw-big-digit (floor *score* 10) 103 4)
+  (draw-big-digit (mod *score* 10) 113 4))
 
 (defun count-bug ()
   "One more bug is shot."
@@ -117,32 +142,34 @@
   (if (> a b) (- a b) (- b a)))
 
 (defun near-p (ax ay bx by)
-  "Whether the squares of three by three at A and at B touch."
-  (and (< (apart ax bx) 3) (< (apart ay by) 3)))
+  "Whether what is at A is within four pixels of what is at B, each way."
+  (and (< (apart ax bx) 4) (< (apart ay by) 4)))
 
 ;;; --- The ship -----------------------------------------------------------
 
 (defun move-ship ()
   (draw-ship)
-  (cond ((key-down-p 5) (setq *way* 0) (when (> *y* 6) (decf *y*)))
-        ((key-down-p 9) (setq *way* 1) (when (< *x* 61) (incf *x*)))
-        ((key-down-p 8) (setq *way* 2) (when (< *y* 29) (incf *y*)))
-        ((key-down-p 7) (setq *way* 3) (when (> *x* 0) (decf *x*))))
+  ;; Two pixels a turn, in a field that the ship of five fits in up to 91
+  ;; across and 59 down.
+  (cond ((key-down-p 5) (setq *way* 0) (when (> *y* 1) (setq *y* (- *y* 2))))
+        ((key-down-p 9) (setq *way* 1) (when (< *x* 90) (setq *x* (+ *x* 2))))
+        ((key-down-p 8) (setq *way* 2) (when (< *y* 58) (setq *y* (+ *y* 2))))
+        ((key-down-p 7) (setq *way* 3) (when (> *x* 1) (setq *x* (- *x* 2)))))
   (draw-ship))
 
 (defun fire ()
   "A new shot, from the middle of the ship."
-  (let ((shot (make-shot :x (+ *x* 1) :y (+ *y* 1) :way *way*)))
+  (let ((shot (make-shot :x (+ *x* 2) :y (+ *y* 2) :way *way*)))
     (draw-shot shot)
     (push (move shot) *shots*)))
 
 ;;; --- The bugs -----------------------------------------------------------
 
 (defun hatch ()
-  "A new bug, somewhere on an edge of the screen."
+  "A new bug, somewhere on an edge of the field."
   (let ((bug (if (= 0 (random 2))
-                 (make-bug :x (random 62) :y (if (= 0 (random 2)) 6 29))
-                 (make-bug :x (if (= 0 (random 2)) 0 61) :y (+ 6 (random 24))))))
+                 (make-bug :x (random 92) :y (if (= 0 (random 2)) 0 59))
+                 (make-bug :x (if (= 0 (random 2)) 0 91) :y (random 60)))))
     (draw-bug bug)
     (push (move bug) *bugs*)))
 
@@ -163,13 +190,15 @@
     (step-bug bug)))
 
 (defun swat (x y)
-  "Take the first bug that is at X, Y out of the list and off the screen.
-True if there was one."
+  "Take the first bug that a shot at X, Y is in out of the list and off the
+screen. True if there was one."
   (let ((kept nil)
         (found nil))
     (loop (when (null *bugs*) (return))
           (let ((bug (pop *bugs*)))
-            (cond ((and (not found) (near-p (bug-x bug) (bug-y bug) x y))
+            ;; The shot is in the bug if it is near the middle of it.
+            (cond ((and (not found)
+                        (near-p (+ (bug-x bug) 2) (+ (bug-y bug) 2) x y))
                    ;; The bug is let go of here, and so is freed.
                    (draw-bug bug)
                    (setq found t))
@@ -180,16 +209,15 @@ True if there was one."
 ;;; --- The shots ----------------------------------------------------------
 
 (defun fly (shot)
-  "Move SHOT two pixels on. False if that takes it off the screen, or into
-the rows of the score."
+  "Move SHOT four pixels on. False if that takes it out of the field."
   (declare (mutable shot))
   (let ((x (shot-x shot))
         (y (shot-y shot)))
     (case (shot-way shot)
-      (0 (if (< y 8) (return-from fly nil) (setf (shot-y shot) (- y 2))))
-      (1 (if (> x 61) (return-from fly nil) (setf (shot-x shot) (+ x 2))))
-      (2 (if (> y 29) (return-from fly nil) (setf (shot-y shot) (+ y 2))))
-      (t (if (< x 2) (return-from fly nil) (setf (shot-x shot) (- x 2)))))
+      (0 (if (< y 4) (return-from fly nil) (setf (shot-y shot) (- y 4))))
+      (1 (if (> x 90) (return-from fly nil) (setf (shot-x shot) (+ x 4))))
+      (2 (if (> y 58) (return-from fly nil) (setf (shot-y shot) (+ y 4))))
+      (t (if (< x 4) (return-from fly nil) (setf (shot-x shot) (- x 4)))))
     t))
 
 (defun move-shots ()
@@ -209,9 +237,10 @@ the rows of the score."
 ;;; --- The game -----------------------------------------------------------
 
 (defun start ()
+  (high-resolution)
   (clear-screen)
-  (setq *x* 30
-        *y* 14
+  (setq *x* 46
+        *y* 30
         *way* 1
         *score* 0
         *alive* t
@@ -219,6 +248,8 @@ the rows of the score."
   ;; The bugs and the shots of the game before, if any, are freed here.
   (setq *bugs* nil
         *shots* nil)
+  (dotimes (i 8)
+    (draw-on 1 edge 97 (* i 8)))
   (draw-ship)
   (draw-score))
 
@@ -237,12 +268,10 @@ turns to begin with, and oftener as the score goes up."
   (when (= 0 (logand *time* 7)) (fire))
   (when (= 0 (logand *time* (hatching))) (hatch)))
 
-(defun show-score ()
-  (clear-screen)
-  (draw-digit (floor *score* 10) 26 13)
-  (draw-digit (mod *score* 10) 32 13))
-
+;;; The title is on the screen of 64 by 32, where the letters are twice
+;;; the size.
 (defun show-title ()
+  (low-resolution)
   (clear-screen)
   (draw letter-s 15 5)
   (draw letter-w 22 5)
@@ -250,10 +279,10 @@ turns to begin with, and oftener as the score goes up."
   (draw letter-r 36 5)
   (draw letter-m 43 5)
   ;; Three bugs, and the ship below them.
-  (draw bug-shape 18 19)
-  (draw bug-shape 30 16)
-  (draw bug-shape 43 19)
-  (draw ship 30 25))
+  (draw-on 2 bug-shape 17 17)
+  (draw-on 2 bug-shape 29 15)
+  (draw-on 2 bug-shape 42 17)
+  (draw-on 1 ship 29 25))
 
 (defun main ()
   (show-title)
@@ -263,8 +292,8 @@ turns to begin with, and oftener as the score goes up."
     (loop (unless *alive* (return))
           (turn)
           (wait 2))
+    ;; What it came to stays on the screen, with the score beside it.
     (buzz 20)
-    (show-score)
     (wait 30)
     (wait-for-key)))
 

@@ -68,18 +68,27 @@
               (format nil "~S turns were played, and ~D bytes of the heap were taken."
                       value used)))))
 
-(define-test "Swarm counts the bugs shot at the top of the screen, and no further than 99"
+(defun swarm-score-panel (main)
+  "What MAIN, written after Swarm, gives, and what is drawn to the right of
+the field when it is done."
   (multiple-value-bind (value machine)
-      (run-program
-       (example-with "swarm"
-                     "(defun test-main () (start) (dotimes (i 120) (count-bug)) *score*)")
-       :main "TEST-MAIN")
-    ;; Two nines, of five rows, where the score is drawn.
-    (let ((rows (mapcar (lambda (row) (subseq row 54 63))
-                        (subseq (chip8:screen-rows machine) 0 5))))
-      (values (and (eql value 99)
-                   (equal rows '("####.####" "#..#.#..#" "####.####" "...#....#" "####.####")))
-              (format nil "The score is ~S, and it is drawn as ~S." value rows)))))
+      (run-program (example-with "swarm" main) :main "TEST-MAIN")
+    (values value
+            (mapcar (lambda (row) (subseq row 98)) (chip8:screen-rows machine)))))
+
+(define-test "Swarm counts the bugs shot beside the field, and no further than 99"
+  (multiple-value-bind (counted panel)
+      (swarm-score-panel
+       "(defun test-main () (start) (dotimes (i 120) (count-bug)) *score*)")
+    (multiple-value-bind (written wanted)
+        ;; The noughts that START drew are taken off, and 99 drawn. It is
+        ;; a second program, and is recorded under a name of its own.
+        (let ((*test* "Swarm with 99 drawn as its score"))
+          (swarm-score-panel
+           "(defun test-main () (start) (draw-score) (setq *score* 99) (draw-score) *score*)"))
+      (values (and (eql counted 99) (eql written 99) (equal panel wanted)
+                   (some (lambda (row) (find #\# row)) panel))
+              (format nil "The score is ~S, and it is drawn as ~S." counted panel)))))
 
 (define-test "Swarm shows its name before the first game"
   (multiple-value-bind (value machine)
@@ -87,10 +96,13 @@
        (example-with "swarm" "(defun test-main () (show-title) 1)")
        :main "TEST-MAIN")
     (declare (ignore value))
-    ;; The five letters, three bugs of five pixels and the ship of five.
-    (let ((lit (loop for row in (chip8:screen-rows machine) sum (count #\# row))))
-      (values (= lit (+ 15 18 18 18 18 15 5))
-              (format nil "~D pixels are lit." lit)))))
+    ;; The five letters and the ship in the first plane, and three bugs of
+    ;; thirteen pixels in the second.
+    (let ((first (loop for row in (chip8:screen-rows machine) sum (count #\# row)))
+          (second (loop for row in (chip8:screen-rows machine) sum (count #\o row))))
+      (values (and (= first (+ 15 18 18 18 18 13)) (= second (* 3 13)))
+              (format nil "~D pixels are lit in the first plane, and ~D in the second."
+                      first second)))))
 
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
