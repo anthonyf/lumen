@@ -347,6 +347,19 @@ program's that is spelled as one of them, in a package that shadows the
 word, is taken, and is not what is meant where the type is written in
 one of those ways.
 
+The compiler has words of its own, whose names begin with `%`: `%field`,
+`%first`, `%set-car` and the like, which are what the words of the
+language become. `s-f` looks at whether there is a structure, and then
+is `%field`; `car` gives NIL for an empty list, where `%first` reads
+whatever is there. A program can't write them: one that does is refused,
+whether it writes the word itself or a macro of its own does. The
+compiler's are the symbols it wrote, in its own package, and a
+program's `%first` is another symbol of the same name: so a program may
+call a function or a variable of its own by such a name, as it may any
+other. Written with the compiler's package named, `xo-lisp::%first` is
+the compiler's symbol, and is taken: that is reaching into the
+compiler, and not writing in the language.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program
