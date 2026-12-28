@@ -39,6 +39,35 @@
               (format nil "~S segments more than the score, ~D segments and ~D pixels lit."
                       value segments lit)))))
 
+(define-test "Swarm compiles"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (example-with "swarm"))))))
+
+(define-test "Swarm is played for six games, and takes no more of the heap than one game needs"
+  (multiple-value-bind (value machine compiled)
+      (run-program
+       (example-with
+        "swarm"
+        ;; With no key down the ship stays where it is and fires to the
+        ;; right, until a bug reaches it. Where the bugs come from is by
+        ;; chance, so how long a game lasts is too.
+        "(defun test-main ()
+           (let ((turns 0))
+             (declare (type (unsigned-byte 16) turns))
+             (dotimes (game 6)
+               (start)
+               (dotimes (i 250) (when *alive* (turn) (incf turns))))
+             turns))")
+       :main "TEST-MAIN")
+    (let ((used (heap-used compiled machine)))
+      ;; The first bug comes on the thirty-second turn, so no game is
+      ;; shorter than that. In 250 turns eight bugs come, of six bytes
+      ;; each with the cell of the list, and a shot of seven bytes is
+      ;; fired every eight turns and is gone within thirty-two: what is
+      ;; freed is used again, or the heap would be many times this.
+      (values (and (>= value 192) (<= used 100))
+              (format nil "~S turns were played, and ~D bytes of the heap were taken."
+                      value used)))))
+
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
 (defun read-bytes (path)
