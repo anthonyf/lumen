@@ -1579,14 +1579,6 @@ variable, which the jump frees."
              (bind-round vars node)))))
     (t node)))
 
-(defparameter *longest-chain* 2000
-  "How many functions, each calling the next, are checked one inside
-another. The code of a program is no more than 3584 bytes, and a function
-that calls another is two at the least: so no program that fits has a
-chain as long as this.")
-
-(defvar *chain* 0 "How many functions are being checked, one inside another.")
-
 (defun check-ownership (fn)
   "Check FN's body, put the freeing in it, and note what kind of value FN
 gives back."
@@ -1595,11 +1587,7 @@ gives back."
     ;; what calls it: so a chain of calls is followed by this calling
     ;; itself, and one too long is refused by the count, before the stack
     ;; it would take is wanted.
-    (when (>= *chain* *longest-chain*)
-      (refuse 'too-big nil
-              "More than ~D functions each call the next, ~A the last of ~
-               them looked at: no program with so many fits this machine."
-              *longest-chain* (fn-name fn)))
+    (check-chain (fn-name fn))
     (setf (gethash fn *fn-kinds*) :working)
     (let* ((*chain* (1+ *chain*))
            (*fn* fn)
