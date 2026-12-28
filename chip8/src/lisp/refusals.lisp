@@ -145,18 +145,24 @@ or wrote in place of a part of it."
                               (cons first rest)))))))
       (written form))))
 
+(defparameter *deepest* 1000
+  "How deep in lists a form may be, and how deep a form is converted. The
+compiler follows a form by calling itself, and what is deeper than this
+is refused by the count, before the stack it would take is wanted.")
+
 (defun small-enough-p (thing &optional (limit 30000))
-  "Whether THING is made of no more than LIMIT conses. Each is counted
-with no table of those met, so that one that holds itself, which is met
-without end, is not small enough."
-  (let ((left limit) (todo (list thing)))
+  "Whether THING is made of no more than LIMIT conses, and none of them
+more than *DEEPEST* lists deep. Each is counted with no table of those
+met, so that one that holds itself, which is met without end, is not
+small enough."
+  (let ((left limit) (todo (list (cons 0 thing))))
     (loop while todo
-          do (let ((each (pop todo)))
+          do (destructuring-bind (depth . each) (pop todo)
                (when (consp each)
-                 (when (minusp (decf left))
+                 (when (or (minusp (decf left)) (> depth *deepest*))
                    (return-from small-enough-p nil))
-                 (push (cdr each) todo)
-                 (push (car each) todo))))
+                 (push (cons depth (cdr each)) todo)
+                 (push (cons (1+ depth) (car each)) todo))))
     t))
 
 (defun refuse (class form control &rest arguments)
