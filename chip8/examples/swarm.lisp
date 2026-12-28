@@ -52,11 +52,11 @@
   "#......."
   "#.......")
 
-;;; What is heard. The machine plays the first sixteen bytes of each, a bit
-;;; at a time, over and over while it sounds: so the top eight rows are
-;;; the sound, and the rest is not heard.
+;;; What is heard: a plain note. The machine plays the first sixteen bytes
+;;; a bit at a time, over and over while it sounds: so the top eight rows
+;;; are the sound, and the rest is not heard.
 
-(defsprite tone                 ; a plain note
+(defsprite tone
   "########........"
   "########........"
   "########........"
@@ -65,24 +65,6 @@
   "########........"
   "########........"
   "########........"
-  "................"
-  "................"
-  "................"
-  "................"
-  "................"
-  "................"
-  "................"
-  "................")
-
-(defsprite noise                ; a crackle
-  "#.##...#.#..###."
-  "..#.####.#...#.#"
-  "##...#.#..##.#.."
-  "#.#.##...###..#."
-  ".#..#.###..#.##."
-  "###..#...#.#..##"
-  ".#.##.#.###...#."
-  "#...##.#..#.###."
   "................"
   "................"
   "................"
@@ -155,7 +137,8 @@
 (defvar *shots* nil)       ; a list of shots
 (defvar *score* 0)         ; the bugs shot, up to 99
 (defvar *alive* t)
-(defvar *time* 0)          ; turns since the game began, up to 255 and round
+(defvar *time* 0)
+(defvar *falling* 0)       ; the turns the note of a bug has yet to fall for          ; turns since the game began, up to 255 and round
 
 ;;; Everything is drawn by turning its pixels over, so drawing it again
 ;;; where it is takes it off.
@@ -179,19 +162,28 @@
 
 ;;; --- What is heard ------------------------------------------------------
 ;;;
-;;; A shot is a short high note, a bug that is shot a crackle, and the end
-;;; of the game a long low note. The higher the pitch, the faster the
-;;; sound is played.
+;;; All of it is the one note. A shot is a short low one. A bug that is
+;;; shot is one that falls, a step each turn for three turns, and a shot
+;;; is not heard over it. The end of the game is a long one, lower still.
+;;; The higher the pitch, the faster the note is played.
 
 (defun sound-shot ()
-  (asm (ld i tone) (audio))
-  (setf (pitch) 150)
-  (buzz 2))
+  (when (= 0 *falling*)
+    (asm (ld i tone) (audio))
+    (setf (pitch) 80)
+    (buzz 2)))
 
 (defun sound-bug ()
-  (asm (ld i noise) (audio))
-  (setf (pitch) 90)
-  (buzz 6))
+  (asm (ld i tone) (audio))
+  (setf (pitch) 140)
+  (buzz 8)
+  (setq *falling* 3))
+
+(defun fall ()
+  "Bring the note of a bug down a step, if there is one."
+  (when (> *falling* 0)
+    (decf *falling*)
+    (setf (pitch) (+ 80 (* 20 *falling*)))))
 
 (defun sound-end ()
   (asm (ld i tone) (audio))
@@ -306,7 +298,8 @@ screen. True if there was one."
         *way* 1
         *score* 0
         *alive* t
-        *time* 0)
+        *time* 0
+        *falling* 0)
   ;; The bugs and the shots of the game before, if any, are freed here.
   (setq *bugs* nil
         *shots* nil)
@@ -324,6 +317,7 @@ turns to begin with, and oftener as the score goes up."
 
 (defun turn ()
   (setq *time* (logand (+ *time* 1) 255))
+  (fall)
   (move-ship)
   (move-shots)
   (when (= 0 (logand *time* 1)) (move-bugs))

@@ -104,7 +104,7 @@ the field when it is done."
               (format nil "~D pixels are lit in the first plane, and ~D in the second."
                       first second)))))
 
-(define-test "Swarm sounds a note for a shot and a crackle for a bug"
+(define-test "Swarm sounds a low note for a shot, and one that falls for a bug"
   (flet ((heard (main name)
            (let ((*test* name))
              (multiple-value-bind (value machine)
@@ -112,14 +112,21 @@ the field when it is done."
                (declare (ignore value))
                (list (coerce (chip8:machine-pattern machine) 'list)
                      (chip8:machine-pitch machine))))))
-    (let ((shot (heard "(defun test-main () (start) (fire) 1)" "Swarm, firing a shot"))
-          (bug (heard "(defun test-main () (start) (sound-bug) 1)" "Swarm, shooting a bug")))
-      (values (and (equal (first shot) '(255 0 255 0 255 0 255 0 255 0 255 0 255 0 255 0))
-                   (= 150 (second shot))
-                   (= 90 (second bug))
-                   (not (equal (first shot) (first bug)))
-                   (notevery #'zerop (first bug)))
-              (format nil "A shot is heard as ~S, and a bug as ~S." shot bug)))))
+    (let ((note '(255 0 255 0 255 0 255 0 255 0 255 0 255 0 255 0))
+          (heard (list (heard "(defun test-main () (start) (fire) 1)"
+                              "Swarm, firing a shot")
+                       (heard "(defun test-main () (start) (sound-bug) 1)"
+                              "Swarm, shooting a bug")
+                       (heard "(defun test-main () (start) (sound-bug) (fall) (fall) 1)"
+                              "Swarm, two turns after a bug is shot")
+                       ;; A shot is not heard over the note of a bug.
+                       (heard "(defun test-main () (start) (sound-bug) (fall) (fire) 1)"
+                              "Swarm, firing as a bug's note falls")
+                       (heard "(defun test-main () (start) (sound-bug) (dotimes (i 5) (fall)) (fire) 1)"
+                              "Swarm, firing when a bug's note is over"))))
+      (values (and (every (lambda (one) (equal (first one) note)) heard)
+                   (equal (mapcar #'second heard) '(80 140 100 120 80)))
+              (format nil "The pitches are ~S." (mapcar #'second heard))))))
 
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
