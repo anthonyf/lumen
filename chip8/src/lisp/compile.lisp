@@ -583,6 +583,7 @@ this machine."
               (*parameter-cuts* (make-hash-table :test #'eq))
               (*given-to-change* '())
               (*pending-given* '())
+              (*borrowed-given* '())
               (*mutable-lendings* '())
               (*fresh-globals* (copy-list (program-global-order *program*)))
               (*entries* (make-hash-table :test #'eq))
