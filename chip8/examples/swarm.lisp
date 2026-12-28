@@ -98,14 +98,8 @@
     (setq *alive* nil)))
 
 (defun move-bugs ()
-  ;; A bug can't be changed while the list it is in is gone along, so
-  ;; each is taken out, moved, and put in the list again.
-  (let ((moved nil))
-    (loop (when (null *bugs*) (return))
-          (let ((bug (pop *bugs*)))
-            (step-bug bug)
-            (push (move bug) moved)))
-    (setq *bugs* (move moved))))
+  (dolist (bug *bugs*)
+    (step-bug bug)))
 
 (defun swat (x y)
   "Take the first bug that is at X, Y out of the list and off the screen.
