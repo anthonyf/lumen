@@ -30,14 +30,119 @@
            (dotimes (i 60) (turn))
            (if *alive* (- (count-segments) *score*) 99))")
        :main "TEST-MAIN")
-    ;; All of it is drawn on the first plane.
-    (let* ((lit (loop for row in (chip8:screen-rows machine) sum (count #\# row)))
+    ;; The snake is in the first plane, in the field, and the food in the
+    ;; second.
+    (let* ((rows (chip8:screen-rows machine))
+           (lit (loop for row in rows sum (count #\# row :end 96)))
+           (food (loop for row in rows sum (count #\o row)))
            (segments (+ value (aref (chip8:machine-memory machine)
                                     (variable-address compiled "*SCORE*")))))
-      ;; Each segment is a square of 16 pixels, and so is the food.
-      (values (and (eql value 3) (= lit (* 16 (+ segments 1))))
-              (format nil "~S segments more than the score, ~D segments and ~D pixels lit."
-                      value segments lit)))))
+      ;; Each segment is a square of 9 pixels, and the food is 5.
+      (values (and (eql value 3) (= lit (* 9 segments)) (= food 5))
+              (format nil "~S segments more than the score, ~D segments, ~D pixels of it lit and ~D of the food."
+                      value segments lit food)))))
+
+(define-test "Snake eats what is ahead of it, counts it beside the field, and is one longer"
+  (multiple-value-bind (value machine)
+      (run-program
+       (example-with
+        "snake"
+        ;; The food is put two squares ahead of the head, by hand.
+        "(defun test-main ()
+           (start)
+           (draw-food)
+           (setq *food-x* 8 *food-y* 8)
+           (draw-food)
+           (turn) (turn)
+           (let ((n 0)) (dolist (each *snake*) (incf n)) (+ (* 10 *score*) n)))")
+       :main "TEST-MAIN")
+    (let* ((rows (chip8:screen-rows machine))
+           (lit (loop for row in rows sum (count #\# row :end 96)))
+           (food (loop for row in rows sum (count #\o row)))
+           (panel (loop for row in rows sum (count #\# row :start 98))))
+      ;; One eaten and four segments, the food put elsewhere, and a score
+      ;; drawn.
+      (values (and (eql value 14) (= lit 36) (= food 5) (plusp panel))
+              (format nil "It gives ~S, with ~D pixels of the snake, ~D of the food and ~D of the score."
+                      value lit food panel)))))
+
+(define-test "Snake doesn't turn straight back the way it came, and dies of running into itself"
+  (flet ((played (main name)
+           (let ((*test* name))
+             (run-program (example-with "snake" main) :main "TEST-MAIN"))))
+    (let ((back (played "(defun test-main () (start) (turn-to 3) (turn) (if *alive* *direction* 99))"
+                        "Snake, turned straight back"))
+          (up (played "(defun test-main () (start) (turn-to 0) (turn) (if *alive* *direction* 99))"
+                      "Snake, turned up"))
+          ;; Five long, it goes up, back, down and into its own side.
+          (round (played "(defun test-main ()
+                            (start)
+                            (push (make-segment :x 7 :y 8) *snake*)
+                            (draw-square 7 8)
+                            (push (make-segment :x 8 :y 8) *snake*)
+                            (draw-square 8 8)
+                            (turn-to 0) (turn)
+                            (turn-to 3) (turn)
+                            (let ((before *alive*))
+                              (turn-to 2) (turn)
+                              (if (and before (not *alive*)) 1 0)))"
+                         "Snake, run into itself")))
+      (values (and (eql back 1) (eql up 0) (eql round 1))
+              (format nil "Turned back it goes ~S, turned up ~S, and run into itself gives ~S."
+                      back up round)))))
+
+(define-test "Snake turns only once between two moves, and not back into itself by two turns"
+  (multiple-value-bind (value)
+      (run-program
+       (example-with
+        "snake"
+        ;; Up, and then left before it has moved: left is straight back
+        ;; the way it last moved, so it goes up.
+        "(defun test-main ()
+           (start)
+           (turn-to 0) (turn-to 3)
+           (turn)
+           (if *alive* *direction* 99))")
+       :main "TEST-MAIN")
+    (values (eql value 0) (format nil "It goes ~S." value))))
+
+(define-test "Snake shows its name before the first game"
+  (multiple-value-bind (value machine)
+      (run-program
+       (example-with "snake" "(defun test-main () (show-title) 1)")
+       :main "TEST-MAIN")
+    (declare (ignore value))
+    ;; The five letters and a snake of six pieces in the first plane, and
+    ;; its food in the second.
+    (let ((first (loop for row in (chip8:screen-rows machine) sum (count #\# row)))
+          (second (loop for row in (chip8:screen-rows machine) sum (count #\o row))))
+      (values (and (= first (+ 15 18 18 14 18 (* 6 9))) (= second 5))
+              (format nil "~D pixels are lit in the first plane, and ~D in the second."
+                      first second)))))
+
+(define-test "Snake sounds a low note for a turn, and one that rises for a meal"
+  (flet ((heard (main name)
+           (let ((*test* name))
+             (multiple-value-bind (value machine)
+                 (run-program (example-with "snake" main) :main "TEST-MAIN")
+               (declare (ignore value))
+               (list (coerce (chip8:machine-pattern machine) 'list)
+                     (chip8:machine-pitch machine))))))
+    (let ((note '(255 0 255 0 255 0 255 0 255 0 255 0 255 0 255 0))
+          (heard (list (heard "(defun test-main () (start) (turn-to 0) 1)"
+                              "Snake, turning")
+                       (heard "(defun test-main () (start) (sound-meal) 1)"
+                              "Snake, eating")
+                       (heard "(defun test-main () (start) (sound-meal) (rise) 1)"
+                              "Snake, a move after eating")
+                       ;; A turn is not heard over the note of a meal.
+                       (heard "(defun test-main () (start) (sound-meal) (rise) (rise) (turn-to 0) 1)"
+                              "Snake, turning as a meal's note ends")
+                       (heard "(defun test-main () (start) (sound-end) 1)"
+                              "Snake, at the end"))))
+      (values (and (every (lambda (one) (equal (first one) note)) heard)
+                   (equal (mapcar #'second heard) '(70 100 130 70 30)))
+              (format nil "The pitches are ~S." (mapcar #'second heard))))))
 
 (define-test "Swarm compiles"
   (plusp (length (xo-lisp:compiled-bytes (compile-test (example-with "swarm"))))))
