@@ -118,6 +118,11 @@ change, as its parameter OTHER.")
 (defvar *mutable-lendings* '()
   "(parameter globals form definition place): part of GLOBALS is given to a
 function to change, as its PARAMETER.")
+(defvar *borrowed-given* '()
+  "(parameter refusal definition place within): what something in scope
+still borrows from is given to a function to change, as its PARAMETER.
+REFUSAL, called, refuses it: which it is unless that function does no more
+than put numbers in what it is given.")
 (defvar *pending* '()
   "What the arguments already worked out borrow from, of the calls that the
 node being looked at is a later argument of.")
@@ -259,6 +264,12 @@ to a function that may change that variable. FNS are all the functions."
                                    borrow is over."
                                   name (fn-name called) name name (fn-name called)
                                   :about name))))))))
+    (loop for (parameter refusal definition place within) in (reverse *borrowed-given*)
+          do (when (gethash parameter cuts)
+               (call-guarded
+                (lambda ()
+                  (let ((*definition* definition) (*place* place) (*within* within))
+                    (funcall refusal))))))
     (loop for (parameter var form definition place) in (reverse *pending-given*)
           do (when (gethash parameter cuts)
                (call-guarded
@@ -565,8 +576,11 @@ or from a place where the state was MOVED and SURELY."
         (t (setf *moved* (union *moved* moved :key #'car)
                  *surely* (intersection *surely* surely)))))
 
-(defun check-unborrowed (var form what &optional except)
-  "Refuse if anything in scope, but EXCEPT, borrows from VAR."
+(defun check-unborrowed (var form what &optional except given)
+  "Refuse if anything in scope, but EXCEPT, borrows from VAR. If GIVEN, a
+parameter, VAR is given to a function to change as that parameter, and it
+is refused only if the function does more than put numbers in it: which
+is known once every function has been looked at."
   (dolist (entry *scope*)
     (when (eq (first entry) :borrow)
       (let ((borrower (second entry)))
@@ -579,32 +593,42 @@ or from a place where the state was MOVED and SURELY."
                    ;; be further into the same thing
                    (not (and (eq borrower var) (null (gethash var *sources*))))
                    (member var (rest (var-class borrower))))
-          ;; A variable the compiler made, as for a block's value, has no
-          ;; name to show.
-          (cond
-            ((eq borrower var)
-             (refuse 'borrow-conflict form
-                     "What ~A was lent can't be ~A here except through ~A ~
-                      itself: ~A has been pointed further into it, and ~
-                      has to stay good."
-                     (var-name var) what (var-name var) (var-name var)
-                     :borrower (var-name borrower) :about (var-name var)))
-            ((symbol-package (var-name borrower))
-              (refuse 'borrow-conflict form
-                      "~A can't be ~A here, while ~A still borrows from it. ~
-                       Do it after the LET of ~A has ended."
-                      (var-name var) what (var-name borrower) (var-name borrower)
-                      :borrower (var-name borrower) :about (var-name var)))
-            ((get (var-name borrower) 'passed-on)
-             (refuse 'borrow-conflict form
-                     "~A can't be ~A by this argument: another argument of ~
-                      the same call borrows from it."
-                     (var-name var) what :about (var-name var)))
-            (t
-              (refuse 'borrow-conflict form
-                      "~A can't be ~A here, while the value of a block round ~
-                       this still borrows from it. Do it after that block."
-                      (var-name var) what :about (var-name var)))))))))
+          (let ((refusal
+                  ;; A variable the compiler made, as for a block's value,
+                  ;; has no name to show.
+                  (cond
+                    ((eq borrower var)
+                     (lambda ()
+                       (refuse 'borrow-conflict form
+                               "What ~A was lent can't be ~A here except through ~A ~
+                                itself: ~A has been pointed further into it, and ~
+                                has to stay good."
+                               (var-name var) what (var-name var) (var-name var)
+                               :borrower (var-name borrower) :about (var-name var))))
+                    ((symbol-package (var-name borrower))
+                     (lambda ()
+                       (refuse 'borrow-conflict form
+                               "~A can't be ~A here, while ~A still borrows from it. ~
+                                Do it after the LET of ~A has ended."
+                               (var-name var) what (var-name borrower) (var-name borrower)
+                               :borrower (var-name borrower) :about (var-name var))))
+                    ((get (var-name borrower) 'passed-on)
+                     (lambda ()
+                       (refuse 'borrow-conflict form
+                               "~A can't be ~A by this argument: another argument of ~
+                                the same call borrows from it."
+                               (var-name var) what :about (var-name var))))
+                    (t
+                     (lambda ()
+                       (refuse 'borrow-conflict form
+                               "~A can't be ~A here, while the value of a block round ~
+                                this still borrows from it. Do it after that block."
+                               (var-name var) what :about (var-name var)))))))
+            (cond ((and given *parameter-cuts*)
+                   (push (list given refusal *definition* *place* *within*)
+                         *borrowed-given*)
+                   (return))
+                  (t (funcall refusal)))))))))
 
 (defun through-of (var)
   "The variables that what VAR points to is changed through: VAR, and if
@@ -616,11 +640,13 @@ borrower the program wrote, and points where VAR does."
         (list var (reference-var init))
         (list var))))
 
-(defun check-mutable (node &optional harmless later)
+(defun check-mutable (node &optional harmless later parameter)
   "Refuse if what NODE points to can't be changed here. If HARMLESS is true,
-the change frees nothing: a number is put in the place of a number. If it
-is :GIVEN, NODE is given to a function to change, and what that does to a
-global variable or a parameter is noted where the call is. LATER is what
+the change frees nothing: a number is put in the place of a number, and
+whatever else borrows from the same thing points at what is still there.
+If it is :GIVEN, NODE is given to a function to change as its PARAMETER,
+and what that does to a global variable or a parameter is noted where the
+call is. LATER is what
 is worked out after NODE and before the change: a variable that any of it
 points elsewhere is by then a borrower like any other, and not what the
 change is made through, unless the change frees nothing."
@@ -637,7 +663,9 @@ change is made through, unless the change frees nothing."
                    know that it changes what they give it."
                   (var-name root) (var-name root) (fn-name *fn*)
                   :about (var-name root)))
-        (check-unborrowed root (node-form node) "changed" through)
+        (unless (eq harmless t)
+          (check-unborrowed root (node-form node) "changed" through
+                            (and (eq harmless :given) parameter)))
         (cond ((eq harmless :given))
               ((not harmless)
                (note-change root (node-form node) "changed")
@@ -837,11 +865,12 @@ a variable to own it, which COLLECT is given."
         (reference-to var (node-form node)))
       node))
 
-(defun visit-arguments (arguments modes &optional primitive-p)
+(defun visit-arguments (arguments modes &optional primitive-p parameters)
   "Check ARGUMENTS, each as MODES says: :TAKE, :BORROW or :MUTATE. Gives the
 new arguments, and the variables made to own what was fresh. PRIMITIVE-P
 says that they are those of something built in, which changes what it is
-given only by putting the other arguments in it."
+given only by putting the other arguments in it. If not, PARAMETERS are
+those of the function called."
   (let* ((temporaries '())
          ;; Putting a number where a number was frees nothing.
          (harmless (if primitive-p
@@ -853,6 +882,7 @@ given only by putting the other arguments in it."
          (held '())
          (new (loop for (argument . later) on arguments
                     for mode in modes
+                    for parameter = (pop parameters)
                     collect (let ((node
                                     ;; What comes before is worked out, and
                                     ;; may be borrowed, while this is.
@@ -861,7 +891,8 @@ given only by putting the other arguments in it."
                                           (visit argument :take)
                                           (lend (visit argument :borrow)
                                                 (lambda (var) (push var temporaries)))))))
-                              (when (eq mode :mutate) (check-mutable node harmless later))
+                              (when (eq mode :mutate)
+                                (check-mutable node harmless later parameter))
                               (setf held (union (remove :dead (roots-of node)) held))
                               node))))
     ;; Nothing is given up or changed while another argument borrows it.
@@ -1019,7 +1050,9 @@ given only by putting the other arguments in it."
     (call
      (multiple-value-bind (arguments temporaries)
          (visit-arguments (call-arguments node)
-                          (mapcar #'parameter-mode (fn-parameters (call-fn node))))
+                          (mapcar #'parameter-mode (fn-parameters (call-fn node)))
+                          nil
+                          (copy-list (fn-parameters (call-fn node))))
        (setf (call-arguments node) arguments)
        (note-lending (call-fn node) arguments (node-form node))
        (note-call (call-fn node) (node-form node))
