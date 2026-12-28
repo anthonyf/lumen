@@ -121,6 +121,30 @@ as malformed, in words that have SAYS in them."
                                        form))))))))
     (typep condition 'xo-lisp:malformed-form)))
 
+(define-test "every word of the compiler's own is one a program is seen not to write"
+  ;; A word added to the compiler has to be added to the tests below.
+  (let ((tried '("%FIELD" "%SET-FIELD" "%MAKE-STRUCT" "%FIRST" "%POP" "%SET-CAR"
+                 "%SET-CDR" "%SET-AREF" "%MAKE-ARRAY" "%MASK" "%PLANE"
+                 "%ALL-PLANES" "%NUMBER" "%VALUE" "%THE" "%FLOW" "%CLOSURE"
+                 "%CAPTURED" "%SET-CAPTURED" "%CLOSURE-NUMBER" "%LEFT-OUT"))
+        (missed '()))
+    (dolist (table (list xo-lisp::*specials* xo-lisp::*primitives*))
+      (maphash (lambda (name value)
+                 (declare (ignore value))
+                 (when (and (char= #\% (char name 0))
+                            (not (member name tried :test #'string=)))
+                   (pushnew name missed :test #'string=)))
+               table))
+    (values (null missed) (format nil "Not tried: ~{~A~^, ~}" missed))))
+
+(define-run-tests
+  ("a function of the program's own whose name begins with %"
+   ((defun %first (a) (+ a 1)) (defun main () (%first 2)))
+   3)
+  ("a variable whose name begins with %"
+   ((defun main () (let ((%v 3)) %v)))
+   3))
+
 (define-refusal-tests
   ("a word of the compiler's own, written by the program"
    ((defun main () (%flow 1)))
@@ -128,6 +152,94 @@ as malformed, in words that have SAYS in them."
   ("another word of the compiler's own"
    ((defun main () (%make-struct 1)))
    xo-lisp:unknown-function)
+  ("%FIELD, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((x (make-s :f 3))) (%field s f x))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%SET-FIELD, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((x (make-s :f 3))) (%set-field s f x 9) (s-f x))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%MAKE-STRUCT, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((x (%make-struct s 4))) (s-f x))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%FIRST, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1 2))) (%first l))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%POP, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1 2))) (%pop l))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%SET-CAR, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1 2))) (%set-car l 5) (car l))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%SET-CDR, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1 2))) (%set-cdr l nil) (length l))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%SET-AREF, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((a (make-array 3))) (%set-aref a 1 5) (aref a 1))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%MAKE-ARRAY, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((a (%make-array 3))) (aref a 1))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%MASK, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%mask 5)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%PLANE, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (progn (%plane 1) 1)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%ALL-PLANES, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (progn (%all-planes) 1)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%NUMBER, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1))) (let ((x (car l))) (%number x)))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%VALUE, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1))) (let ((x (car l))) (%value x)))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%THE, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (let ((l (list 1))) (%the (car l)))))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%FLOW, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%flow 1)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%CLOSURE, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%closure 1)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%CAPTURED, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%captured 3)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%SET-CAPTURED, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%set-captured 1 2)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%CLOSURE-NUMBER, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%closure-number 1)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("%LEFT-OUT, as the compiler writes it, written by the program"
+   ((defstruct s (f 0 :type (unsigned-byte 8)))
+    (defun main () (%left-out 1 2 3)))
+   xo-lisp:unknown-function nil "can't be written in a program")
+  ("a word of the compiler's own, written by a macro of the program's"
+   ((defmacro fst (x) (list '%first x))
+    (defun main () (let ((l (list 1 2))) (fst l))))
+   xo-lisp:unknown-function nil "can't be written in a program")
   ("a constant that is not arithmetic"
    ((defconstant k (progn (print 1) 1)) (defun main () k))
    xo-lisp:not-constant)
