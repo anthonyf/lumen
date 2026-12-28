@@ -48,7 +48,21 @@
   main
 (defun main () 1)"
     "(defun other () 1)"
-    "")
+    ""
+    ;; What a name of Common Lisp's is called, which each Lisp is asked.
+    "(defun car (x) x)
+(defun main () 1)"
+    "(deftype car () '(unsigned-byte 8))
+(defun main () 1)"
+    "(deftype fixnum () '(unsigned-byte 8))
+(defun main () 1)"
+    "(defstruct list a)
+(defun main () 1)"
+    "(defvar pi 3)
+(defun main () 1)"
+    "foo
+foo
+(defun main () \"abc")
   "Programs as text, most with something wrong.")
 
 (defun digest-problems ()
@@ -66,7 +80,7 @@ it says, but for what the reader says, which is the Lisp's own words."
                          (xo-lisp:problem-end-line problem)
                          (xo-lisp:problem-end-column problem)
                          (if (eql 0 (search "This can't be read: " message))
-                             (if (search "bracket left open" message)
+                             (if (search "is left open" message)
                                  message
                                  "This can't be read.")
                              message)))))))
