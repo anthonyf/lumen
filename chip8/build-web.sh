@@ -28,7 +28,8 @@ command -v flock > /dev/null 2>&1 || export CLYSM_SLOTS_HELD=compile
   -o "$out/editor.wasm"
 cp "$CLYSM/host/common.mjs" "$CLYSM/host/jsffi.mjs" "$out/host/"
 cp "$CLYSM/host/web/clysm.mjs" "$out/host/web/"
-cp chip8/web/index.html chip8/web/play.html chip8/web/edit.html "$out/"
+cp chip8/web/index.html chip8/web/play.html chip8/web/edit.html \
+   chip8/web/xo-lisp-mode.js "$out/"
 # The page's editor, which is someone else's: see its README.
 mkdir -p "$out/vendor/codemirror"
 cp chip8/web/vendor/codemirror/*.js chip8/web/vendor/codemirror/*.css \
