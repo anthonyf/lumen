@@ -40,7 +40,9 @@ own, nor the keywords, nor none at all."
     ;; Lisp's own packages take no definitions: SBCL refuses one there
     ;; whether or not the names it would make are there already. Those
     ;; are the locked packages that came with it, which are named SB-;
-    ;; one that a program locked is the program's own.
+    ;; one that a program locked is the program's own. A Lisp that has no
+    ;; such packages has nothing here to refuse.
+    #+sbcl
     (when (and (sb-ext:package-locked-p (symbol-package name))
                (eql 0 (search "SB-" (package-name (symbol-package name)))))
       (refuse 'malformed-form form
