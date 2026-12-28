@@ -119,7 +119,8 @@
   (y 0 :type (unsigned-byte 8)))
 
 (defvar *snake* nil)       ; a list of segments, the head first
-(defvar *direction* 1)     ; 0 up, 1 right, 2 down, 3 left
+(defvar *direction* 1)     ; the way it last moved: 0 up, 1 right, 2 down, 3 left
+(defvar *wanted* 1)        ; the way it is to move next
 (defvar *food-x* 0)
 (defvar *food-y* 0)
 (defvar *score* 0)         ; what it has eaten, up to 99
@@ -194,10 +195,11 @@ lit."
         (draw-food))))
 
 (defun turn-to (direction)
-  "Go the way of DIRECTION, unless that is the way it goes or straight
-back the way it came."
-  (unless (= (logand direction 1) (logand *direction* 1))
-    (setq *direction* direction)
+  "Go the way of DIRECTION at the next move, unless that is the way it
+last moved or straight back the way it came."
+  (unless (or (= direction *wanted*)
+              (= (logand direction 1) (logand *direction* 1)))
+    (setq *wanted* direction)
     (sound-turn)))
 
 (defun read-keys ()
@@ -222,6 +224,7 @@ back the way it came."
 
 (defun advance ()
   "Move the snake one square."
+  (setq *direction* *wanted*)
   (let ((x (head-x))
         (y (head-y)))
     (case *direction*
@@ -249,6 +252,7 @@ back the way it came."
   (high-resolution)
   (clear-screen)
   (setq *direction* 1
+        *wanted* 1
         *score* 0
         *alive* t
         *rising* 0)
@@ -267,6 +271,13 @@ back the way it came."
   (rise)
   (read-keys)
   (advance))
+
+(defun wait-for-turn ()
+  "Wait for the next move, looking at the keys all the while: a key that
+is down for no more than a moment between two moves still turns it."
+  (dotimes (i 5)
+    (read-keys)
+    (wait 1)))
 
 (defun show-title ()
   (low-resolution)
@@ -288,7 +299,7 @@ back the way it came."
     (start)
     (loop (unless *alive* (return))
           (turn)
-          (wait 5))
+          (wait-for-turn))
     ;; What it came to stays on the screen, with the score beside it.
     (sound-end)
     (wait 40)

@@ -91,6 +91,21 @@
               (format nil "Turned back it goes ~S, turned up ~S, and run into itself gives ~S."
                       back up round)))))
 
+(define-test "Snake turns only once between two moves, and not back into itself by two turns"
+  (multiple-value-bind (value)
+      (run-program
+       (example-with
+        "snake"
+        ;; Up, and then left before it has moved: left is straight back
+        ;; the way it last moved, so it goes up.
+        "(defun test-main ()
+           (start)
+           (turn-to 0) (turn-to 3)
+           (turn)
+           (if *alive* *direction* 99))")
+       :main "TEST-MAIN")
+    (values (eql value 0) (format nil "It goes ~S." value))))
+
 (define-test "Snake shows its name before the first game"
   (multiple-value-bind (value machine)
       (run-program
