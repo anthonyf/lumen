@@ -2,11 +2,16 @@
 ;;;; over, because Lisp can't wait for a download in every browser.
 (defpackage #:chip8/web
   (:use #:cl)
-  (:export #:main))
+  (:export #:main #:make-emulator #:give-page-functions))
 (in-package #:chip8/web)
 
-(defun main ()
-  "Start the emulator with no program, and give the page these functions:
+(defun make-emulator ()
+  "A session with no program, and the emulator that shows it."
+  (let ((session (make-instance 'chip8:session)))
+    (values session (make-instance 'chip8/game:emulator :session session))))
+
+(defun give-page-functions (session game)
+  "Give the page these functions, which act on SESSION and on GAME:
 chip8Load(bytes, title), which says whether it worked;
 chip8Platform(name), with \"chip-8\", \"super-chip\" or \"xo-chip\", which
 also sets the speed that suits it and that platform's quirks;
@@ -16,9 +21,7 @@ chip8Show(name, on), with \"debugger\" or \"keypad\", which shows or hides
 it; chip8Shown(name), which says whether it is shown; and
 chip8Colors(dark, first, second, both), each as \"#rrggbb\", for the
 program's screen, or with nothing for the emulator's own colors."
-  (let* ((session (make-instance 'chip8:session))
-         (game (make-instance 'chip8/game:emulator :session session))
-         (window (js:global)))
+  (let ((window (js:global)))
     (js:set window "chip8Show"
             (js:to-js (lambda (name &optional on &rest ignore)
                         (declare (ignore ignore))
@@ -67,5 +70,10 @@ program's screen, or with nothing for the emulator's own colors."
                         (when (realp speed)
                           (setf (chip8:session-speed session)
                                 (max 1 (min 10000 (round speed)))))
-                        nil)))
+                        nil)))))
+
+(defun main ()
+  "Start the emulator with no program, and give the page its functions."
+  (multiple-value-bind (session game) (make-emulator)
+    (give-page-functions session game)
     (lumen/web:run game)))
