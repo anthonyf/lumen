@@ -104,10 +104,28 @@ foo
    "#| A long #| comment |# here. |# foo
 (defun main () 1)"
    (1 33 1 36 "This is not a definition"))
-  ("an empty list outside a definition doesn't give the want of MAIN a place"
+  ("an empty list outside a definition is shown, and doesn't give the want of MAIN its place"
    "() (defun other () 1)"
-   (nil "")
+   (1 0 1 2 "This is not a definition")
    (nil "There is no function MAIN"))
+  ("NIL and a word outside a definition, twice each, are each shown where they are"
+   "nil foo nil foo (defun main () 1)"
+   (1 0 1 3 "This is not a definition")
+   (1 4 1 7 "This is not a definition")
+   (1 8 1 11 "This is not a definition")
+   (1 12 1 15 "This is not a definition"))
+  ("a name written twice, after a name between bars that holds a bar, is not shown at the first"
+   "(defun main () (list nope '|a\\|b| nope))"
+   (1 0 1 40 "There is no variable NOPE"))
+  ("what a global begins with is not shown at another form of its name"
+   "(progn (defvar *a* nope))
+(defun *a* () 1)
+(defun main () *a*)"
+   (nil "There is no variable NOPE"))
+  ("a word that ends in an escaped blank is shown with it"
+   "foo\\  
+(defun main () 1)"
+   (1 0 1 5 "This is not a definition"))
   ("a quoted form outside a definition is shown where it is"
    "(defun main () 1)
   '(a b)"
@@ -135,10 +153,11 @@ foo
 \"abc
 (defun other () 2)"
    (2 0 2 1 "is left open"))
-  ("a long comment left open is shown at the end, where the next form would be"
+  ("a long comment left open is shown where it begins"
    "(defun main () 1)
-#| abc"
-   (2 5 2 6 "is left open"))
+  #| abc
+more"
+   (2 2 2 3 "is left open"))
   ("a message shows the program's names as the program writes them"
    "(defun main ()
   (let ((l (list 1 2)))
