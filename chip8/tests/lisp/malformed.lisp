@@ -145,6 +145,35 @@ as malformed, in words that have SAYS in them."
     (values (and message (search "deeper than the compiler follows" message))
             (format nil "It says ~S." message))))
 
+(defun chain (count)
+  "A program of COUNT functions, each of which ends by calling the one
+before it, and a MAIN that calls the last."
+  (flet ((name (i) (intern (format nil "F~D" i) '#:xo-lisp-user)))
+    (let ((y (intern "Y" '#:xo-lisp-user))
+          (main (intern "MAIN" '#:xo-lisp-user)))
+      `((defun ,(name 0) (,y) (logand ,y 3))
+        ,@(loop for i from 1 below count
+                collect `(defun ,(name i) (,y) (,(name (1- i)) ,y)))
+        (defun ,main () (,(name (1- count)) (random 4)))))))
+
+(define-test "a chain of five thousand functions is refused as too big, by the count and not by the stack"
+  (let ((condition (nth-value 1 (ignore-errors (xo-lisp:compile-program (chain 5000))))))
+    (values (and (typep condition 'xo-lisp:too-big)
+                 (search "each call the next" (xo-lisp:refusal-message condition)))
+            (format nil "It is ~S." condition))))
+
+(define-test "a chain of five thousand functions is one mistake, when mistakes are gathered"
+  (let ((refusals (xo-lisp:check-program (chain 5000))))
+    (values (and refusals
+                 (every (lambda (each) (typep each 'xo-lisp:too-big)) refusals)
+                 (<= (length refusals) 3))
+            (format nil "~D refusals, the first ~S."
+                    (length refusals)
+                    (and refusals (xo-lisp:refusal-message (first refusals)))))))
+
+(define-test "a chain of seventeen hundred functions, as long as fits, is compiled"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 1700))))))
+
 (define-test "every word of the compiler's own is one a program is seen not to write"
   ;; A word added to the compiler has to be added to the tests below.
   (let ((tried '("%FIELD" "%SET-FIELD" "%MAKE-STRUCT" "%FIRST" "%POP" "%SET-CAR"
