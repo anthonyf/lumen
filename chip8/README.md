@@ -54,7 +54,9 @@ three pages, all in `web/`:
   right. The compiler is in the page, in `editor.wasm` with the emulator:
   the button compiles the program and runs it, or lists what is wrong and
   goes to where each problem is. Another downloads the ROM. The program
-  stays in your browser.
+  stays in your browser. It is checked as it is written, and what is wrong
+  is underlined. The editor is CodeMirror, in `web/vendor/codemirror/`,
+  which colors the program and indents it as Lisp is.
 
 The gallery's pictures are in `web/shots/`. `sbcl --script tools/shots.lisp`
 makes them again, by running each program for ten seconds with no window.

@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>XO-Lisp on lumen</title>
+<link rel="stylesheet" href="vendor/codemirror/codemirror.css">
 <style>
   html, body { margin: 0; height: 100%; background: #08080f; color: #e8e8f0; font: 15px system-ui, sans-serif; }
   /* The program on the left and the machine on the right; one above the
@@ -16,13 +17,38 @@
                         border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
   .bar button:disabled { color: #fff6; cursor: default; }
   .bar button[aria-pressed="true"] { background: #fff; color: #000; }
-  .bar button:focus-visible, .bar a:focus-visible, textarea:focus-visible, canvas:focus-visible,
+  .bar button:focus-visible, .bar a:focus-visible, canvas:focus-visible,
   #problems button:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
   #run { background: #1d6b3a; border-color: #9df2b8; }
   #status { flex: 1; min-width: 12ch; color: #b8b8c8; font: 13px/1.4 ui-monospace, monospace; }
+  /* The editor fills what the bar and the problems leave. Before it is
+     there, the text area that it takes the place of does. */
   #text { flex: 1; min-height: 0; resize: none; border: 0; padding: 10px; background: #0d0d18; color: #e8e8f0;
-          font: 14px/1.5 ui-monospace, monospace; tab-size: 2; white-space: pre; overflow: auto; }
-  /* What is wrong with the program, each a button that goes to the place. */
+          font: 14px/1.5 ui-monospace, monospace; }
+  .CodeMirror { flex: 1; min-height: 0; height: auto; background: #0d0d18; color: #e8e8f0;
+                font: 14px/1.5 ui-monospace, monospace; }
+  .CodeMirror-gutters { background: #0d0d18; border-right: 1px solid #fff1; }
+  .CodeMirror-linenumber { color: #5c5c74; }
+  .CodeMirror-cursor { border-left: 2px solid #9df2b8; }
+  .CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected { background: #2c3f6b; }
+  .CodeMirror-matchingbracket { color: #fff !important; background: #2f6b46; }
+  .CodeMirror-nonmatchingbracket { color: #fff !important; background: #8a2a36; }
+  /* The colors of a program: its words, names, numbers and comments. */
+  .cm-s-default .cm-keyword { color: #c79bff; }
+  .cm-s-default .cm-variable { color: #e8e8f0; }
+  .cm-s-default .cm-variable-2 { color: #ffb86b; }
+  .cm-s-default .cm-atom { color: #7fd8ff; }
+  .cm-s-default .cm-number { color: #f2d06b; }
+  .cm-s-default .cm-string, .cm-s-default .cm-string-2 { color: #9df2b8; }
+  .cm-s-default .cm-comment { color: #7d8597; font-style: italic; }
+  .cm-s-default .cm-bracket { color: #8f96ad; }
+  .cm-s-default .cm-meta { color: #7fd8ff; }
+  .cm-s-default .cm-error { color: #ff8a8a; }
+  /* What is wrong, underlined where it is and marked beside its line. */
+  .problem { text-decoration: underline wavy #ff6b6b; text-decoration-skip-ink: none; background: #ff6b6b22; }
+  .problems-gutter { width: 12px; }
+  .problem-mark { width: 8px; height: 8px; margin: 6px 0 0 2px; border-radius: 50%; background: #ff6b6b; }
+  /* All of it, each a button that goes to the place. */
   #problems { margin: 0; padding: 0; list-style: none; max-height: 30%; overflow-y: auto; border-top: 1px solid #fff2; }
   #problems:empty { display: none; }
   #problems button { display: block; width: 100%; padding: 6px 10px; border: 0; border-bottom: 1px solid #fff1;
@@ -82,17 +108,23 @@
     (draw ball *x* *y*)
     (wait 1)))
 </script>
+<!-- The editor: see vendor/codemirror/README.md. -->
+<script src="vendor/codemirror/codemirror.js"></script>
+<script src="vendor/codemirror/commonlisp.js"></script>
+<script src="vendor/codemirror/matchbrackets.js"></script>
+<script src="vendor/codemirror/closebrackets.js"></script>
+<script src="vendor/codemirror/comment.js"></script>
 <script type="module">
   import { loadClysm } from './host/web/clysm.mjs';
-  const text = document.getElementById('text');
   const status = document.getElementById('status');
   const problemList = document.getElementById('problems');
   const run = document.getElementById('run');
   const download = document.getElementById('download');
   const canvas = document.getElementById('lumen');
-  let output = '';   // what Lisp printed, which holds the reason if it stops
-  let rom = null;    // the bytes of the last program that compiled
-  let stale = false; // whether the text has changed since
+  let output = '';     // what Lisp printed, which holds the reason if it stops
+  let rom = null;      // the bytes of the last program that was run
+  let ready = false;   // whether the compiler is there yet
+  let marks = [];      // what is underlined in the text
 
   // The program is kept from one visit to the next.
   function stored(key) {
@@ -101,75 +133,128 @@
   function keep(key, value) {
     try { localStorage.setItem(key, value); } catch { /* It is only not kept. */ }
   }
-  text.value = stored('xo-lisp.text') ?? document.getElementById('starter').textContent;
-  text.addEventListener('input', () => {
-    keep('xo-lisp.text', text.value);
-    if (rom && !stale) {
-      stale = true;
-      status.textContent = 'Changed since it was compiled.';
-    }
+  const area = document.getElementById('text');
+  area.value = stored('xo-lisp.text') ?? document.getElementById('starter').textContent;
+  const editor = globalThis.CodeMirror.fromTextArea(area, {
+    mode: 'commonlisp',
+    lineNumbers: true,
+    gutters: ['CodeMirror-linenumbers', 'problems-gutter'],
+    indentUnit: 2,
+    tabSize: 8,
+    indentWithTabs: false,
+    matchBrackets: true,
+    // A quote begins a quoted form in Lisp, and has no partner.
+    autoCloseBrackets: { pairs: '()""', explode: '' },
+    extraKeys: {
+      'Ctrl-Enter': () => { if (ready) compileAndRun(); },
+      'Cmd-Enter': () => { if (ready) compileAndRun(); },
+      // Tab puts the line where Lisp has it, or the lines selected.
+      Tab: (cm) => cm.execCommand('indentAuto'),
+      'Ctrl-/': 'toggleComment',
+      'Cmd-/': 'toggleComment',
+      // Out of the editor, for whoever has only the keys: Tab is taken.
+      Esc: () => run.focus(),
+    },
   });
+  editor.getInputField().setAttribute('aria-label', 'The program, in XO-Lisp');
   // What is typed is the program's, and not the game's: the emulator
   // listens on the window.
-  for (const type of ['keydown', 'keyup']) {
-    text.addEventListener(type, (event) => {
-      if (type === 'keydown' && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        if (!run.disabled) compileAndRun();
-      }
-      event.stopPropagation();
-    });
+  for (const type of ['keydown', 'keyup', 'keypress']) {
+    editor.getWrapperElement().addEventListener(type, (event) => event.stopPropagation());
   }
 
-  // Where in the text a line, counted from 1, and a column, counted from 0
-  // in characters, are. A character that takes two places in a JavaScript
-  // string is one column.
-  function offsetOf(line, column) {
-    let at = 0;
-    for (let n = 1; n < line; n++) {
-      const end = text.value.indexOf('\n', at);
-      if (end < 0) return text.value.length;
-      at = end + 1;
+  // Where in a line the column, counted in characters, is: a character
+  // that takes two places in a JavaScript string is one column.
+  function position(line, column) {
+    const written = editor.getLine(line - 1);
+    if (written === undefined) return { line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length };
+    let ch = 0;
+    for (let n = 0; n < column && ch < written.length; n++) {
+      ch += written.codePointAt(ch) > 0xffff ? 2 : 1;
     }
-    for (let n = 0; n < column && at < text.value.length; n++) {
-      at += text.value.codePointAt(at) > 0xffff ? 2 : 1;
-    }
-    return at;
+    return { line: line - 1, ch };
   }
-  function goTo([, , line, column, endLine, endColumn]) {
-    text.focus();
-    if (line === null || line === undefined) return;
-    text.setSelectionRange(offsetOf(line, column), offsetOf(endLine, endColumn));
+  function placed(problem) {
+    return problem[2] !== null && problem[2] !== undefined;
+  }
+  function span([, , line, column, endLine, endColumn]) {
+    return [position(line, column), position(endLine, endColumn)];
+  }
+  function goTo(problem) {
+    editor.focus();
+    if (!placed(problem)) return;
+    const [from, to] = span(problem);
+    editor.setSelection(from, to);
+    editor.scrollIntoView({ from, to }, 60);
   }
   function showProblems(problems) {
+    for (const mark of marks) mark.clear();
+    marks = [];
+    editor.clearGutter('problems-gutter');
+    for (const problem of problems) {
+      if (!placed(problem)) continue;
+      const [from, to] = span(problem);
+      // A problem that is a whole definition of many lines is marked at
+      // its first line: all of it underlined says less.
+      const end = to.line > from.line + 3 ? { line: from.line, ch: editor.getLine(from.line).length } : to;
+      marks.push(editor.markText(from, end, { className: 'problem', title: problem[0] }));
+      const dot = document.createElement('div');
+      dot.className = 'problem-mark';
+      dot.title = problem[0];
+      editor.setGutterMarker(from.line, 'problems-gutter', dot);
+    }
     problemList.replaceChildren(...problems.map((problem) => {
       const [message, definition, line, column] = problem;
       const item = document.createElement('li');
       const button = document.createElement('button');
       const place = document.createElement('b');
-      place.textContent = line ? `${line}:${column + 1}` : '—';
+      place.textContent = placed(problem) ? `${line}:${column + 1}` : '—';
       button.type = 'button';
       button.append(place, ` ${definition ? `In ${definition}: ` : ''}${message}`);
       button.onclick = () => goTo(problem);
       item.append(button);
       return item;
     }));
+    // The editor has more or less room now.
+    editor.refresh();
+  }
+  function count(problems) {
+    return problems.length === 1 ? '1 problem.' : `${problems.length} problems.`;
   }
 
-  function compileAndRun() {
+  // The program is checked a moment after it stops changing, and what is
+  // wrong is marked; only the button runs it.
+  function check() {
     const began = performance.now();
-    const [found, bytes] = globalThis.xoLispCheck(text.value);
+    const [found, bytes] = globalThis.xoLispCheck(editor.getValue());
     const problems = found ?? [];
     showProblems(problems);
+    return { problems, bytes, took: Math.max(1, Math.round(performance.now() - began)) };
+  }
+  let waiting = null;
+  editor.on('change', () => {
+    keep('xo-lisp.text', editor.getValue());
+    if (!ready) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(() => {
+      const { problems, bytes, took } = check();
+      status.textContent = bytes
+        ? `No problems: ${bytes.length} bytes, in ${took} ms.${rom ? ' Run it to see the change.' : ''}`
+        : count(problems);
+    }, 400);
+  });
+
+  function compileAndRun() {
+    clearTimeout(waiting);
+    const { problems, bytes, took } = check();
     if (!bytes) {
-      status.textContent = problems.length === 1 ? '1 problem.' : `${problems.length} problems.`;
+      status.textContent = count(problems);
       if (problems.length) goTo(problems[0]);
       return;
     }
     rom = Uint8Array.from(bytes);
-    stale = false;
     download.disabled = false;
-    status.textContent = `${rom.length} bytes, in ${Math.max(1, Math.round(performance.now() - began))} ms.`;
+    status.textContent = `Running: ${rom.length} bytes, in ${took} ms.`;
     // The platform comes after the load, as it starts the program again.
     if (!globalThis.chip8Load(rom, 'program')) {
       status.textContent = 'It compiled, and the machine would not take it.';
@@ -217,8 +302,10 @@
         }
       }, 150));
     }
-    status.textContent = 'Ready.';
+    ready = true;
     run.disabled = false;
+    const { problems, bytes } = check();
+    status.textContent = bytes ? 'Ready.' : count(problems);
   } catch (error) {
     status.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
     throw error;
