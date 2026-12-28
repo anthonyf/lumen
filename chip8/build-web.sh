@@ -20,9 +20,15 @@ export XDG_CACHE_HOME="$PWD/build/cache/chip8"
 command -v flock > /dev/null 2>&1 || export CLYSM_SLOTS_HELD=compile
 "$CLYSM/bin/clysm" build --asd "$PWD/lumen.asd" --asd "$PWD/chip8/chip8.asd" \
   --system chip8/web --shake --eval '(chip8/web:main)' -o "$out/chip8.wasm"
+# The same with the XO-Lisp compiler, for the page that has a program
+# written in it. It is a module of its own, so that a page that only plays
+# has no compiler to fetch.
+"$CLYSM/bin/clysm" build --asd "$PWD/lumen.asd" --asd "$PWD/chip8/chip8.asd" \
+  --system chip8/web-editor --shake --eval '(chip8/web-editor:main)' \
+  -o "$out/editor.wasm"
 cp "$CLYSM/host/common.mjs" "$CLYSM/host/jsffi.mjs" "$out/host/"
 cp "$CLYSM/host/web/clysm.mjs" "$out/host/web/"
-cp chip8/web/index.html chip8/web/play.html "$out/"
+cp chip8/web/index.html chip8/web/play.html chip8/web/edit.html "$out/"
 mkdir -p "$out/shots"
 cp chip8/web/shots/*.png "$out/shots/"
 cp chip8/roms/*.ch8 "$out/roms/"

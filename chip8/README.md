@@ -40,8 +40,8 @@ without it, the program runs at a speed that suits the platform.
 
 ## In a browser
 
-`tools/build-web.sh` builds this too, into `build/web/chip8/`. There are two
-pages, both in `web/`:
+`tools/build-web.sh` builds this too, into `build/web/chip8/`. There are
+three pages, all in `web/`:
 
 - `index.html` is the gallery: a picture of each program and of each test
   ROM, to choose one from. It can also open a ROM file of your own, which
@@ -50,6 +50,11 @@ pages, both in `web/`:
   show and hide the keypad and the debugger, and its settings are the machine
   and the speed. A game starts with only the game; a test ROM or a file of
   your own starts with the debugger.
+- `edit.html` has a program in XO-Lisp on the left and the emulator on the
+  right. The compiler is in the page, in `editor.wasm` with the emulator:
+  the button compiles the program and runs it, or lists what is wrong and
+  goes to where each problem is. Another downloads the ROM. The program
+  stays in your browser.
 
 The gallery's pictures are in `web/shots/`. `sbcl --script tools/shots.lisp`
 makes them again, by running each program for ten seconds with no window.
