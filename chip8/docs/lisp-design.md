@@ -347,6 +347,24 @@ program's that is spelled as one of them, in a package that shadows the
 word, is taken, and is not what is meant where the type is written in
 one of those ways.
 
+The compiler has words of its own, whose names begin with `%`: `%field`,
+`%first`, `%set-car` and the like, which are what the words of the
+language become. Some do less than the word that becomes them: `car`
+gives NIL for an empty list, where `%first` reads whatever is there. A
+program can't write them: one that does is refused, whether it writes
+the word itself or a macro of its own writes it. The compiler's are the
+symbols it wrote, in its own package, and a program's `%first` is
+another symbol of the same name: so a program may call a function or a
+variable of its own by such a name, as it may any other.
+
+That is as far as it is closed. The compiler's own symbol is still
+taken from a program that goes and gets it: written with the compiler's
+package named, as `xo-lisp::%first`, or found by a macro of the
+program's, whose body is Common Lisp and can ask for any symbol by name.
+That is reaching into the compiler, and not writing in the language.
+`asm` names the compiler's routines by their labels, which also begin
+with `%`, and is not closed either: it is the way past everything.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program
@@ -963,7 +981,8 @@ written like any other.
 
 A parameter with no declaration is borrowed to be read, and a function that
 tries to change one is refused. A call that passes a value to a `mutable`
-parameter is refused while anything else has the value borrowed.
+parameter is refused while anything else has the value borrowed, unless
+the function does no more than put numbers in it.
 
 Nothing is written at the call, as it is for `move`. After a `move` the
 variable is dead, and whoever reads on has to know it. After a borrow that
@@ -2518,6 +2537,23 @@ These were settled in the building, and none has been agreed:
   value then borrows from the arguments of the call.
 - **A borrow lasts as long as the variable that holds it is in scope**, not
   until its last use.
+- **Putting a number where a number was is no change that a borrow
+  forbids.** A field that is a number, the first of a cell of a list of
+  numbers and an element of an array can be given a new value while
+  something else borrows from the same list or structure: nothing is
+  freed, so what was borrowed points at what is still there. So the
+  structures of a list can be changed while the list is gone along:
+
+  ```lisp
+  (dolist (bug *bugs*) (incf (bug-x bug)))
+  ```
+
+  A function that takes one as `mutable` can be called there too, if it
+  does no more than that, itself or in what it gives it on to: which is
+  known once every function has been looked at, so it is then that the
+  call is refused if the function frees or cuts something. Anything
+  that frees is still refused while something borrows: giving a new
+  list to a field that holds one, cutting a list short, popping it.
 - **A function that may change a global variable can't be called while
   something borrows from that variable.** What each function gives a new
   value, changes, pops or moves among the global variables is noted, with

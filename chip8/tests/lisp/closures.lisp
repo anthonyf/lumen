@@ -707,7 +707,7 @@
    xo-lisp:malformed-form top "outside the LAMBDA")
   ("what makes a closure, written in a program"
    (%captured 3)
-   xo-lisp:malformed-form nil "the compiler's own"))
+   xo-lisp:unknown-function nil "the compiler's own"))
 
 ;;; The other way round is the same mistake: the closure has copied the
 ;;; number, and would not see a value the variable is given afterwards.
@@ -756,4 +756,4 @@
       (declare (type (function () (unsigned-byte 8)) f))
       (%closure-number f))
     (defun main () (which nil)))
-   xo-lisp:malformed-form nil "the compiler's own"))
+   xo-lisp:unknown-function nil "the compiler's own"))

@@ -1411,7 +1411,18 @@
       (let ((xs (list 0 1)))
         (k xs :a (pop xs)))))
    xo-lisp:borrow-conflict xs)
-  ("a list changed in a function put in place, while a variable borrows from it"
+  ("a list cut short in a function put in place, while a variable borrows from it"
+   ((defun one () 1)
+    (declaim (inline k))
+    (defun k (l &key (a 0)) (declare (mutable l)) (setf (cdr l) nil) (+ a (car l)))
+    (defun main ()
+      (let ((xs (list 0 1)))
+        (let ((r (rest xs)))
+          (+ (k xs :a (one)) (car r))))))
+   xo-lisp:borrow-conflict xs))
+
+(define-run-tests
+  ("a number put in a list in a function put in place, while a variable borrows from it"
    ((defun one () 1)
     (declaim (inline k))
     (defun k (l &key (a 0)) (declare (mutable l)) (setf (car l) a) (car l))
@@ -1419,7 +1430,7 @@
       (let ((xs (list 0 1)))
         (let ((r (rest xs)))
           (+ (k xs :a (one)) (car r))))))
-   xo-lisp:borrow-conflict xs))
+   2))
 
 ;;; What gives an empty list is nothing borrowed, through the compiler's
 ;;; variable as without it.
@@ -1588,7 +1599,7 @@
    xo-lisp:type-mismatch nil "This is (list")
   ("what the compiler writes for a parameter left out can't be written"
    (%left-out 1 2 3)
-   xo-lisp:malformed-form nil "the compiler's own"))
+   xo-lisp:unknown-function nil "the compiler's own"))
 
 ;;; --- A global variable can't be bound ---------------------------------------
 
