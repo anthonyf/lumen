@@ -96,6 +96,14 @@ nothing. Slow: run when wanted, not with the tests."
   :pathname "src/"
   :components ((:file "web")))
 
+(asdf:defsystem "chip8/web-editor"
+  :license "MIT"
+  :description "The emulator in a browser page that compiles XO-Lisp too.
+Build with chip8/build-web.sh."
+  :depends-on ("chip8/web" "chip8/lisp")
+  :pathname "src/"
+  :components ((:file "web-editor")))
+
 (asdf:defsystem "chip8/tests"
   :license "MIT"
   :description "Runs the test ROMs without a window and checks the screen."
