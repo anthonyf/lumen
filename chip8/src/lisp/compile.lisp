@@ -25,8 +25,8 @@ signalled.")
           (push condition *refusals*)
           ;; Too much put in place is counted over the whole program, and
           ;; the rest of the program is not looked at: it would be
-          ;; refused for the same.
-          (when (too-much-expanded-p) (throw 'stop-compiling nil))
+          ;; refused for the same. So with what is too deep to follow.
+          (when (or (too-much-expanded-p) *gave-up*) (throw 'stop-compiling nil))
           nil))
       (funcall function)))
 
@@ -282,13 +282,15 @@ form of the program is not run as Common Lisp, which could do anything."
 (defun convert-reachable (fn &optional (seen (list nil)))
   "Convert FN and every function it might call."
   (unless (member fn (rest seen))
+    (check-chain (fn-name fn))
     (push fn (rest seen))
     (unless (fn-converted-p fn)
       (convert-function fn))
     ;; One that was refused has no body.
     (when (fn-body fn)
-      (dolist (callee (raw-calls (fn-body fn)))
-        (convert-reachable callee seen)))))
+      (let ((*chain* (1+ *chain*)))
+        (dolist (callee (raw-calls (fn-body fn)))
+          (convert-reachable callee seen))))))
 
 (defun finish-function-values (seen)
   "Convert the functions that are kept as values, which nothing may call by
@@ -490,6 +492,7 @@ goes, and NIL comes back if there is no MAIN yet."
         (*global-inits* '())
         (*code* '())
         (*used* '())
+        (*gave-up* nil)
         (*definition* nil))
     (unless (guarded (check-written forms main) t)
       (return-from compile-program nil))
