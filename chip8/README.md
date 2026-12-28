@@ -67,6 +67,10 @@ In an editor, with `(asdf:load-system "chip8/lisp")` done, compiling
 `snake.lisp` or one definition in it checks the program, and what is refused
 is reported at the form that is wrong. Loading the file writes the ROM.
 
+`(xo-lisp:check-text "...")` compiles a program that is a string, as an
+editor holds it, and gives back what is wrong with it: each problem with
+its message and the lines and columns it is at.
+
 The compiler is written to run in Clysm as well as in SBCL, so that a page
 can compile a program itself. `chip8/tools/check-clysm.sh` compiles it with
 Clysm and checks that it makes the same ROMs of the examples there.
