@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>XO-Lisp on lumen</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08080f; color: #e8e8f0; font: 15px system-ui, sans-serif; }
+  /* The program on the left and the machine on the right; one above the
+     other where the page is narrow. */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: 100dvh; }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55dvh 45dvh; } }
+  section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #writing { border-right: 1px solid #fff2; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid #fff2; }
+  .bar button, .bar a { font: inherit; padding: 6px 12px; border-radius: 6px; color: #fff; background: #000c;
+                        border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
+  .bar button:disabled { color: #fff6; cursor: default; }
+  .bar button[aria-pressed="true"] { background: #fff; color: #000; }
+  .bar button:focus-visible, .bar a:focus-visible, textarea:focus-visible, canvas:focus-visible,
+  #problems button:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
+  #run { background: #1d6b3a; border-color: #9df2b8; }
+  #status { flex: 1; min-width: 12ch; color: #b8b8c8; font: 13px/1.4 ui-monospace, monospace; }
+  #text { flex: 1; min-height: 0; resize: none; border: 0; padding: 10px; background: #0d0d18; color: #e8e8f0;
+          font: 14px/1.5 ui-monospace, monospace; tab-size: 2; white-space: pre; overflow: auto; }
+  /* What is wrong with the program, each a button that goes to the place. */
+  #problems { margin: 0; padding: 0; list-style: none; max-height: 30%; overflow-y: auto; border-top: 1px solid #fff2; }
+  #problems:empty { display: none; }
+  #problems button { display: block; width: 100%; padding: 6px 10px; border: 0; border-bottom: 1px solid #fff1;
+                     text-align: left; background: #2a1014; color: #ffd9d9; cursor: pointer;
+                     font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+  #problems b { color: #ff9d9d; }
+  canvas { display: block; flex: 1; min-height: 0; width: 100%; touch-action: none; }
+  canvas:focus { outline: none; }
+</style>
+<main>
+  <section id="writing" aria-label="The program">
+    <div class="bar">
+      <button id="run" type="button" disabled title="Ctrl+Enter, or ⌘ Enter">Compile and run</button>
+      <button id="download" type="button" disabled>Download ROM</button>
+      <span id="status" role="status">Loading…</span>
+    </div>
+    <textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+              aria-label="The program, in XO-Lisp"></textarea>
+    <ol id="problems" aria-label="What is wrong with the program"></ol>
+  </section>
+  <section aria-label="The machine">
+    <div class="bar">
+      <button id="keypad" type="button" aria-pressed="false">Keypad</button>
+      <button id="debugger" type="button" aria-pressed="false">Debug</button>
+      <span style="flex: 1"></span>
+      <a href="./">Gallery</a>
+    </div>
+    <canvas id="lumen" tabindex="0" aria-label="The emulator: the program's screen, and its keys"></canvas>
+  </section>
+</main>
+<!-- What the page starts with, the first time. -->
+<script id="starter" type="text/plain">;;;; A program in XO-Lisp. Compile and run it with the button above, or
+;;;; with Ctrl+Enter, and then move the ball with W, A, S and D or the
+;;;; arrows. Change it and run it again.
+
+(defsprite ball
+  ".##....."
+  "####...."
+  "####...."
+  ".##.....")
+
+(defvar *x* 30)
+(defvar *y* 14)
+
+(defun move-ball ()
+  (cond ((key-down-p 5) (when (> *y* 0) (decf *y*)))
+        ((key-down-p 8) (when (< *y* 28) (incf *y*)))
+        ((key-down-p 7) (when (> *x* 0) (decf *x*)))
+        ((key-down-p 9) (when (< *x* 60) (incf *x*)))))
+
+(defun main ()
+  (draw ball *x* *y*)
+  (loop
+    ;; Drawing it again where it is takes it off.
+    (draw ball *x* *y*)
+    (move-ball)
+    (draw ball *x* *y*)
+    (wait 1)))
+</script>
+<script type="module">
+  import { loadClysm } from './host/web/clysm.mjs';
+  const text = document.getElementById('text');
+  const status = document.getElementById('status');
+  const problemList = document.getElementById('problems');
+  const run = document.getElementById('run');
+  const download = document.getElementById('download');
+  const canvas = document.getElementById('lumen');
+  let output = '';   // what Lisp printed, which holds the reason if it stops
+  let rom = null;    // the bytes of the last program that compiled
+  let stale = false; // whether the text has changed since
+
+  // The program is kept from one visit to the next.
+  function stored(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function keep(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* It is only not kept. */ }
+  }
+  text.value = stored('xo-lisp.text') ?? document.getElementById('starter').textContent;
+  text.addEventListener('input', () => {
+    keep('xo-lisp.text', text.value);
+    if (rom && !stale) {
+      stale = true;
+      status.textContent = 'Changed since it was compiled.';
+    }
+  });
+  // What is typed is the program's, and not the game's: the emulator
+  // listens on the window.
+  for (const type of ['keydown', 'keyup']) {
+    text.addEventListener(type, (event) => {
+      if (type === 'keydown' && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        if (!run.disabled) compileAndRun();
+      }
+      event.stopPropagation();
+    });
+  }
+
+  // Where in the text a line, counted from 1, and a column, counted from 0
+  // in characters, are. A character that takes two places in a JavaScript
+  // string is one column.
+  function offsetOf(line, column) {
+    let at = 0;
+    for (let n = 1; n < line; n++) {
+      const end = text.value.indexOf('\n', at);
+      if (end < 0) return text.value.length;
+      at = end + 1;
+    }
+    for (let n = 0; n < column && at < text.value.length; n++) {
+      at += text.value.codePointAt(at) > 0xffff ? 2 : 1;
+    }
+    return at;
+  }
+  function goTo([, , line, column, endLine, endColumn]) {
+    text.focus();
+    if (line === null || line === undefined) return;
+    text.setSelectionRange(offsetOf(line, column), offsetOf(endLine, endColumn));
+  }
+  function showProblems(problems) {
+    problemList.replaceChildren(...problems.map((problem) => {
+      const [message, definition, line, column] = problem;
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      const place = document.createElement('b');
+      place.textContent = line ? `${line}:${column + 1}` : '—';
+      button.type = 'button';
+      button.append(place, ` ${definition ? `In ${definition}: ` : ''}${message}`);
+      button.onclick = () => goTo(problem);
+      item.append(button);
+      return item;
+    }));
+  }
+
+  function compileAndRun() {
+    const began = performance.now();
+    const [found, bytes] = globalThis.xoLispCheck(text.value);
+    const problems = found ?? [];
+    showProblems(problems);
+    if (!bytes) {
+      status.textContent = problems.length === 1 ? '1 problem.' : `${problems.length} problems.`;
+      if (problems.length) goTo(problems[0]);
+      return;
+    }
+    rom = Uint8Array.from(bytes);
+    stale = false;
+    download.disabled = false;
+    status.textContent = `${rom.length} bytes, in ${Math.max(1, Math.round(performance.now() - began))} ms.`;
+    // The platform comes after the load, as it starts the program again.
+    if (!globalThis.chip8Load(rom, 'program')) {
+      status.textContent = 'It compiled, and the machine would not take it.';
+      return;
+    }
+    globalThis.chip8Platform('xo-chip');
+    // The keys are the game's now.
+    canvas.focus();
+  }
+  run.onclick = compileAndRun;
+  download.onclick = () => {
+    if (!rom) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([rom], { type: 'application/octet-stream' }));
+    link.download = 'program.ch8';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
+  try {
+    const response = await fetch('editor.wasm');
+    if (!response.ok) throw new Error(`editor.wasm: HTTP ${response.status}`);
+    await loadClysm(await response.arrayBuffer(), (printed) => { output += printed; });
+    globalThis.chip8Platform('xo-chip');
+    // The keypad is there where there is a screen to touch and nothing to
+    // hover with; the debugger is asked for.
+    function show(name, on) {
+      globalThis.chip8Show(name, on);
+      document.getElementById(name).setAttribute('aria-pressed', String(on));
+    }
+    show('keypad', matchMedia('(hover: none)').matches);
+    show('debugger', false);
+    for (const name of ['keypad', 'debugger']) {
+      document.getElementById(name).onclick = (event) => {
+        show(name, !globalThis.chip8Shown(name));
+        // A click leaves the keys to the game.
+        if (event.detail) canvas.focus();
+      };
+    }
+    // The L and K keys show and hide them too, in the emulator itself.
+    for (const type of ['keydown', 'keyup']) {
+      addEventListener(type, () => setTimeout(() => {
+        for (const name of ['keypad', 'debugger']) {
+          document.getElementById(name).setAttribute('aria-pressed', String(Boolean(globalThis.chip8Shown(name))));
+        }
+      }, 150));
+    }
+    status.textContent = 'Ready.';
+    run.disabled = false;
+  } catch (error) {
+    status.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
+    throw error;
+  }
+</script>
+</html>
