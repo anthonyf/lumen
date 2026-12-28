@@ -33,6 +33,9 @@ cp chip8/web/index.html chip8/web/play.html chip8/web/edit.html "$out/"
 mkdir -p "$out/vendor/codemirror"
 cp chip8/web/vendor/codemirror/*.js chip8/web/vendor/codemirror/*.css \
    chip8/web/vendor/codemirror/LICENSE "$out/vendor/codemirror/"
+# The example programs, for the page to show as they are written.
+mkdir -p "$out/examples"
+cp chip8/examples/*.lisp "$out/examples/"
 mkdir -p "$out/shots"
 cp chip8/web/shots/*.png "$out/shots/"
 cp chip8/roms/*.ch8 "$out/roms/"
