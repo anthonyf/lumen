@@ -310,8 +310,8 @@ other refusal is the compiler's mistake."
     ((or xo-lisp:borrow-conflict xo-lisp:borrow-outlives
          xo-lisp:used-after-move xo-lisp:move-missing)
       () :refused)
-    ;; It read or wrote the first of an empty list, as a number: right, if
-    ;; that is an error in Common Lisp.
+    ;; It read or wrote the first of an empty list, as a number, or a
+    ;; field of NIL: right, if that is an error in Common Lisp.
     ((or xo-lisp/tests::nothing-there xo-lisp/tests::nil-as-number
          xo-lisp/tests::no-structure)
      () :stopped)
@@ -332,8 +332,8 @@ and each has to give what it gives as Common Lisp."
               (if (eq :unknown (expected (subst rounds 'rounds forms)))
                   :ran
                   (values :broke (format nil "Going round ~D time~:P it stopped at the ~
-                                              first of an empty list, and as Common ~
-                                              Lisp it does not."
+                                              first of an empty list or at NIL, and ~
+                                              as Common Lisp it does not."
                                          rounds))))))
         (let ((expected-once (and (numberp thrice) (expected (subst 1 'rounds forms))))
               (expected-thrice (and (numberp thrice) (expected (subst 3 'rounds forms)))))

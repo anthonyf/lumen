@@ -94,6 +94,12 @@ itself only where that is a jump. What is left:
   and wrote the machine's address 0. It stops the program now, as it
   signals an error in Common Lisp. Left: leaving the check out where
   the structure is known not to be NIL.
+- **NIL in a field that is a structure.** A field whose type is a
+  structure takes NIL, from `(make-o)` with no value for it or from
+  `(setf (o-in x) nil)`, where Common Lisp signals an error: its type
+  does not hold NIL. A test of the field then gives an answer where
+  Common Lisp gives none. `(or null s)` is refused as the type of a
+  field, so there is no way yet to say that NIL is meant.
 - **A number that passes the end of its type. Done.** A sum, a
   difference, a product or a shift up that its type does not hold stops
   the program, as an index outside its array does. A wrap that is meant
