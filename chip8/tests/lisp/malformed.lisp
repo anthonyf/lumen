@@ -145,6 +145,36 @@ as malformed, in words that have SAYS in them."
     (values (and message (search "deeper than the compiler follows" message))
             (format nil "It says ~S." message))))
 
+(define-test "a mistake beside a list of twenty-six thousand is still said as what it is"
+  ;; What is said of it shows the form as it was written, and that was
+  ;; worked out by going down the list, to the end of the stack.
+  (flet ((said (forms)
+           (let ((condition (nth-value 1 (ignore-errors (xo-lisp:compile-program forms)))))
+             (and (typep condition 'xo-lisp:xo-lisp-error)
+                  (xo-lisp:refusal-message condition)))))
+    (let* ((main (intern "MAIN" '#:xo-lisp-user))
+           (nosuch (intern "NOSUCH" '#:xo-lisp-user))
+           (ones (make-list 26000 :initial-element 1))
+           (quoted (said `((defun ,main () (,nosuch ',ones)))))
+           (given (said `((defun ,main () (,nosuch ,@ones))))))
+      (values (and quoted (search "There is no function NOSUCH" quoted)
+                   given (search "There is no function NOSUCH" given))
+              (format nil "It says ~S, and ~S." quoted given)))))
+
+(define-test "what is shown of a form is the form, where the compiler wrote nothing into it"
+  ;; Shared and circular parts, and a list that ends in something.
+  (let* ((shared (list 1 2))
+         (form (list* 'a shared shared 'b))
+         (round (list 1 2 3)))
+    (setf (cdr (last round)) round)
+    (values (and (eq form (xo-lisp::as-written form))
+                 (eq round (xo-lisp::as-written round))
+                 (equal '(1 (2 . 3) . 4) (xo-lisp::as-written '(1 (2 . 3) . 4)))
+                 (let ((held (list xo-lisp::*held* 'type '(x y))))
+                   (equal '(f (x y) 2)
+                          (xo-lisp::as-written (list 'f held 2)))))
+            "A form is not shown as it was written.")))
+
 (define-test "every word of the compiler's own is one a program is seen not to write"
   ;; A word added to the compiler has to be added to the tests below.
   (let ((tried '("%FIELD" "%SET-FIELD" "%MAKE-STRUCT" "%FIRST" "%POP" "%SET-CAR"
