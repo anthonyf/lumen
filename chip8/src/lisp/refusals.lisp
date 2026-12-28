@@ -220,3 +220,24 @@ apart is watched: what goes wrong in BODY is BODY's own."
                       (lambda () ,@body))
         (xo-lisp-error (condition) (error condition))
         (error () (refuse-parts ,whole))))))
+
+;;; --- Chains of calls ----------------------------------------------------
+
+(defparameter *longest-chain* 1000
+  "How many functions, each calling the next, the compiler follows. It
+follows a call into what is called by calling itself, where it converts
+what a function comes to and where it checks what is owned: and a chain
+longer than this is refused by the count, before the stack it would take
+is wanted.")
+
+(defvar *chain* 0 "How many functions are being followed, one inside another.")
+
+(defun check-chain (name)
+  "Refuse the program if the function named NAME, about to be followed, is
+at the end of a chain of calls that is too long."
+  (when (>= *chain* *longest-chain*)
+    (refuse 'too-many nil
+            "More than ~D functions each call the next, ~A the last of them ~
+             looked at: that is a longer chain of calls than the compiler ~
+             follows."
+            *longest-chain* name)))
