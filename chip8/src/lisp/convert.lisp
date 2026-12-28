@@ -492,6 +492,14 @@ or a size, or puts a function in place."
            (find-symbol (symbol-name name) '#:common-lisp)
          (and (eq status :external) (eq symbol name) symbol))))
 
+(defun lisp-type-p (own)
+  "Whether the symbol OWN, of Common Lisp's, names a type there. Only SBCL
+can be asked that of every name; another Lisp is asked to use it as one,
+which it need not refuse to if it isn't."
+  (or (find-class own nil)
+      #+sbcl (ignore-errors (sb-ext:valid-type-specifier-p own))
+      #-sbcl (ignore-errors (typep 0 own) t)))
+
 (defun lisp-kind (own)
   "What the symbol OWN, of Common Lisp's, is there: for a refusal to say."
   (cond ((constantp own) "constant")
@@ -499,9 +507,7 @@ or a size, or puts a function in place."
         ((macro-function own) "macro")
         ((fboundp own) "function")
         ((boundp own) "variable")
-        ((or (find-class own nil)
-             (ignore-errors (sb-ext:valid-type-specifier-p own)))
-         "type")
+        ((lisp-type-p own) "type")
         (t "name")))
 
 (defun check-variable-name (name form &key global)
@@ -549,8 +555,7 @@ Lisp's."
               "~A is a ~A of Common Lisp's, and can't be defined here. ~
                Call it something else."
               name
-              (if (or (find-class own nil)
-                      (ignore-errors (sb-ext:valid-type-specifier-p own))
+              (if (or (lisp-type-p own)
                       (member own '(mod eql and or not member satisfies values)))
                   "type"
                   (lisp-kind own))))))
