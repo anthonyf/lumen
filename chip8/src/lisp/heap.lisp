@@ -84,8 +84,9 @@
 ;;; division by nought, 4 for a number too big or too small for its type,
 ;;; 5 for the first of an empty list where a number was wanted, or a
 ;;; write to the empty list, 6 for NIL where a number is used, 7 for NIL
-;;; where a field of a structure is read or written. VD:VE is the number that goes with it: how many
-;;; bytes were wanted, the index, or what was to be divided.
+;;; where a field of a structure is read or written. VD:VE is the number
+;;; that goes with it: how many bytes were wanted, the index, or what was
+;;; to be divided.
 ;;; Both are drawn, the reason first, and the machine is left going round
 ;;; at %HALTED with the registers as they are, for whoever looks.
 

@@ -578,9 +578,9 @@ goes on with a number that was not there:
   program stops if there was none.
 - `(car nil)` written out, with no list to be empty, in a variable.
 
-Still wrong, and not of the empty list only: a field read or written
-through NIL where a structure was wanted, as `(s-f (car xs))` of an empty
-list of structures, reads and writes the machine's address 0.
+A field read or written through NIL where a structure was wanted, as
+`(s-f (car xs))` of an empty list of structures, stops the program too:
+see "NIL where a structure is used".
 
 ### Data
 
@@ -1852,6 +1852,11 @@ though Common Lisp leaves before it adds.
 What is only given on is not looked at: put in another variable, given
 to a function, given back, or tested.
 
+It was refused where the program was compiled, until the refusals came
+to turn away programs that were right: a variable that a loop gives what
+it pops and then tests, and the first of a list in a variable that is
+used only where the list was seen not to be empty.
+
 ### NIL where a structure is used
 
 **Decided.** It stops the program, with a 7 for why. The first of an
@@ -1867,11 +1872,6 @@ found is one is read as any other:
 ```lisp
 (if (car xs) (s-f (car xs)) 0)
 ```
-
-It was refused where the program was compiled, until the refusals came
-to turn away programs that were right: a variable that a loop gives what
-it pops and then tests, and the first of a list in a variable that is
-used only where the list was seen not to be empty.
 
 ### Finding out why a program stopped
 
