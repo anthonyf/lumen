@@ -59,13 +59,12 @@
              turns))")
        :main "TEST-MAIN")
     (let ((used (heap-used compiled machine)))
-      ;; The first bug comes on the sixteenth turn, so no game is
-      ;; shorter than that. In 250 turns with nothing shot sixteen bugs
-      ;; come, of six bytes each with the cell of the list, and a shot of
+      ;; The first bug comes on the thirty-second turn, so no game is
+      ;; shorter than that. In 250 turns sixteen bugs come at the most, of six bytes each with the cell of the list, and a shot of
       ;; seven bytes is fired every eight turns and is gone within
       ;; thirty-two: what is freed is used again, or the heap would be
       ;; many times this.
-      (values (and (>= value 96) (<= used 200))
+      (values (and (>= value 192) (<= used 200))
               (format nil "~S turns were played, and ~D bytes of the heap were taken."
                       value used)))))
 

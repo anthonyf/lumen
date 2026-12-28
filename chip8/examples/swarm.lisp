@@ -223,11 +223,11 @@ the rows of the score."
   (draw-score))
 
 (defun hatching ()
-  "How often a bug comes, as what the time is masked with: every sixteen
+  "How often a bug comes, as what the time is masked with: every thirty-two
 turns to begin with, and oftener as the score goes up."
-  (cond ((< *score* 5) 15)
-        ((< *score* 15) 7)
-        (t 3)))
+  (cond ((< *score* 10) 31)
+        ((< *score* 30) 15)
+        (t 7)))
 
 (defun turn ()
   (setq *time* (logand (+ *time* 1) 255))
