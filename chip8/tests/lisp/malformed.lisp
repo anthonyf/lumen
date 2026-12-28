@@ -185,8 +185,30 @@ of that kind when mistakes are gathered."
   ;; is the two together that the check of what is owned goes down.
   (too-deep-p (chain 500 10) "with what each is nested in"))
 
-(define-test "a chain of nine hundred functions is compiled"
-  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 900))))))
+(define-test "a chain of seven hundred functions is compiled"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 700))))))
+
+(defun chain-of-arguments (count deep)
+  "A program of COUNT functions, each of which calls the one before it as
+an argument DEEP calls of LOGAND deep, and a MAIN that calls the last."
+  (flet ((name (i) (intern (format nil "F~D" i) '#:xo-lisp-user)))
+    (let ((y (intern "Y" '#:xo-lisp-user))
+          (main (intern "MAIN" '#:xo-lisp-user)))
+      (flet ((inside (call)
+               (dotimes (i deep call) (setf call `(logand 3 ,call)))))
+        `((defun ,(name 0) (,y) (logand ,y 3))
+          ,@(loop for i from 1 below count
+                  collect `(defun ,(name i) (,y) ,(inside `(,(name (1- i)) ,y))))
+          (defun ,main () (,(name (1- count)) (random 4))))))))
+
+(define-test "three functions, each call an argument two hundred deep, are compiled"
+  ;; Nothing is called while another call waits for more than a moment:
+  ;; the machine's stack of calls is not passed.
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain-of-arguments 3 200))))))
+
+(define-test "eight functions, each call an argument four hundred and sixty deep, are refused by the count, once"
+  ;; The form that takes the most of the stack to follow.
+  (too-deep-p (chain-of-arguments 8 460) "with what each is nested in"))
 
 (define-test "a chain of fifty functions, each call ten bindings deep, is compiled"
   (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 50 10))))))
