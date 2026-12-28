@@ -104,6 +104,23 @@ the field when it is done."
               (format nil "~D pixels are lit in the first plane, and ~D in the second."
                       first second)))))
 
+(define-test "Swarm sounds a note for a shot and a crackle for a bug"
+  (flet ((heard (main name)
+           (let ((*test* name))
+             (multiple-value-bind (value machine)
+                 (run-program (example-with "swarm" main) :main "TEST-MAIN")
+               (declare (ignore value))
+               (list (coerce (chip8:machine-pattern machine) 'list)
+                     (chip8:machine-pitch machine))))))
+    (let ((shot (heard "(defun test-main () (start) (fire) 1)" "Swarm, firing a shot"))
+          (bug (heard "(defun test-main () (start) (sound-bug) 1)" "Swarm, shooting a bug")))
+      (values (and (equal (first shot) '(255 0 255 0 255 0 255 0 255 0 255 0 255 0 255 0))
+                   (= 150 (second shot))
+                   (= 90 (second bug))
+                   (not (equal (first shot) (first bug)))
+                   (notevery #'zerop (first bug)))
+              (format nil "A shot is heard as ~S, and a bug as ~S." shot bug)))))
+
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
 (defun read-bytes (path)

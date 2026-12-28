@@ -52,6 +52,46 @@
   "#......."
   "#.......")
 
+;;; What is heard. The machine plays the first sixteen bytes of each, a bit
+;;; at a time, over and over while it sounds: so the top eight rows are
+;;; the sound, and the rest is not heard.
+
+(defsprite tone                 ; a plain note
+  "########........"
+  "########........"
+  "########........"
+  "########........"
+  "########........"
+  "########........"
+  "########........"
+  "########........"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................")
+
+(defsprite noise                ; a crackle
+  "#.##...#.#..###."
+  "..#.####.#...#.#"
+  "##...#.#..##.#.."
+  "#.#.##...###..#."
+  ".#..#.###..#.##."
+  "###..#...#.#..##"
+  ".#.##.#.###...#."
+  "#...##.#..#.###."
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................"
+  "................")
+
 ;;; The letters of the title, five across and seven down.
 
 (defsprite letter-s
@@ -137,6 +177,27 @@
     (incf *score*)
     (draw-score)))
 
+;;; --- What is heard ------------------------------------------------------
+;;;
+;;; A shot is a short high note, a bug that is shot a crackle, and the end
+;;; of the game a long low note. The higher the pitch, the faster the
+;;; sound is played.
+
+(defun sound-shot ()
+  (asm (ld i tone) (audio))
+  (setf (pitch) 150)
+  (buzz 2))
+
+(defun sound-bug ()
+  (asm (ld i noise) (audio))
+  (setf (pitch) 90)
+  (buzz 6))
+
+(defun sound-end ()
+  (asm (ld i tone) (audio))
+  (setf (pitch) 30)
+  (buzz 40))
+
 (defun apart (a b)
   "How far A is from B."
   (if (> a b) (- a b) (- b a)))
@@ -161,6 +222,7 @@
   "A new shot, from the middle of the ship."
   (let ((shot (make-shot :x (+ *x* 2) :y (+ *y* 2) :way *way*)))
     (draw-shot shot)
+    (sound-shot)
     (push (move shot) *shots*)))
 
 ;;; --- The bugs -----------------------------------------------------------
@@ -229,7 +291,7 @@ screen. True if there was one."
             (cond ((not (fly shot)))
                   ((swat (shot-x shot) (shot-y shot))
                    (count-bug)
-                   (buzz 2))
+                   (sound-bug))
                   (t (draw-shot shot)
                      (push (move shot) kept)))))
     (setq *shots* (move kept))))
@@ -293,8 +355,8 @@ turns to begin with, and oftener as the score goes up."
           (turn)
           (wait 2))
     ;; What it came to stays on the screen, with the score beside it.
-    (buzz 20)
-    (wait 30)
+    (sound-end)
+    (wait 40)
     (wait-for-key)))
 
 (build-rom "swarm.ch8")
