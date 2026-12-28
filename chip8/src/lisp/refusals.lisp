@@ -221,23 +221,54 @@ apart is watched: what goes wrong in BODY is BODY's own."
         (xo-lisp-error (condition) (error condition))
         (error () (refuse-parts ,whole))))))
 
-;;; --- Chains of calls ----------------------------------------------------
+;;; --- What is too deep to follow ----------------------------------------
+;;;
+;;; The compiler follows a call into what is called by calling itself, in
+;;; two places: where it converts what a function comes to, and where it
+;;; checks what is owned, which looks at a function where it is first
+;;; reached and so can't take them in another order. Each counts how deep
+;;; it is, and past its limit the program is refused by the count, before
+;;; the stack it would take is wanted. The rest of the program is not
+;;; looked at then: it would be refused for the same, over and over.
 
 (defparameter *longest-chain* 1000
-  "How many functions, each calling the next, the compiler follows. It
-follows a call into what is called by calling itself, where it converts
-what a function comes to and where it checks what is owned: and a chain
-longer than this is refused by the count, before the stack it would take
-is wanted.")
+  "How many functions, each calling the next, are converted one inside
+another.")
 
-(defvar *chain* 0 "How many functions are being followed, one inside another.")
+(defvar *chain* 0 "How many functions are being converted, one inside another.")
+
+(defparameter *deepest-followed* 4000
+  "How deep the check of what is owned goes: one for each form inside
+another, and three more for each function inside another, which takes
+that much more of the stack.")
+
+(defvar *followed* 0 "How deep the check of what is owned is.")
+
+(defvar *gave-up* nil
+  "True once a program is refused for being too deep to follow, while it
+is compiled.")
+
+(defun give-up (control &rest arguments)
+  "Refuse the program as too deep to follow, and have no more of it looked
+at."
+  (setf *gave-up* t)
+  (apply #'refuse 'too-many nil control arguments))
 
 (defun check-chain (name)
-  "Refuse the program if the function named NAME, about to be followed, is
-at the end of a chain of calls that is too long."
-  (when (>= *chain* *longest-chain*)
-    (refuse 'too-many nil
-            "More than ~D functions each call the next, ~A the last of them ~
-             looked at: that is a longer chain of calls than the compiler ~
-             follows."
-            *longest-chain* name)))
+  "Refuse the program if the function named NAME, about to be converted,
+is at the end of a chain of calls that is too long."
+  (when (> *chain* *longest-chain*)
+    (give-up "A chain of more than ~D functions, each calling the next, ~
+              comes to ~A: that is a longer chain of calls than the ~
+              compiler follows. The rest of the program is not looked at."
+             *longest-chain* name)))
+
+(defun check-followed (name)
+  "Refuse the program if the check of what is owned, now in the function
+named NAME, is too deep."
+  (when (> *followed* *deepest-followed*)
+    (give-up "What is owned is followed through forms and calls, one ~
+              inside another, more than ~D deep by ~A: a chain of calls ~
+              this long, with what each is nested in, is more than the ~
+              compiler follows. The rest of the program is not looked at."
+             *deepest-followed* name)))
