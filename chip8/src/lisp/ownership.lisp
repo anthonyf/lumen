@@ -817,7 +817,9 @@ it ends, and refuse a value that borrows from them."
 becomes of its value: :TAKE, it is kept by what it is given to; :BORROW, it
 is only looked at; :EFFECT, it is not wanted; :ANY, it is given back by the
 function."
-  (let ((node (let ((*within* (if (consp (node-form node)) (node-form node) *within*)))
+  (let ((node (let ((*within* (if (consp (node-form node)) (node-form node) *within*))
+                    (*followed* (1+ *followed*)))
+                (check-followed (and *fn* (fn-name *fn*)))
                 (visit-node node mode))))
     (ecase mode
       ((:borrow :any) (when (conditional-p node) (kind-of node)) node)
@@ -1584,7 +1586,10 @@ variable, which the jump frees."
 gives back."
   (unless (nth-value 1 (gethash fn *fn-kinds*))
     (setf (gethash fn *fn-kinds*) :working)
-    (let* ((*fn* fn)
+    ;; A function is checked where it is first called, inside the check of
+    ;; what calls it.
+    (let* ((*followed* (+ 3 *followed*))
+           (*fn* fn)
            (*ending-with* (make-hash-table :test #'eq))
            (*working* nil)
            (*definition* (fn-name fn))

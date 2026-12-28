@@ -145,6 +145,52 @@ as malformed, in words that have SAYS in them."
     (values (and message (search "deeper than the compiler follows" message))
             (format nil "It says ~S." message))))
 
+(defun chain (count &optional (lets 0))
+  "A program of COUNT functions, each of which ends by calling the one
+before it, inside LETS bindings of its own, and a MAIN that calls the
+last."
+  (flet ((name (i) (intern (format nil "F~D" i) '#:xo-lisp-user)))
+    (let ((y (intern "Y" '#:xo-lisp-user))
+          (k (intern "K" '#:xo-lisp-user))
+          (main (intern "MAIN" '#:xo-lisp-user)))
+      (flet ((inside (call)
+               (dotimes (i lets call) (setf call `(let ((,k 1)) ,call)))))
+        `((defun ,(name 0) (,y) (logand ,y 3))
+          ,@(loop for i from 1 below count
+                  collect `(defun ,(name i) (,y) ,(inside `(,(name (1- i)) ,y))))
+          (defun ,main () (,(name (1- count)) (random 4))))))))
+
+(defun too-deep-p (forms words)
+  "Whether FORMS are refused as too many, in WORDS, and are one mistake
+of that kind when mistakes are gathered."
+  (let ((condition (nth-value 1 (ignore-errors (xo-lisp:compile-program forms))))
+        (gathered (xo-lisp:check-program forms)))
+    (values (and (typep condition 'xo-lisp:too-many)
+                 (search words (xo-lisp:refusal-message condition))
+                 (= 1 (length gathered))
+                 (typep (first gathered) 'xo-lisp:too-many)
+                 (search words (xo-lisp:refusal-message (first gathered))))
+            (format nil "It is ~S, and ~D gathered~@[, the first saying ~S~]."
+                    condition (length gathered)
+                    (and gathered (xo-lisp:refusal-message (first gathered)))))))
+
+(define-test "a chain of five thousand functions is refused by the count, once"
+  (too-deep-p (chain 5000) "longer chain of calls"))
+
+(define-test "a chain of five thousand functions written the last first is refused by the count, once"
+  (too-deep-p (reverse (chain 5000)) "longer chain of calls"))
+
+(define-test "a chain of five hundred functions, each call ten bindings deep, is refused by the count, once"
+  ;; The chain is not too long, and nothing in it is nested too deep: it
+  ;; is the two together that the check of what is owned goes down.
+  (too-deep-p (chain 500 10) "with what each is nested in"))
+
+(define-test "a chain of nine hundred functions is compiled"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 900))))))
+
+(define-test "a chain of fifty functions, each call ten bindings deep, is compiled"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (chain 50 10))))))
+
 (define-test "a mistake beside a list of twenty-six thousand is still said as what it is"
   ;; What is said of it shows the form as it was written, and that was
   ;; worked out by going down the list, to the end of the stack.
