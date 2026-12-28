@@ -67,6 +67,10 @@ In an editor, with `(asdf:load-system "chip8/lisp")` done, compiling
 `snake.lisp` or one definition in it checks the program, and what is refused
 is reported at the form that is wrong. Loading the file writes the ROM.
 
+The compiler is written to run in Clysm as well as in SBCL, so that a page
+can compile a program itself. `chip8/tools/check-clysm.sh` compiles it with
+Clysm and checks that it makes the same ROMs of the examples there.
+
 `examples/swarm.lisp` is another, built and run the same way: bugs come in
 from the edges and make for a ship that shoots them, on the screen of 128
 by 64 and in two colours. Its bugs and shots
