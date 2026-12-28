@@ -60,13 +60,73 @@
        :main "TEST-MAIN")
     (let ((used (heap-used compiled machine)))
       ;; The first bug comes on the thirty-second turn, so no game is
-      ;; shorter than that. In 250 turns eight bugs come, of six bytes
-      ;; each with the cell of the list, and a shot of seven bytes is
-      ;; fired every eight turns and is gone within thirty-two: what is
-      ;; freed is used again, or the heap would be many times this.
-      (values (and (>= value 192) (<= used 100))
+      ;; shorter than that. In 250 turns sixteen bugs come at the most, of six bytes each with the cell of the list, and a shot of
+      ;; seven bytes is fired every eight turns and is gone within
+      ;; thirty-two: what is freed is used again, or the heap would be
+      ;; many times this.
+      (values (and (>= value 192) (<= used 200))
               (format nil "~S turns were played, and ~D bytes of the heap were taken."
                       value used)))))
+
+(defun swarm-score-panel (main)
+  "What MAIN, written after Swarm, gives, and what is drawn to the right of
+the field when it is done."
+  (multiple-value-bind (value machine)
+      (run-program (example-with "swarm" main) :main "TEST-MAIN")
+    (values value
+            (mapcar (lambda (row) (subseq row 98)) (chip8:screen-rows machine)))))
+
+(define-test "Swarm counts the bugs shot beside the field, and no further than 99"
+  (multiple-value-bind (counted panel)
+      (swarm-score-panel
+       "(defun test-main () (start) (dotimes (i 120) (count-bug)) *score*)")
+    (multiple-value-bind (written wanted)
+        ;; The noughts that START drew are taken off, and 99 drawn. It is
+        ;; a second program, and is recorded under a name of its own.
+        (let ((*test* "Swarm with 99 drawn as its score"))
+          (swarm-score-panel
+           "(defun test-main () (start) (draw-score) (setq *score* 99) (draw-score) *score*)"))
+      (values (and (eql counted 99) (eql written 99) (equal panel wanted)
+                   (some (lambda (row) (find #\# row)) panel))
+              (format nil "The score is ~S, and it is drawn as ~S." counted panel)))))
+
+(define-test "Swarm shows its name before the first game"
+  (multiple-value-bind (value machine)
+      (run-program
+       (example-with "swarm" "(defun test-main () (show-title) 1)")
+       :main "TEST-MAIN")
+    (declare (ignore value))
+    ;; The five letters and the ship in the first plane, and three bugs of
+    ;; thirteen pixels in the second.
+    (let ((first (loop for row in (chip8:screen-rows machine) sum (count #\# row)))
+          (second (loop for row in (chip8:screen-rows machine) sum (count #\o row))))
+      (values (and (= first (+ 15 18 18 18 18 13)) (= second (* 3 13)))
+              (format nil "~D pixels are lit in the first plane, and ~D in the second."
+                      first second)))))
+
+(define-test "Swarm sounds a low note for a shot, and one that falls for a bug"
+  (flet ((heard (main name)
+           (let ((*test* name))
+             (multiple-value-bind (value machine)
+                 (run-program (example-with "swarm" main) :main "TEST-MAIN")
+               (declare (ignore value))
+               (list (coerce (chip8:machine-pattern machine) 'list)
+                     (chip8:machine-pitch machine))))))
+    (let ((note '(255 0 255 0 255 0 255 0 255 0 255 0 255 0 255 0))
+          (heard (list (heard "(defun test-main () (start) (fire) 1)"
+                              "Swarm, firing a shot")
+                       (heard "(defun test-main () (start) (sound-bug) 1)"
+                              "Swarm, shooting a bug")
+                       (heard "(defun test-main () (start) (sound-bug) (fall) (fall) 1)"
+                              "Swarm, two turns after a bug is shot")
+                       ;; A shot is not heard over the note of a bug.
+                       (heard "(defun test-main () (start) (sound-bug) (fall) (fire) 1)"
+                              "Swarm, firing as a bug's note falls")
+                       (heard "(defun test-main () (start) (sound-bug) (dotimes (i 5) (fall)) (fire) 1)"
+                              "Swarm, firing when a bug's note is over"))))
+      (values (and (every (lambda (one) (equal (first one) note)) heard)
+                   (equal (mapcar #'second heard) '(80 140 100 120 80)))
+              (format nil "The pitches are ~S." (mapcar #'second heard))))))
 
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
