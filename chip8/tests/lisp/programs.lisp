@@ -59,14 +59,39 @@
              turns))")
        :main "TEST-MAIN")
     (let ((used (heap-used compiled machine)))
-      ;; The first bug comes on the thirty-second turn, so no game is
-      ;; shorter than that. In 250 turns eight bugs come, of six bytes
-      ;; each with the cell of the list, and a shot of seven bytes is
-      ;; fired every eight turns and is gone within thirty-two: what is
-      ;; freed is used again, or the heap would be many times this.
-      (values (and (>= value 192) (<= used 100))
+      ;; The first bug comes on the sixteenth turn, so no game is
+      ;; shorter than that. In 250 turns with nothing shot sixteen bugs
+      ;; come, of six bytes each with the cell of the list, and a shot of
+      ;; seven bytes is fired every eight turns and is gone within
+      ;; thirty-two: what is freed is used again, or the heap would be
+      ;; many times this.
+      (values (and (>= value 96) (<= used 200))
               (format nil "~S turns were played, and ~D bytes of the heap were taken."
                       value used)))))
+
+(define-test "Swarm counts the bugs shot at the top of the screen, and no further than 99"
+  (multiple-value-bind (value machine)
+      (run-program
+       (example-with "swarm"
+                     "(defun test-main () (start) (dotimes (i 120) (count-bug)) *score*)")
+       :main "TEST-MAIN")
+    ;; Two nines, of five rows, where the score is drawn.
+    (let ((rows (mapcar (lambda (row) (subseq row 54 63))
+                        (subseq (chip8:screen-rows machine) 0 5))))
+      (values (and (eql value 99)
+                   (equal rows '("####.####" "#..#.#..#" "####.####" "...#....#" "####.####")))
+              (format nil "The score is ~S, and it is drawn as ~S." value rows)))))
+
+(define-test "Swarm shows its name before the first game"
+  (multiple-value-bind (value machine)
+      (run-program
+       (example-with "swarm" "(defun test-main () (show-title) 1)")
+       :main "TEST-MAIN")
+    (declare (ignore value))
+    ;; The five letters, three bugs of five pixels and the ship of five.
+    (let ((lit (loop for row in (chip8:screen-rows machine) sum (count #\# row))))
+      (values (= lit (+ 15 18 18 18 18 15 5))
+              (format nil "~D pixels are lit." lit)))))
 
 ;;; --- Every mistake in one go, and the editor ----------------------------
 
