@@ -121,28 +121,50 @@ shows WRITTEN."
 (defun as-written (form)
   "FORM without what the compiler wrote into it to hold a value to a type,
 or wrote in place of a part of it."
-  ;; A form that comes back to itself is left as it is where it does.
+  ;; A form that comes back to itself is left as it is where it does. A
+  ;; list is gone along and not down, so that a long one takes no more of
+  ;; the stack than a short one: only what is inside what is followed.
   (let ((above (make-hash-table :test #'eq)))
-    (labels ((written (form)
+    (labels ((stood-for-p (form)
+               (and *stood-for* (nth-value 1 (gethash form *stood-for*))))
+             (plain-p (form)
+               ;; A cons that is only a cons: one more of a list.
+               (and (consp form)
+                    (not (gethash form above))
+                    (not (eq (first form) *held*))
+                    (not (eq (first form) *left-out*))
+                    (not (stood-for-p form))))
+             (written (form)
                (cond ((and *stood-for* form (symbolp form)
                            (null (symbol-package form))
-                           (nth-value 1 (gethash form *stood-for*)))
+                           (stood-for-p form))
                       (written (gethash form *stood-for*)))
                      ((atom form) form)
                      ((gethash form above) form)
                      ((eq (first form) *held*) (written (third form)))
                      ((eq (first form) *left-out*) (written (fifth form)))
-                     ((and *stood-for* (nth-value 1 (gethash form *stood-for*)))
+                     ((stood-for-p form)
                       (setf (gethash form above) t)
                       (prog1 (written (gethash form *stood-for*))
                         (remhash form above)))
-                     (t (setf (gethash form above) t)
-                        (let ((first (written (car form)))
-                              (rest (written (cdr form))))
-                          (remhash form above)
-                          (if (and (eq first (car form)) (eq rest (cdr form)))
-                              form
-                              (cons first rest)))))))
+                     (t (along form))))
+             (along (form)
+               ;; Each cons of the list with its first as written, the last
+               ;; first; then what the list ends in, which is NIL or is
+               ;; not one more of it.
+               (let ((done '()) (tail form))
+                 (loop while (plain-p tail)
+                       do (setf (gethash tail above) t)
+                          (push (cons tail (written (car tail))) done)
+                          (setf tail (cdr tail)))
+                 (let ((result (written tail)))
+                   (loop for (cell . first) in done
+                         do (remhash cell above)
+                            (setf result
+                                  (if (and (eq first (car cell)) (eq result (cdr cell)))
+                                      cell
+                                      (cons first result))))
+                   result))))
       (written form))))
 
 (defparameter *deepest* 1000
