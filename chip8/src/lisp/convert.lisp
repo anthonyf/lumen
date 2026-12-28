@@ -800,6 +800,10 @@ whether the LAMBDA came with the language."
           (*left-out-of* (refuse-unknown-left-out name))
           (t (refuse 'unknown-name name "There is no variable ~A." name)))))
 
+(defvar *own-package* (find-package '#:xo-lisp)
+  "The package the compiler is written in, and so the one its own words,
+whose names begin with %, are symbols of.")
+
 (defun convert-own-word (form context)
   "Convert FORM, whose head is a word of the compiler's own. It is apart
 from CONVERT-COMPOUND so that the handler is not on the stack of every
@@ -834,9 +838,18 @@ form that is gone down into."
         ((and (plusp (length name)) (char= #\% (char name 0))
               (or (gethash name *specials*) (gethash name *primitives*)))
          ;; One of the compiler's own words, which the language's macros
-         ;; write and a program has no call to. Written as the compiler
-         ;; writes it, it is taken; written any other way it is refused,
-         ;; whatever went wrong in taking it.
+         ;; write and a program has no call to: it would reach past what
+         ;; the words of the language look at first. The compiler's own
+         ;; are the symbols it wrote, and a program's are another's of
+         ;; the same name.
+         (unless (or (eq head (find-symbol name *own-package*))
+                     ;; The two it made for itself, in no package.
+                     (eq head *left-out*)
+                     (eq head *closure-number*))
+           (refuse 'unknown-function form
+                   "~A is a word of the compiler's own, and can't be written ~
+                    in a program."
+                   head :about head))
          (convert-own-word form context))
         ((gethash name *specials*)
          (funcall (gethash name *specials*) form context))

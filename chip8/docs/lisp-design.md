@@ -347,6 +347,24 @@ program's that is spelled as one of them, in a package that shadows the
 word, is taken, and is not what is meant where the type is written in
 one of those ways.
 
+The compiler has words of its own, whose names begin with `%`: `%field`,
+`%first`, `%set-car` and the like, which are what the words of the
+language become. Some do less than the word that becomes them: `car`
+gives NIL for an empty list, where `%first` reads whatever is there. A
+program can't write them: one that does is refused, whether it writes
+the word itself or a macro of its own writes it. The compiler's are the
+symbols it wrote, in its own package, and a program's `%first` is
+another symbol of the same name: so a program may call a function or a
+variable of its own by such a name, as it may any other.
+
+That is as far as it is closed. The compiler's own symbol is still
+taken from a program that goes and gets it: written with the compiler's
+package named, as `xo-lisp::%first`, or found by a macro of the
+program's, whose body is Common Lisp and can ask for any symbol by name.
+That is reaching into the compiler, and not writing in the language.
+`asm` names the compiler's routines by their labels, which also begin
+with `%`, and is not closed either: it is the way past everything.
+
 ### Inline functions
 
 **Decided.** Any function can be declared inline, one written in a program
