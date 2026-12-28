@@ -15,9 +15,11 @@
   .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid #fff2; }
   .bar button, .bar a { font: inherit; padding: 6px 12px; border-radius: 6px; color: #fff; background: #000c;
                         border: 1px solid #fff3; text-decoration: none; cursor: pointer; }
+  .bar select { font: inherit; padding: 6px 8px; border-radius: 6px; color: #fff; background: #000c;
+                border: 1px solid #fff3; cursor: pointer; }
   .bar button:disabled { color: #fff6; cursor: default; }
   .bar button[aria-pressed="true"] { background: #fff; color: #000; }
-  .bar button:focus-visible, .bar a:focus-visible, canvas:focus-visible,
+  .bar button:focus-visible, .bar a:focus-visible, .bar select:focus-visible, canvas:focus-visible,
   #problems button:focus-visible { outline: 2px solid #9df2b8; outline-offset: 2px; }
   #run { background: #1d6b3a; border-color: #9df2b8; }
   #status { flex: 1; min-width: 12ch; color: #b8b8c8; font: 13px/1.4 ui-monospace, monospace; }
@@ -63,6 +65,8 @@
     <div class="bar">
       <button id="run" type="button" disabled title="Ctrl+Enter, or ⌘ Enter">Compile and run</button>
       <button id="download" type="button" disabled>Download ROM</button>
+      <select id="programs" aria-label="Which program"></select>
+      <button id="again" type="button" title="Put this program back as it was to begin with">Start again</button>
       <span id="status" role="status">Loading…</span>
     </div>
     <textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
@@ -79,6 +83,12 @@
     <canvas id="lumen" tabindex="0" aria-label="The emulator: the program's screen, and its keys"></canvas>
   </section>
 </main>
+<!-- A program of your own, to begin with. -->
+<script id="blank" type="text/plain">;;;; A program of your own. It begins in MAIN.
+
+(defun main ()
+  (loop))
+</script>
 <!-- What the page starts with, the first time. -->
 <script id="starter" type="text/plain">;;;; A program in XO-Lisp. Compile and run it with the button above, or
 ;;;; with Ctrl+Enter, and then move the ball with W, A, S and D or the
@@ -123,6 +133,7 @@
   const canvas = document.getElementById('lumen');
   let output = '';     // what Lisp printed, which holds the reason if it stops
   let rom = null;      // the bytes of the last program that was run
+  let romName = 'program';
   let ready = false;   // whether the compiler is there yet
   let marks = [];      // what is underlined in the text
 
@@ -133,8 +144,40 @@
   function keep(key, value) {
     try { localStorage.setItem(key, value); } catch { /* It is only not kept. */ }
   }
+  // The programs to choose from. Each is kept apart as it is changed, so
+  // choosing another loses nothing, and each can be started again from
+  // what it was. Those with a file are the examples of the repository,
+  // as they are there.
+  const programs = {
+    ball: { name: 'Ball', title: 'Example: Ball', inline: 'starter' },
+    snake: { name: 'Snake', title: 'Example: Snake', file: 'examples/snake.lisp' },
+    swarm: { name: 'Swarm', title: 'Example: Swarm', file: 'examples/swarm.lisp' },
+    mine: { name: 'Program', title: 'A program of your own', inline: 'blank' },
+  };
+  const chooser = document.getElementById('programs');
+  for (const [id, { title }] of Object.entries(programs)) chooser.append(new Option(title, id));
+  // The address can name one, as the gallery does; then it is run as soon
+  // as it can be.
+  const asked = new URLSearchParams(location.search).get('example');
+  let current = asked in programs ? asked : (stored('xo-lisp.program') ?? 'ball');
+  if (!(current in programs)) current = 'ball';
+  async function original(id) {
+    const { inline, file } = programs[id];
+    if (inline) return document.getElementById(inline).textContent;
+    const response = await fetch(file);
+    if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
+    return response.text();
+  }
+  async function textOf(id) {
+    return stored(`xo-lisp.text.${id}`) ?? original(id);
+  }
   const area = document.getElementById('text');
-  area.value = stored('xo-lisp.text') ?? document.getElementById('starter').textContent;
+  chooser.value = current;
+  try {
+    area.value = await textOf(current);
+  } catch (error) {
+    area.value = `;;;; ${programs[current].title} could not be fetched: ${error.message}\n`;
+  }
   const editor = globalThis.CodeMirror.fromTextArea(area, {
     mode: 'commonlisp',
     lineNumbers: true,
@@ -232,8 +275,39 @@
     return { problems, bytes, took: Math.max(1, Math.round(performance.now() - began)) };
   }
   let waiting = null;
+  let showing = false;   // whether the text is being put there, not typed
+  function showText(written) {
+    showing = true;
+    editor.setValue(written);
+    editor.clearHistory();
+    showing = false;
+  }
+  chooser.onchange = async () => {
+    const id = chooser.value;
+    try {
+      const written = await textOf(id);
+      current = id;
+      keep('xo-lisp.program', id);
+      showText(written);
+      editor.focus();
+    } catch (error) {
+      chooser.value = current;
+      status.textContent = `${programs[id].title} could not be fetched: ${error.message}`;
+    }
+  };
+  document.getElementById('again').onclick = async () => {
+    if (!confirm(`Put "${programs[current].title}" back as it was to begin with? What you changed in it is lost.`)) return;
+    try {
+      const written = await original(current);
+      try { localStorage.removeItem(`xo-lisp.text.${current}`); } catch { /* Nothing was kept. */ }
+      showText(written);
+    } catch (error) {
+      status.textContent = `It could not be fetched: ${error.message}`;
+    }
+  };
   editor.on('change', () => {
-    keep('xo-lisp.text', editor.getValue());
+    // Only what was typed is kept: a program that is shown is not changed.
+    if (!showing) keep(`xo-lisp.text.${current}`, editor.getValue());
     if (!ready) return;
     clearTimeout(waiting);
     waiting = setTimeout(() => {
@@ -253,10 +327,11 @@
       return;
     }
     rom = Uint8Array.from(bytes);
+    romName = programs[current].name.toLowerCase();
     download.disabled = false;
     status.textContent = `Running: ${rom.length} bytes, in ${took} ms.`;
     // The platform comes after the load, as it starts the program again.
-    if (!globalThis.chip8Load(rom, 'program')) {
+    if (!globalThis.chip8Load(rom, programs[current].name)) {
       status.textContent = 'It compiled, and the machine would not take it.';
       return;
     }
@@ -269,7 +344,7 @@
     if (!rom) return;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([rom], { type: 'application/octet-stream' }));
-    link.download = 'program.ch8';
+    link.download = `${romName}.ch8`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
@@ -304,8 +379,13 @@
     }
     ready = true;
     run.disabled = false;
-    const { problems, bytes } = check();
-    status.textContent = bytes ? 'Ready.' : count(problems);
+    keep('xo-lisp.program', current);
+    if (asked in programs) {
+      compileAndRun();
+    } else {
+      const { problems, bytes } = check();
+      status.textContent = bytes ? 'Ready.' : count(problems);
+    }
   } catch (error) {
     status.textContent = `Could not start: ${error.message}\n${output.trim().slice(0, 600)}`;
     throw error;
