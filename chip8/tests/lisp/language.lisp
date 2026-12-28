@@ -669,6 +669,29 @@
              nil)
     (nil-as-number () t)))
 
+(macrolet ((define-structure-stops (&rest rows)
+             "Each of ROWS is (what body): the BODY, where L is an empty list
+of structures, stops the program for NIL where a structure is wanted."
+             `(progn
+                ,@(loop for (what . body) in rows
+                        collect `(define-test ,(format nil "~A of NIL stops the program, and says it is no structure" what)
+                                   (handler-case
+                                       (progn (run-program
+                                               '((defstruct s (f 0 :type (unsigned-byte 8))
+                                                   (g 0 :type (unsigned-byte 16)))
+                                                 (defun main ()
+                                                   (let ((l (list (make-s :f 3))))
+                                                     (pop l)
+                                                     ,@body))))
+                                              nil)
+                                     (no-structure () t)))))))
+  (define-structure-stops
+    ("a field read" (s-f (car l)))
+    ("a field of two bytes read" (s-g (car l)))
+    ("a field written" (setf (s-f (car l)) 4) 1)
+    ("a field added to" (incf (s-g (car l))) 1)
+    ("a field tested" (if (= 0 (s-f (car l))) 1 2))))
+
 (define-run-tests
   ("calls sixteen deep are taken"
    #.(chain-of-calls 16)

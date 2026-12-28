@@ -207,14 +207,18 @@ where %POINT last pointed."
   :gives :fresh
   :pure-p t)
 
+;;; A field of NIL, as of the first of an empty list of structures, is an
+;;; error in Common Lisp, and here the program stops: it is looked at
+;;; wherever the field is read or written.
 (define-primitive "%FIELD" (1)
   :generator (lambda (node)
                (gen (first (primitive-arguments node)))
-               (point)
+               (point-struct)
                (offset-i (third (primitive-data node)))
                (load-bytes (node-size node)))
   :gives :borrow
-  :pure-p t)
+  :pure-p t
+  :stops-p t)
 
 (define-primitive "%SET-FIELD" (2)
   :generator (lambda (node)
@@ -222,14 +226,15 @@ where %POINT last pointed."
                  (let ((offset (third (primitive-data node))))
                    (when (owned-type-p (node-type value))
                      (gen structure)
-                     (point)
+                     (point-struct)
                      (offset-i offset)
                      (emit 'ld (v 1) '[i])
                      (call-routine (free-routine (node-type value))))
                    (gen structure)
-                   (point)
+                   (point-struct)
                    (store-bytes value offset))))
   :hold-all-p t
+  :stops-p t
   :takes '(:mutate :take))
 
 (defmethod free-forms-of ((kind (eql :struct)) type name)
