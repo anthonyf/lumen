@@ -353,8 +353,7 @@
    :gives 3)
   ("a number put in a list while a variable points into it"
    (let ((xs (list 1 2 3))) (let ((tail (cdr xs))) (setf (car xs) 9) (+ (car xs) (car tail))))
-   :refused xo-lisp:borrow-conflict :about xs
-   :right 11 :lifts "telling a number put in a list from a change to which cells it has")
+   :gives 11)
   ("a list cut short while a variable points into what is cut off"
    (let ((xs (list 1 2 3))) (let ((tail (cdr xs))) (setf (cdr xs) nil) (car tail)))
    :refused xo-lisp:borrow-conflict :about xs
@@ -392,8 +391,7 @@
        (dotimes (i 2) (setq s (+ s (car p))) (setq p (cdr p)))
        (setf (car xs) 5)
        (+ s (car xs))))
-   :refused xo-lisp:borrow-conflict :about xs
-   :right 8 :lifts "a borrow that ends where its borrower is last used, and not where the borrower's LET ends")
+   :gives 8)
   ("a list cut short in a loop that reads through a variable from before"
    (let ((xs (list 1 2 3)) (s 0))
      (let ((p (cdr xs)))
@@ -434,8 +432,70 @@
    (let ((xs (list 1 2 3)) (s 0))
      (dolist (x xs) (setf (car xs) (+ x 1)) (setq s (+ s x)))
      (+ s (car xs)))
-   :refused xo-lisp:borrow-conflict :about xs
-   :right 10 :lifts "telling a number put in a list from a change to which cells it has")
+   :gives 10)
+  ("a field of each structure of a list changed inside a DOLIST over it"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defun main ()
+      (let ((ps (list (make-pt :x 1) (make-pt :x 5))) (s 0))
+        (dolist (p ps) (incf (pt-x p)))
+        (dolist (p ps) (setq s (+ s (pt-x p))))
+        s)))
+   :gives 8)
+  ("each structure of a list given to a function that puts a number in it, inside a DOLIST"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defvar *ps* nil)
+    (defun bump (p) (declare (mutable p)) (incf (pt-x p)))
+    (defun main ()
+      (setq *ps* (list (make-pt :x 1) (make-pt :x 5)))
+      (let ((s 0))
+        (dolist (p *ps*) (bump p))
+        (dolist (p *ps*) (setq s (+ s (pt-x p))))
+        s)))
+   :gives 8)
+  ("the same, through a function that gives it on to the one that puts the number in"
+   ((defstruct pt (x 0 :type (unsigned-byte 8)))
+    (defun bump (p) (declare (mutable p)) (incf (pt-x p)))
+    (defun via (p) (declare (mutable p)) (bump p))
+    (defun main ()
+      (let ((ps (list (make-pt :x 1) (make-pt :x 5))) (s 0))
+        (dolist (p ps) (via p))
+        (dolist (p ps) (setq s (+ s (pt-x p))))
+        s)))
+   :gives 8)
+  ("a list in a field of each structure given anew inside a DOLIST over them"
+   ((defstruct bag (items nil :type list))
+    (defun main ()
+      (let ((bs (list (make-bag :items (list 1 2)))) (s 0))
+        (dolist (b bs) (setf (bag-items b) (list 9)))
+        (dolist (b bs) (setq s (+ s (car (bag-items b)))))
+        s)))
+   :refused xo-lisp:borrow-conflict :about bs
+   :right 9 :lifts "telling what borrows from the list itself from what borrows from inside one of its structures")
+  ("a list in a field given anew by a function, while a variable points into the old one"
+   ((defstruct bag (items nil :type list))
+    (defun reset (b) (declare (mutable b)) (setf (bag-items b) (list 9)))
+    (defun main ()
+      (let ((bs (list (make-bag :items (list 1 2)))) (s 0))
+        (dolist (b bs) (let ((it (bag-items b))) (reset b) (setq s (+ s (car it)))))
+        s)))
+   :refused xo-lisp:borrow-conflict :about bs
+   :unsafe "The old list is freed, and IT points into it.")
+  ("the same, through a function that gives it on to the one that frees"
+   ((defstruct bag (items nil :type list))
+    (defun reset (b) (declare (mutable b)) (setf (bag-items b) nil))
+    (defun via (b) (declare (mutable b)) (reset b))
+    (defun main ()
+      (let ((bs (list (make-bag :items (list 1 2)))) (s 0))
+        (dolist (b bs) (let ((it (bag-items b))) (via b) (setq s (+ s (car it)))))
+        s)))
+   :refused xo-lisp:borrow-conflict :about bs
+   :unsafe "The old list is freed, and IT points into it.")
+  ("a list cut short by a function inside a DOLIST over it"
+   ((defun cut (l) (declare (mutable l)) (setf (cdr l) nil))
+    (defun main ()
+      (let ((l (list 1 2 3)) (n 0)) (dolist (x l) (cut l) (setq n (+ n x))) n)))
+   :refused xo-lisp:borrow-conflict :about l
+   :unsafe "The cells cut off are freed, and the DOLIST goes on to them.")
   ("a list of lists popped while a variable points at the list it held first"
    (let ((xss (list (list 1) (list 2)))) (let ((in (car xss))) (pop xss) (car in)))
    :refused xo-lisp:borrow-conflict :about xss

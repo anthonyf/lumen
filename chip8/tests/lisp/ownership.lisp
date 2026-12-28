@@ -847,9 +847,19 @@
     (defun main () (f nil)))
    17))
 
-(define-refusal-tests
-  ("the same, while another variable borrows from the list"
+(define-run-tests
+  ("the same, while another variable borrows from the list: K puts a number in it, and frees nothing"
    ((defun k (z l a) (declare (mutable l)) (setf (car l) 7) (+ (car z) (car l) a))
+    (defun f (c)
+      (let ((xs (list 1 2)))
+        (let ((p xs) (q (cdr xs)))
+          (+ (k (list 9) p (if c (return-from f 0) 1)) (car q)))))
+    (defun main () (f nil)))
+   19))
+
+(define-refusal-tests
+  ("the same, where K cuts the list short"
+   ((defun k (z l a) (declare (mutable l)) (setf (cdr l) nil) (+ (car z) (car l) a))
     (defun f (c)
       (let ((xs (list 1 2)))
         (let ((p xs) (q (cdr xs)))
@@ -974,7 +984,7 @@
     (defun main ()
       (let ((ys (list 7 8)))
         (k ys (cdr ys) (list (tick))))))
-   xo-lisp:borrow-conflict ys "another argument of the same call")
+   xo-lisp:borrow-conflict ys "another of the same call")
   ("part of a list made for an argument, kept after the call"
    ((defvar *n* 0)
     (defun tick () (setq *n* (+ *n* 1)) *n*)
