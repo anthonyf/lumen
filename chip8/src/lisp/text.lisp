@@ -52,7 +52,8 @@ characters from 0.")
 
 (defun skip-blank (text at)
   "The first place at or after AT in TEXT that is not blank or in a
-comment, of a line or of the long kind."
+comment, of a line or of the long kind. A long comment that is not closed
+is no comment: it is where this stops."
   (loop
     (cond ((>= at (length text)) (return at))
           ((member (char text at) '(#\Space #\Tab #\Newline #\Return #\Page))
@@ -63,10 +64,10 @@ comment, of a line or of the long kind."
                 (< (1+ at) (length text))
                 (char= #\| (char text (1+ at))))
            ;; One of these can be inside another.
-           (let ((depth 0))
+           (let ((depth 0) (began at))
              (loop
                (cond ((>= (1+ at) (length text))
-                      (return-from skip-blank (length text)))
+                      (return-from skip-blank began))
                      ((and (char= #\# (char text at)) (char= #\| (char text (1+ at))))
                       (incf depth) (incf at 2))
                      ((and (char= #\| (char text at)) (char= #\# (char text (1+ at))))
@@ -124,10 +125,12 @@ as of a quote, is in the table with the rest."
                      ;; The reader may have taken the blank after it.
                      (let ((start (skip-blank text before))
                            (end (file-position stream)))
+                       ;; A blank after a backslash is part of the form.
                        (loop while (and (> end (1+ start))
                                         (member (char text (1- end))
                                                 '(#\Space #\Tab #\Newline
-                                                  #\Return #\Page)))
+                                                  #\Return #\Page))
+                                        (char/= #\\ (char text (- end 2))))
                              do (decf end))
                        (if (consp form)
                            (setf (gethash form *spans*) (cons start end))
@@ -186,8 +189,12 @@ the rest are."
                          do (case (char text at)
                               (#\\ (setf bars t) (incf at 2))
                               (#\| (setf bars t)
-                               (setf at (1+ (or (position #\| text :start (1+ at) :end end)
-                                                (1- end)))))
+                               ;; To the bar that ends it, past any that
+                               ;; is escaped.
+                               (incf at)
+                               (loop while (and (< at end) (char/= #\| (char text at)))
+                                     do (incf at (if (char= #\\ (char text at)) 2 1)))
+                               (incf at))
                               (t (incf at))))
                    (unless bars
                      (push (cons from (min at end)) words))))))))
@@ -214,10 +221,13 @@ be told. NIL otherwise, and for a name that is not read from capitals."
         (and found (null (rest found)) (first found))))))
 
 (defun definition-span (definition forms spans)
-  "Where the one form of FORMS that defines DEFINITION is, if there is
-one such."
+  "Where the one form of FORMS that defines the global variable DEFINITION
+is, if there is one such. Only what a global begins with is refused with
+no place of its own, so only those are looked for."
   (let ((found (loop for form in forms
                      when (and (consp form) (consp (rest form))
+                               (named-p (first form)
+                                        "DEFVAR" "DEFPARAMETER" "DEFCONSTANT")
                                (equal (second form) definition))
                        collect form)))
     (and definition found (null (rest found))
@@ -239,10 +249,18 @@ such form is the next one written."
                    (and form (symbolp form) around
                         (name-in-span form text (car around) (cdr around)))
                    around)))
-    (if (or span (null form) (consp form) (refusal-definition refusal))
-        (values span atoms)
-        (let ((entry (assoc form atoms)))
-          (values (cdr entry) (remove entry atoms :count 1))))))
+    (cond ((or span (consp form) (refusal-definition refusal))
+           (values span atoms))
+          ;; A NIL written there can't be told from no form at all, but
+          ;; that these are refused in the order they are written: so it
+          ;; is the next of them, or none.
+          ((null form)
+           (if (and atoms (null (first (first atoms))))
+               (values (rest (first atoms)) (rest atoms))
+               (values nil atoms)))
+          (t
+           (let ((entry (assoc form atoms)))
+             (values (cdr entry) (remove entry atoms :count 1)))))))
 
 (defun make-problem-at (message definition span starts)
   (if span
