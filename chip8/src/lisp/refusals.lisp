@@ -118,13 +118,22 @@ shows WRITTEN."
     (setf (gethash made *stood-for*) written))
   made)
 
+(defparameter *deepest* 1000
+  "How deep in lists a form may be, and how deep a form is converted. The
+compiler follows a form by calling itself, and what is deeper than this
+is refused by the count, before the stack it would take is wanted.")
+
 (defun as-written (form)
   "FORM without what the compiler wrote into it to hold a value to a type,
 or wrote in place of a part of it."
   ;; A form that comes back to itself is left as it is where it does. A
   ;; list is gone along and not down, so that a long one takes no more of
   ;; the stack than a short one: only what is inside what is followed.
-  (let ((above (make-hash-table :test #'eq)))
+  ;; What is deeper in lists than the compiler follows is left as it is
+  ;; too: the compiler makes such a form itself, of a sum of thousands,
+  ;; and refuses it, and this is on the way to saying so.
+  (let ((above (make-hash-table :test #'eq))
+        (depth 0))
     (labels ((stood-for-p (form)
                (and *stood-for* (nth-value 1 (gethash form *stood-for*))))
              (plain-p (form)
@@ -155,7 +164,13 @@ or wrote in place of a part of it."
                (let ((done '()) (tail form))
                  (loop while (plain-p tail)
                        do (setf (gethash tail above) t)
-                          (push (cons tail (written (car tail))) done)
+                          (push (cons tail
+                                      (if (> depth *deepest*)
+                                          (car tail)
+                                          (progn (incf depth)
+                                                 (prog1 (written (car tail))
+                                                   (decf depth)))))
+                                done)
                           (setf tail (cdr tail)))
                  (let ((result (written tail)))
                    (loop for (cell . first) in done
@@ -166,11 +181,6 @@ or wrote in place of a part of it."
                                       (cons first result))))
                    result))))
       (written form))))
-
-(defparameter *deepest* 1000
-  "How deep in lists a form may be, and how deep a form is converted. The
-compiler follows a form by calling itself, and what is deeper than this
-is refused by the count, before the stack it would take is wanted.")
 
 (defun small-enough-p (thing &optional (limit 30000))
   "Whether THING is made of no more than LIMIT conses, and none of them
