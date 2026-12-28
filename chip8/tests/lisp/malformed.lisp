@@ -111,15 +111,39 @@ as malformed, in words that have SAYS in them."
   (refuses-text-p "((defun main () (let ((a (make-array '#1=(3 . #1#)))) 1)))"
                   "holds itself"))
 
-(define-test "a form nested five thousand deep is refused"
-  (let ((condition
-          (nth-value 1 (ignore-errors
-                        (xo-lisp:compile-program
-                         (list (list 'defun 'main ()
-                                     (let ((form 1))
-                                       (dotimes (i 5000) (setf form (list '1+ form)))
-                                       form))))))))
-    (typep condition 'xo-lisp:malformed-form)))
+(defun nested (depth)
+  "A program whose MAIN adds one to 1, DEPTH times over."
+  (list (list 'defun 'main ()
+              (let ((form 1))
+                (dotimes (i depth) (setf form (list '1+ form)))
+                form))))
+
+(defun refusal-of (forms)
+  "What refuses FORMS, if it is refused as malformed."
+  (let ((condition (nth-value 1 (ignore-errors (xo-lisp:compile-program forms)))))
+    (and (typep condition 'xo-lisp:malformed-form)
+         (xo-lisp:refusal-message condition))))
+
+(define-test "a form nested five thousand deep is refused, by the count and not by the stack"
+  (let ((message (refusal-of (nested 5000))))
+    (values (and message (search "nested too deep" message)
+                 ;; What is said when the stack runs out is not this.
+                 (not (search "for the compiler to follow" message)))
+            (format nil "It says ~S." message))))
+
+(define-test "a form nested two hundred deep is compiled"
+  (plusp (length (xo-lisp:compiled-bytes (compile-test (nested 200))))))
+
+(define-test "a COND of fifteen hundred clauses, each inside the last when put in place, is refused by the count"
+  (let ((message
+          (refusal-of
+           (let ((x (intern "X" '#:xo-lisp-user)))
+             `((defun main ()
+                 (let ((,x (random 4)))
+                   (cond ,@(loop for i below 1500 collect `((= ,x ,(mod i 250)) 1))
+                         (t 0)))))))))
+    (values (and message (search "deeper than the compiler follows" message))
+            (format nil "It says ~S." message))))
 
 (define-test "every word of the compiler's own is one a program is seen not to write"
   ;; A word added to the compiler has to be added to the tests below.

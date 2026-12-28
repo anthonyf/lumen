@@ -41,6 +41,17 @@ jobs:
       - name: Install the libraries pinned in ocicl.csv
         run: ocicl install
 
+      # The page's workflow runs these too, but only once a change is on
+      # main: here they are seen to fail before it is.
+      - name: Test the core and the CHIP-8 emulator
+        run: >
+          sbcl --noinform --non-interactive
+          --eval '(require :asdf)'
+          --eval '(asdf:load-asd (truename "lumen.asd"))'
+          --eval '(asdf:load-asd (truename "chip8/chip8.asd"))'
+          --eval '(asdf:test-system "lumen")'
+          --eval '(asdf:test-system "chip8")'
+
       - name: Play the examples
         env:
           ALSOFT_DRIVERS: "null"
