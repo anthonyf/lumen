@@ -77,7 +77,7 @@ compile."
    "(defun fine () 1)
 (defun main () (list 1 2)
 (defun other () 3)"
-   (2 0 2 1 "a bracket left open"))
+   (2 0 2 1 "is left open"))
   ("a bracket too many is shown where it is"
    "(defun main () 1))"
    (1 17 1 18 "This can't be read"))
@@ -92,6 +92,59 @@ compile."
   main
 (defun main () 1)"
    (2 2 2 6 "This is not a definition"))
+  ("the same word twice outside a definition is shown at each"
+   "foo
+bar
+foo
+(defun main () 1)"
+   (1 0 1 3 "This is not a definition")
+   (2 0 2 3 "This is not a definition")
+   (3 0 3 3 "This is not a definition"))
+  ("a form that is no list is shown after a long comment, and not with it"
+   "#| A long #| comment |# here. |# foo
+(defun main () 1)"
+   (1 33 1 36 "This is not a definition"))
+  ("an empty list outside a definition doesn't give the want of MAIN a place"
+   "() (defun other () 1)"
+   (nil "")
+   (nil "There is no function MAIN"))
+  ("a quoted form outside a definition is shown where it is"
+   "(defun main () 1)
+  '(a b)"
+   (2 2 2 8 "Only definitions"))
+  ("a name is not looked for in a comment"
+   "(defun main () ; nope is not there
+  #| nor is nope |#
+  (list 1 nope))"
+   (3 10 3 14 "There is no variable NOPE"))
+  ("a keyword is not taken for the variable of its name"
+   "(defun main () (let ((x 1)) (+ :x x)))"
+   (1 31 1 33 "keyword"))
+  ("a name between bars is not taken for the one without"
+   "(defun main () (let ((foo 1)) (+ foo |foo|)))"
+   (1 30 1 43 "There is no variable"))
+  ("a name written with its package is shown, and one that is quoted too is not told from it"
+   "(defun main () (let ((a 1)) (+ a xo-lisp-user::nope)))"
+   (1 33 1 51 "There is no variable NOPE"))
+  ("a name alone as what a global begins with is shown as its definition"
+   "(defvar *a* nope)
+(defun main () *a*)"
+   (1 12 1 16 "There is no variable NOPE"))
+  ("a string left open is shown where it begins"
+   "(defun main () 1)
+\"abc
+(defun other () 2)"
+   (2 0 2 1 "is left open"))
+  ("a long comment left open is shown at the end, where the next form would be"
+   "(defun main () 1)
+#| abc"
+   (2 5 2 6 "is left open"))
+  ("a message shows the program's names as the program writes them"
+   "(defun main ()
+  (let ((l (list 1 2)))
+    (let ((m (move l)))
+      (+ (first l) (first m)))))"
+   (1 0 4 32 "(MOVE L)"))
   ("a program with no MAIN has that as a problem with no place"
    "(defun other () 1)"
    (nil "There is no function MAIN"))
