@@ -122,6 +122,10 @@ foo
 (defun *a* () 1)
 (defun main () *a*)"
    (nil "There is no variable NOPE"))
+  ("a word that ends in an escaped backslash is shown without the blank after it"
+   "foo\\\\ 
+(defun main () 1)"
+   (1 0 1 5 "This is not a definition"))
   ("a word that ends in an escaped blank is shown with it"
    "foo\\  
 (defun main () 1)"
@@ -188,3 +192,11 @@ more"
                                         (xo-lisp:read-program path))))))
                   collect name)))
     (values (null differ) (format nil "Not so of ~{~A~^, ~}." differ))))
+
+(define-test "a stray NIL doesn't give its place to what is wrong with the name to begin in"
+  (multiple-value-bind (problems compiled)
+      (xo-lisp:check-text "(defun main () 1) nil" :main 5)
+    (values (and (null compiled)
+                 (= 1 (length problems))
+                 (null (xo-lisp:problem-start-line (first problems))))
+            (format nil "It has ~S." problems))))
