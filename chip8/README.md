@@ -67,6 +67,11 @@ In an editor, with `(asdf:load-system "chip8/lisp")` done, compiling
 `snake.lisp` or one definition in it checks the program, and what is refused
 is reported at the form that is wrong. Loading the file writes the ROM.
 
+`examples/swarm.lisp` is another, built and run the same way: bugs come in
+from the edges and make for a ship that shoots them. Its bugs and shots
+are structures in lists on the heap, made as they come and freed as they
+go.
+
 In a REPL, `(asdf:load-system "chip8/lisp")`, then
 `(xo-lisp:compile-program '((defun main () (+ 1 2))))` gives the ROM, and
 `(xo-lisp:compile-rom "chip8/examples/snake.lisp")` writes one from a file.

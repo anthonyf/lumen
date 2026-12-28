@@ -2312,6 +2312,8 @@ test is adding a line:
   `chip8/lisp/tests` loaded, `(xo-lisp/tests:record-roms)`
   writes the file again, and its diff shows which programs changed.
 - `examples/snake.lisp`, a game written in it.
+- `examples/swarm.lisp`, another, whose bugs and shots are structures in
+  lists on the heap.
 
 ### What the compiler does
 

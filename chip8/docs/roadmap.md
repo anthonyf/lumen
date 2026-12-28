@@ -89,6 +89,16 @@ itself only where that is a jump. What is left:
   loops, each moving a variable of its own, takes long to check: 240
   of them take four seconds. No program that fits in a ROM is near
   that.
+- **Changing the structures of a list while going along it.** A
+  `dolist` over a list of structures can read each, and can't change
+  one: `(dolist (bug *bugs*) (incf (bug-x bug)))` is refused, since the
+  list is borrowed while it is gone along, and so is a function that
+  takes each as `mutable`, a loop along the cells, and a `mapc`. Common
+  Lisp takes them all. Changing a field that is a number frees nothing
+  and moves nothing, so nothing that borrows from the list is left
+  pointing at what is gone. `examples/swarm.lisp` moves its bugs by
+  taking each out of the list and putting it in another, which frees a
+  cell and takes one for every bug, every turn.
 - **NIL where a structure is wanted. Done.** A field read or written
   through NIL, as `(s-f (car xs))` of an empty list of structures, read
   and wrote the machine's address 0. It stops the program now, as it
