@@ -117,21 +117,15 @@ as of a quote, is in the table with the rest."
                                 start
                                 (if end-p (1+ start) (max at (1+ start))))))
                  (return-from reading))))
+          ;; The blank after a form is left unread, so that where the
+          ;; reader is afterwards is where the form ends.
           (loop for form = (progn (setf before (file-position stream))
-                                  (read stream nil stream))
+                                  (read-preserving-whitespace stream nil stream))
                 until (eq form stream)
                 do (push form forms)
                    (unless (and (consp form) (gethash form *spans*))
-                     ;; The reader may have taken the blank after it.
                      (let ((start (skip-blank text before))
                            (end (file-position stream)))
-                       ;; A blank after a backslash is part of the form.
-                       (loop while (and (> end (1+ start))
-                                        (member (char text (1- end))
-                                                '(#\Space #\Tab #\Newline
-                                                  #\Return #\Page))
-                                        (char/= #\\ (char text (- end 2))))
-                             do (decf end))
                        (if (consp form)
                            (setf (gethash form *spans*) (cons start end))
                            (push (list* form start end) atoms))))))))
@@ -252,10 +246,12 @@ such form is the next one written."
     (cond ((or span (consp form) (refusal-definition refusal))
            (values span atoms))
           ;; A NIL written there can't be told from no form at all, but
-          ;; that these are refused in the order they are written: so it
-          ;; is the next of them, or none.
+          ;; by what is said of it, and that these are refused in the
+          ;; order they are written: so it is the next of them, or none.
           ((null form)
-           (if (and atoms (null (first (first atoms))))
+           (if (and atoms (null (first (first atoms)))
+                    (string= "This is not a definition."
+                             (refusal-message refusal)))
                (values (rest (first atoms)) (rest atoms))
                (values nil atoms)))
           (t
