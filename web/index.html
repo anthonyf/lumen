@@ -56,10 +56,10 @@
   }
   link('games', 'Breakout', { demo: 'breakout' });
   link('games', 'Quad', { demo: 'quad' });
-  // The CHIP-8 emulator is a program of its own, on its own page.
+  // The CHIP-8 emulator is built on lumen, in a repository of its own.
   const chip8 = document.createElement('a');
   chip8.textContent = 'CHIP-8';
-  chip8.href = 'chip8/';
+  chip8.href = 'https://anthonyf.github.io/chip-8/';
   document.getElementById('games').append(chip8);
   for (const [text, count] of [['10k sprites', '10000'], ['50k', '50000'], ['100k', '100000']])
     link('counts', text, { demo: 'sprites', count });

@@ -17,5 +17,4 @@
   ;; a published system called "lumen".
   (asdf:initialize-source-registry
    `(:source-registry (:directory ,here)
-                      (:directory ,(merge-pathnames "chip8/" here))
                       :inherit-configuration)))
