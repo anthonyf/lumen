@@ -53,13 +53,9 @@ publishes the result with GitHub Pages. It pins a Clysm commit; change
 
 ## CHIP-8
 
-`chip8/` is a CHIP-8 emulator with a debugger, built on lumen: a larger
-example, and a project of its own that happens to live here. See
-[chip8/README.md](chip8/README.md).
-
-    sbcl --load chip8/run.lisp chip8/roms/3-corax+.ch8
-
-The browser build puts it at `chip8/` beside the demos.
+[chip-8](https://github.com/anthonyf/chip-8) is a CHIP-8 emulator with a
+debugger, built on lumen: a larger example, in a repository of its own. It
+was written here, and its history went with it.
 
 ## Test
 
@@ -82,7 +78,6 @@ plays each example briefly and checks what was drawn.
 - `web/`: browser backend and page
 - `tools/build-web.sh`: browser build
 - `examples/`, `tests/`
-- `chip8/`: the CHIP-8 emulator, with its own system definition
 
 ## Live editing
 
@@ -93,6 +88,4 @@ running in another thread.
 
 ## License
 
-MIT: see `LICENSE`. That covers everything here except the programs in
-`chip8/roms/`, which other people wrote and which keep their own licenses, as
-the READMEs there say.
+MIT: see `LICENSE`.

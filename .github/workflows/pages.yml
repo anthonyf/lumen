@@ -35,14 +35,12 @@ jobs:
           node-version: 24
       - name: Install SBCL
         run: sudo apt-get update && sudo apt-get install -y sbcl
-      - name: Test the core and the CHIP-8 emulator
+      - name: Test the core
         run: >
           sbcl --noinform --non-interactive
           --eval '(require :asdf)'
           --eval '(asdf:load-asd (truename "lumen.asd"))'
-          --eval '(asdf:load-asd (truename "chip8/chip8.asd"))'
           --eval '(asdf:test-system "lumen")'
-          --eval '(asdf:test-system "chip8")'
       - name: Build the page
         run: CLYSM="$PWD/clysm" tools/build-web.sh
       - uses: actions/configure-pages@v6
